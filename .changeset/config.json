@@ -1,0 +1,7 @@
+{
+  "package": "poolshark",
+  "baseBranch": "main",
+  "bumps": ["patch", "minor", "major"],
+  "format": "one file per change in .changeset/, named in kebab case: front matter with package and bump, then a one-line summary of up to 200 characters",
+  "versionIsEditedBy": "the release step only"
+}

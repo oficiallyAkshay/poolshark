@@ -1,0 +1,148 @@
+/**
+ * src/engine/status.mjs: the `status` command. The JSON keeps the old shape, with every field its readers
+ * use (active_login; pool[] number, room, headroom, usage_status, resets_at; credit[] id, answer, until; browser_key),
+ * and no address: emails are masked. `recent_jobs` names each newest job's lane and its
+ * credit key or pool account. `--pool-only` reads only the account list (no key read, no live ask), for the
+ * worker's hot path. It writes no event. Run counts come from this month's run file only.
+ */
+import fs from "node:fs/promises";
+import path from "node:path";
+import { readNotCovered, readSelfTest } from "../runners/agent.mjs";
+import { listIntents } from "../runners/batch.mjs";
+import { readLedger, spentToday } from "./ledger.mjs";
+import { probeAll } from "./probe.mjs";
+import { serviceHealth } from "./remote.mjs";
+import { accountRoom, activeAccount, maskEmail } from "./room.mjs";
+import { runLogFile } from "./router.mjs";
+
+export const RECENT_JOBS = 10;
+// A tick older than this is a warning: tick runs every 15 minutes (C-CMD table, plan section 9 row j).
+export const STALE_TICK_MS = 60 * 60 * 1000;
+
+/** A JSON file's contents, or null when it is missing or not JSON. */
+async function readJson(file) {
+	try {
+		return JSON.parse(await fs.readFile(file, "utf8"));
+	} catch {
+		return null;
+	}
+}
+
+/** The run lines of this month's run file, oldest first; a line that is not a record is left out. */
+async function runLines(config, nowMs) {
+	let text = "";
+	try {
+		text = await fs.readFile(runLogFile(config, nowMs), "utf8");
+	} catch {
+		return [];
+	}
+	const out = [];
+	for (const line of text.split("\n")) {
+		try {
+			const r = JSON.parse(line);
+			if (r) out.push(r);
+		} catch {}
+	}
+	return out;
+}
+
+/** Runs per lane today, from this month's run file. */
+export async function runsToday(config, nowMs) {
+	const today = new Date(nowMs).toISOString().slice(0, 10);
+	const counts = {};
+	for (const r of await runLines(config, nowMs)) if (String(r.ts).startsWith(today)) counts[r.lane] = (counts[r.lane] ?? 0) + 1;
+	return counts;
+}
+
+/** The newest recorded jobs, oldest first, each with its lane and what it used: the credit key's name or the pool account. */
+export async function recentJobs(config, nowMs) {
+	return (await runLines(config, nowMs)).slice(-RECENT_JOBS).map((r) => ({ ts: r.ts, caller: r.caller ?? null, lane: r.lane, used: r.key_item_id ?? (typeof r.account === "number" ? `account ${r.account}` : (r.account ?? null)) }));
+}
+
+/** The status object. `d`: config, keyWalk, fetch, now, readPoolList, provider. */
+export async function collectStatus(d, { poolOnly = false } = {}) {
+	const { config } = d;
+	const nowMs = (d.now ?? Date.now)();
+	const health = config.remote ? await serviceHealth(config.remote.url, d.fetch) : null;
+	// `restarting` is there only while the service drains: it answers, and takes no job.
+	const remote = health ? { reachable: health.reachable, ...(health.draining ? { restarting: true } : {}) } : null;
+	const list = remote ? null : await d.readPoolList();
+	const active = activeAccount(list);
+	const out = {};
+	if (!poolOnly) {
+		const providerKey = d.provider ? await d.keyWalk.named(config.decisionKey) : null;
+		out[config.decisionSourceName] = d.provider ? (providerKey ? { enabled: true, reason: null } : { enabled: false, reason: "no key" }) : { enabled: false, reason: "not configured" };
+	}
+	const probe = poolOnly ? { source: "skipped", keys: [], browser: null } : await probeAll({ config, keyWalk: d.keyWalk, fetch: d.fetch, now: d.now });
+	const row = (k) => ({ id: k.id, answer: k.answer, until: k.until ?? null, status: k.status ?? null, detail: k.detail ?? null });
+	Object.assign(out, {
+		credit_source: probe.source,
+		credit: probe.keys.map(row),
+		browser_key: probe.browser ? row(probe.browser) : null,
+		pool: list ? list.accounts.map(accountRoom) : null,
+		remote,
+		active_login: active ? { number: active.number, email: maskEmail(active.email ?? null) } : null,
+		open_batches: (await listIntents(config)).filter((i) => i.state === "open").length,
+		decisions_today: await runsToday(config, nowMs),
+		recent_jobs: await recentJobs(config, nowMs),
+		date_utc: new Date(nowMs).toISOString().slice(0, 10),
+		agent: { not_covered_since: (await readNotCovered(config))?.at ?? null, spent_today_usd: spentToday(await readLedger(config, nowMs)), self_tested_claude: (await readSelfTest(config))?.claudeVersion ?? null },
+	});
+	const warnings = [];
+	const lastTick = await readJson(path.join(config.stateDir, "last-tick.json"));
+	out.last_tick_at = typeof lastTick?.at === "string" ? lastTick.at : null;
+	if (!out.last_tick_at) warnings.push("tick has never run");
+	else if (nowMs - Date.parse(out.last_tick_at) > STALE_TICK_MS) warnings.push(`tick has not run since ${out.last_tick_at}`);
+	out.head = out.last_tick_at;
+	out.credit_orgs = (await readJson(path.join(config.stateDir, "credit-left.json")))?.orgs ?? [];
+	out.next_run_at = out.credit_orgs.map((o) => o?.next_grant_at).filter((t) => typeof t === "string" && !Number.isNaN(Date.parse(t))).sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
+	out.resets = [];
+	if (!poolOnly && d.readResets) {
+		try {
+			out.resets = await d.readResets();
+		} catch (e) {
+			warnings.push(`resets not read: ${String(e?.message ?? e).slice(0, 200)}`);
+		}
+	}
+	out.warnings = warnings;
+	try {
+		out.rows = JSON.parse(await fs.readFile(path.join(config.stateDir, "status-rows.json"), "utf8"));
+	} catch {}
+	return out;
+}
+
+/** One key's answer in words. */
+export function keyAnswerLabel(k) {
+	if (k.answer === "answers") return "answers";
+	if (k.answer === "credit-too-low") return "credit too low";
+	if (k.answer === "usage-limit") return k.until ? `usage limit until ${k.until}` : "usage limit";
+	if (k.answer === "rejected") return `rejected (${k.status})`;
+	return `no answer (${k.detail ?? "error"})`;
+}
+
+/** The status as a table. */
+export function renderStatus(status, config) {
+	const rows = [["lane", "account", "state"]];
+	const provider = status[config.decisionSourceName];
+	if (provider) rows.push([config.decisionSourceName, "-", provider.enabled ? "enabled" : `disabled (${provider.reason})`]);
+	if (status.credit.length === 0) rows.push(["credit", "-", status.credit_source === "skipped" ? "not asked (--pool-only)" : status.credit_source === "disabled" ? "switched off" : "no credit key found"]);
+	for (const c of status.credit) rows.push(["credit", c.id, keyAnswerLabel(c)]);
+	if (status.browser_key) rows.push(["browser", status.browser_key.id, keyAnswerLabel(status.browser_key)]);
+	rows.push(["agent", "-", status.agent.not_covered_since ? `not covered since ${status.agent.not_covered_since}` : `spent today $${status.agent.spent_today_usd.toFixed(2)}`]);
+	if (status.remote) rows.push(["pool", "-", `remote job service: ${status.remote.restarting ? "restarting (not ready)" : status.remote.reachable ? "reachable" : "unreachable"}`]);
+	else if (!status.pool) rows.push(["pool", "-", "account list unavailable"]);
+	for (const p of status.pool ?? []) {
+		const room = p.room ? "room" : `no room (usage ${p.usage_status ?? "unknown"})`;
+		rows.push(["pool", `${p.number} ${p.email ?? ""}`.trim(), [room, p.headroom === null ? null : `headroom ${Math.round(p.headroom)}%`, p.resets_at ? `resets ${p.resets_at}` : null, p.active ? "active" : null].filter(Boolean).join(", ")]);
+	}
+	const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
+	const lines = rows.map((r) => r.map((cell, i) => cell.padEnd(widths[i])).join("  ").trimEnd());
+	lines.splice(1, 0, widths.map((w) => "-".repeat(w)).join("  "));
+	const counts = Object.entries(status.decisions_today)
+		.map(([lane, n]) => `${lane} ${n}`)
+		.join(", ");
+	lines.push("", `active login: ${status.active_login ? `${status.active_login.number} ${status.active_login.email ?? ""}`.trim() : "unknown"}`, `open batches: ${status.open_batches}`, `runs today (${status.date_utc} UTC): ${counts || "none"}`);
+	for (const j of status.recent_jobs ?? []) lines.push(`job ${j.ts}  ${String(j.lane).padEnd(6)}  ${j.used ?? "-"}  ${j.caller ?? "-"}`);
+	for (const r of Array.isArray(status.rows) ? status.rows : []) lines.push(`${r.name ?? "row"}: ${r.state ?? ""}`);
+	return lines.join("\n");
+}

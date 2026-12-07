@@ -1,0 +1,140 @@
+/**
+ * src/engine/lock.mjs: a short-hold file lock whose record names its owner (process ID, start time, boot
+ * time), so a lock left by a killed process is taken over instead of blocking the next call.
+ *
+ * The lock file is created with link(2), which fails when the name exists, so two processes never both hold it.
+ * A lock whose owner is gone (no such process, or a process with the same ID but another start or boot time) is moved
+ * aside under a unique name and checked: only the record that was read as dead is dropped; a live record moved by a
+ * race is linked back. Nothing here blocks the event loop.
+ */
+import { execFile } from "node:child_process";
+import fs from "node:fs/promises";
+import path from "node:path";
+
+/** This process's identity on Linux from /proc, else from `ps` and `sysctl` (macOS). Never throws: unknown fields are null. */
+export async function identify(pid, { readFile = fs.readFile, run = runText } = {}) {
+	let start = null;
+	let boot = null;
+	try {
+		const stat = await readFile(`/proc/${pid}/stat`, "utf8");
+		start = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] ?? null;
+		boot = (await readFile("/proc/sys/kernel/random/boot_id", "utf8")).trim();
+	} catch {
+		start = (await run("ps", ["-o", "lstart=", "-p", String(pid)])) || null;
+		boot = (await run("sysctl", ["-n", "kern.boottime"])) || null;
+	}
+	return { pid, start, boot };
+}
+
+function runText(cmd, args) {
+	return new Promise((resolve) => {
+		execFile(cmd, args, { timeout: 2000 }, (err, stdout) => resolve(err ? "" : String(stdout).trim()));
+	});
+}
+
+/** True when the owner a lock record names is still that process (same ID, start and boot time). */
+export async function ownerAlive(owner, { identifyFn = identify, kill = process.kill.bind(process) } = {}) {
+	if (!owner || !Number.isInteger(owner.pid) || owner.pid <= 0) return false;
+	try {
+		kill(owner.pid, 0);
+	} catch (e) {
+		if (e?.code !== "EPERM") return false;
+	}
+	const now = await identifyFn(owner.pid);
+	if (owner.boot && now.boot && owner.boot !== now.boot) return false;
+	if (owner.start && now.start && owner.start !== now.start) return false;
+	return true;
+}
+
+/** The lock's raw text and its parsed owner (null when unparseable), or null when the file is gone. */
+async function readOwner(file) {
+	let raw;
+	try {
+		raw = await fs.readFile(file, "utf8");
+	} catch {
+		return null;
+	}
+	try {
+		return { raw, owner: JSON.parse(raw) };
+	} catch {
+		return { raw, owner: null };
+	}
+}
+
+let seq = 0;
+const unique = () => `${process.pid}-${Date.now()}-${++seq}`;
+
+/**
+ * Take the lock at `file`. Waits up to `waitMs` (polling every `pollMs`) and returns a release function, or null when
+ * the lock stayed with a live owner. `self` is this process's identity (injected in tests).
+ */
+export async function acquireLock(file, { waitMs = 5000, pollMs = 25, self, identifyFn = identify, kill, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now, ops = fs } = {}) {
+	const me = self ?? (await identifyFn(process.pid));
+	const record = JSON.stringify({ pid: me.pid, start: me.start, boot: me.boot, at: now() });
+	await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+	const giveUpAt = now() + waitMs;
+	for (;;) {
+		const tmp = `${file}.${unique()}.tmp`;
+		await fs.writeFile(tmp, record, { mode: 0o600 });
+		let held = false;
+		try {
+			await ops.link(tmp, file);
+			held = true;
+		} catch (e) {
+			if (e?.code !== "EEXIST") {
+				await fs.unlink(tmp).catch(() => {});
+				throw e;
+			}
+		}
+		await fs.unlink(tmp).catch(() => {});
+		if (held) return () => releaseLock(file, record);
+		const seen = await readOwner(file);
+		// Gone between the link and the read: the holder released it; try again at once.
+		if (seen === null) continue;
+		if (seen.owner === null || !(await ownerAlive(seen.owner, { identifyFn, kill }))) {
+			if (await takeOver(file, seen.raw, ops)) continue;
+		}
+		if (now() >= giveUpAt) return null;
+		await sleep(pollMs);
+	}
+}
+
+/** Move a dead owner's lock aside. A record that changed under us (a live owner) is put back. True when the name is free. */
+async function takeOver(file, deadRaw, ops) {
+	const aside = `${file}.${unique()}.dead`;
+	try {
+		await ops.rename(file, aside);
+	} catch {
+		return true;
+	}
+	const moved = await readOwner(aside);
+	if (moved?.raw !== deadRaw) {
+		await fs.link(aside, file).catch(() => {});
+		await fs.unlink(aside).catch(() => {});
+		return false;
+	}
+	await fs.unlink(aside).catch(() => {});
+	return true;
+}
+
+/** Remove the lock only while it still holds this holder's record. */
+export async function releaseLock(file, record) {
+	try {
+		if ((await fs.readFile(file, "utf8")) === record) await fs.unlink(file);
+	} catch {}
+}
+
+/** Run fn while holding the lock; throws LockBusy when it stays with a live owner past waitMs. */
+export async function withLock(file, fn, opts) {
+	const release = await acquireLock(file, opts);
+	if (!release) {
+		const err = new Error(`lock ${path.basename(file)} is held by a live process`);
+		err.name = "LockBusy";
+		throw err;
+	}
+	try {
+		return await fn();
+	} finally {
+		await release();
+	}
+}

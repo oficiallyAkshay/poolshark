@@ -1,0 +1,281 @@
+# poolshark: the public contract
+
+This file fixes the public interface of poolshark. A change to a line here is a new decision by the maintainer, never a side effect of a build. Each line has an id (`C-<area>-<n>`). The parity table at the end maps every behaviour to the ids and the test files.
+
+Scope: the command, the column config, the status JSON, the event and run lines, the `api` envelope, `lend` and `report`, and the three adapter interfaces. Machine roles, the job service and the decision provider are private and are not in this contract.
+
+## 1. Column order (replaces a decision)
+
+- C-ORD-1. The default Claude column `claude-text` is: tier 1 credit keys, tier 2 the subscription pool, tier 3 a free reset (action). Every column is configurable (C-CFG-1).
+- C-ORD-2. The column is configurable; the default is credit keys first, then the pool, and then resets.
+- C-ORD-3. The default is credit first. A user who wants pool first writes that order in the column config; no flag is needed.
+- C-ORD-4. `claude-agent` is credit agent lane (read-only tools), then the pool. `claude-decision` is the private decision provider where allowed, else `claude-text` with no tools. A judgment job with tools uses the pool tier only. A credit-only job has no pool tier. A job kind that may not use credit maps to a column with no credit tier.
+
+## 2. The command
+
+Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10). The help text is `poolshark help`, `--help` or `-h` before any `--`; it exits 0.
+
+### 2.1 Commands
+
+| Command | Does | Output on stdout |
+|---|---|---|
+| `run` | Routes one job through its column and runs it | the answer; with `--json`, one pretty JSON run record plus `result` and `reason` |
+| `api` | One versioned envelope on stdin to the fixed origin (section 5) | one JSON header line, then the reply body unchanged |
+| `status` | Reads state; never claims, never spends | text, or the status JSON with `--json` (section 4) |
+| `tick` | Evaluates reset rule 2, the grant readings and the expiry warnings; run every 15 minutes | one JSON line `{at, claimed:[...], warnings:[...], readings:[...]}` with `--json`, else text |
+| `lend <column>` | Lend-a-key: returns one lease (section 6) | one JSON line |
+| `report <lease>` | Sends the budget a caller read (section 6) | none; exit code only |
+| `resets` | `list [--json]`; `claim <account> [--grant <id>] [--json]` (by hand) | text or JSON |
+| `credit` | Credit left per org (section 4.3); `--json` | text or JSON |
+| `keys` | Are all credit keys spent; `--json` | text; with `--json` `null` (not every key spent) or `{"until": <time or null>}` |
+| `collect <id>` | Reads a pending batch (intent id or `msgbatch_` id) or a detached job id; `--batch-timeout <d>`, `--json` | the answer; the id while pending |
+| `wait <job-id>` | Waits on a detached job; `--batch-timeout <d>` (default 30m), `--json` | one line, or `{job_id, state, detail}` |
+| `cancel <job-id>` | Stops a detached job; `--json` | one line, or the service's JSON |
+| `message <job-id> "<text>"` | Sends text a detached job reads before its next tool call | one line |
+| `self-test` | Checks code and environment; `--json`, `--agent`, `--role production\|dev` | rows, or one last-line JSON with `code` and `environment` lists |
+| `decide` | One decision (also `run --kind decision`) | one JSON line `{lane, answer, confidence, latency_ms, source}` |
+
+- C-CMD-1. `wait`, `cancel`, `message` and detached `collect` talk to a job service. They are public client code and refuse with exit 2 when no service is configured. The service itself is private.
+- C-CMD-2. `seed` and `credit-running` belong to the private layer and are not part of the public command.
+- C-CMD-3. An unknown command or argument exits 2 with the help text on stderr. A command with no name exits 2.
+- C-CMD-4. `status` accepts only `--json` and `--pool-only`. `keys` accepts only `--json`. `api` accepts no argument.
+
+### 2.2 `run` flags
+
+`poolshark run --kind <kind> [flags] -- "<prompt>"`. The prompt is the words after `--`, else stdin; with both, the prompt, a blank line, then stdin.
+
+| Flag | Value | Rule |
+|---|---|---|
+| `--kind` | kind name | Required. `mechanical`, `judgment`, or a kind in config `kinds`. `decision` goes to `decide` |
+| `--model` | model id | `[A-Za-z0-9._[\]-]+`. A short name (`sonnet`, `opus`, `haiku`, `fable`) matches any id of its family |
+| `--cwd` | folder | Working folder of a job with tools |
+| `--permission-mode` | mode name | `[A-Za-z][A-Za-z-]*`, for example `acceptEdits` |
+| `--allowed-tools` | list | Tool grant |
+| `--add-dir` | folder | Extra folder |
+| `--system` | file | System prompt file; unreadable is exit 2 |
+| `--max-tokens` | 1 to 128000 | Whole number |
+| `--timeout` | minutes | Whole number, 1 to 720 |
+| `--batch-timeout` | `30m`, `90s`, `2h`, or bare seconds | At most 12h |
+| `--repo`, `--branch` | name | Go together; run through the private job service only. Repo `[A-Za-z0-9][A-Za-z0-9._-]{0,99}`; a `git push` to another branch in the prompt is refused |
+| `--caller` | short name | `[A-Za-z0-9._:/-]{1,80}`; goes on every event and run line |
+| `--deny-settings` | file | One JSON object holding only a `permissions` block |
+| `--disallowed-tools` | list | Added after the built-in disallowed list |
+| `--env-allow` | comma list | Each name must be on the config `envAllow` list |
+| `--batch-jobs` | whole number from 1 | With `--dry-run` only: does a batch of that size fit the pool room |
+| `--batchable` | boolean | The job may run as a one-request batch |
+| `--credit-only` | boolean | Never the pool; only with kind `mechanical` or `--text-only`, and no tool flags |
+| `--text-only` | boolean | No tools, no folders; not with `--cwd`, `--permission-mode`, `--allowed-tools`, `--add-dir`, `--repo` |
+| `--dry-run` | boolean | Prints the plan (lanes, skipped lanes) and starts nothing; exit 0 with a step, 3 with none (1 when `--credit-only`) |
+| `--json` | boolean | Machine output |
+
+- C-FLG-1. Both `--flag value` and `--flag=value` are accepted. `--lane` is refused (exit 2): the lane is chosen from the job.
+- C-FLG-2. A caller named `run:<id>` (a board session) is refused with exit 10 and `refused: <why>` before any lane, if it passes `--permission-mode`, `--allowed-tools`, `--cwd`, `--add-dir`, `--repo` or a kind that grants tools. A run line is still written. The same holds for any call that has the config `workerSessionEnv` variable set in its own environment or an ancestor's.
+- C-FLG-3. stderr carries one status line per run: `[poolshark] lane=<lane> key=<name>|account=<n> model=<m> cost=<usd|not reported>`, then a line for the end state (`job failed: ...`, `settled: ... It may be billed; do not re-run`, `lane=none reason=...`, `still processing: collect with poolshark collect <id>`).
+
+### 2.3 Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Done |
+| 1 | Failed. For `api`: outcome unknown, may be billed |
+| 2 | Usage or config fault |
+| 3 | No lane has room (or the environment cannot serve, for `self-test`) |
+| 4 | Batch pending: collect later |
+| 5 | Settled, may be billed: do not re-run. Kept 24 hours by request hash |
+| 10 | Refused, not billed |
+
+- C-EXIT-1. `status`, `keys`, `credit` and `tick` exit 0 on any read, including a read with warnings; a source that cannot be read is a field in the output, not an exit code.
+- C-EXIT-2. `self-test` exits 1 on a code fault and 3 on an environment fault.
+- C-EXIT-3. `lend` exits 0 with a lease, 3 when no app in the column has room, 2 on usage or a bad column name. `report` exits 0 when recorded, 2 on usage or an unknown or expired lease.
+- C-EXIT-4. `wait` exits 0 done, 4 pending (the 30-minute cap or the timeout is a pending state), 1 on a lost lane or a failure. `cancel` and `message` exit 0 or 1.
+- C-EXIT-5. A fatal fault in the command itself prints `[poolshark] fatal: <message up to 300 chars>` and exits 1.
+
+## 3. The column config
+
+One JSON file. Path: `--config <file>` (any command), else the environment value `POOLSHARK_CONFIG`, else `~/.poolshark/config.json`. The file holds the module config object (every field of `src/engine/settings.mjs`, kept as is: `name`, `stateDir`, `eventsDir`, `macId`, `keyPattern`, `defaultModel`, `decisionModel`, `kinds`, `agentReadyKinds`, `batchableKinds`, `laneKeys`, `keyExpiry`, `envAllow`, `claudePath`, `cswapPath`, `claudeVersionFloor`, `sdkPath`, `dailyAgentUsd`, `reviewLoop` and the rest) plus the four blocks below.
+
+```
+{
+  "columns": {
+    "claude-text": { "tiers": [ {"kind":"credit-keys"}, {"kind":"pool","source":"claude-accounts"}, {"kind":"reset","source":"claude-accounts"} ] },
+    "linear-pages": { "tiers": [ {"kind":"lend","source":"linear-pages"} ] }
+  },
+  "kindColumns": { "mechanical": "claude-text", "judgment": "claude-text" },
+  "sources": { "claude-accounts": { "type": "claude-accounts" }, "console": { "type": "console-credit", "orgs": [ { "name": "org-a", "adminKey": "ADMIN_KEY_A", "planUsd": 200, "grantDay": 12, "keys": ["KEY_A1"] } ] }, "linear-pages": { "type": "app-group", "apps": [ { "name": "app-1", "secret": "LINEAR_APP_1" } ] } },
+  "secrets": { "adapter": "env" },
+  "claims": { "enabled": true }
+}
+```
+
+- C-CFG-1. `columns` maps a column name to an ordered `tiers` list. A tier `kind` is one of `credit-keys`, `pool`, `reset`, `lend`. Order in the list is the order the engine walks. Every column, including the defaults, is editable; poolshark ships `claude-text`, `claude-agent`, `claude-decision`, `linear-pages` and `linear-workers` as defaults that a config entry replaces whole.
+- C-CFG-2. A job names its column with its kind (`kindColumns`) or by the column default for its kind. Tiers do not nest.
+- C-CFG-3. Name rules: a column, kind or command name is `^[a-z][a-z0-9-]{0,31}$`. A key or secret name is an environment-style name `^[A-Z][A-Z0-9_]*$`. Every path is absolute.
+- C-CFG-4. Load check (runs on every command that reads config). The first fault stops the command with exit 2 and one line `config <field>: <why>`. A fault is any of: a root that is not an object; an empty `tiers` list; a tier `kind` not in the closed list; a tier `source` that names no entry in `sources`; a source `type` with no adapter; a column named by `kindColumns` or by a job that does not exist; a `reset` tier in a column with no `pool` tier before it; a `lend` tier mixed with a non-`lend` tier in one column; an app named in two groups of columns that forbid it (C-LND-5); a missing or relative path; a key name that is not an environment name; a `kinds` entry with a shell tool (`Bash`, `BashOutput`, `KillShell`, `KillBash`, `WebFetch`, `WebSearch`); `agentReadyKinds` naming a kind with no entry; `planUsd` not above 0; `grantDay` not a whole number from 1 to 31; two orgs with the same name.
+- C-CFG-5. The check never reads a secret value. A value is looked up only when a tier runs.
+- C-CFG-6. `claims.enabled` is `true` by default. `false` turns off automatic claims (rules 1 and 2); `resets claim` by hand still works. The README states the `User-Agent` risk next to this default.
+- C-CFG-7. The private layer may still pass one config object to the entry function instead of a file; the checks are the same.
+
+### 3.1 Room, per tier kind
+
+- C-ROOM-1. Pool account: more than 5% headroom on both the 5-hour and the weekly window.
+- C-ROOM-2. Credit key: the key has not refused this job for a spent balance or a spend limit. Credit-left figures never pick or skip a key; the grant expiry date only orders keys, soonest first. Keys with the same or no known expiry take turns (one counter per machine).
+- C-ROOM-3. Lend app: the next lend goes to the app with the most budget left; an app that reported zero has no room until its reset time. Unknown budgets keep config order.
+- C-ROOM-4. Batch is a way to run on the credit tier, not its own tier.
+
+### 3.2 Reset rules
+
+- C-RST-1. Rule 1 (column dry): when every pool and credit tier of the column has no room, claim one reset on the pool account whose weekly use is at least 95% and whose weekly reset is furthest away and more than 24 hours off, using only a reset that refills the weekly limit; then retry the pool tier. A column with no credit tier claims when its pool tier is dry.
+- C-RST-2. Rule 2 (before it is lost): a usable reset that ends within 24 hours is claimed on its account with no column dry, at the last check before it ends or just before the account's weekly reset, whichever is first. Only `tick` evaluates it.
+- C-RST-3. The 5-hour reset (`juniper_tide`) is read and shown, never claimed, in version one.
+- C-RST-4. One claim lock per account; the request id is written before the send; a claim is never repeated after a reply that may have spent the reset; no claim without a fresh reading; a refused claim is reported, never retried blind. A claim never lands on an account a running job uses, unless that account is the one out of room.
+- C-RST-5. The usage read and the claim send Claude Code's own `User-Agent`.
+
+## 4. Status JSON
+
+`poolshark status --json` prints one pretty JSON object (2-space indent) on stdout, exit 0. `--pool-only` reads only the account list. Fields (a field never disappears; a value that cannot be read is `null` or an empty array):
+
+| Field | Shape |
+|---|---|
+| `<decisionSourceName>` (default `provider`) | `{enabled: boolean, reason: string or null}`; absent with `--pool-only` |
+| `credit_source` | `"live"` or `"skipped"` (the probe source) |
+| `credit` | array of `{id, answer, until, status, detail}`; `answer` is `answers`, `credit-too-low`, `usage-limit`, `rejected` or `no-answer`; `until` is a time or null |
+| `browser_key` | the same row, or null |
+| `pool` | array of account rows (number, masked address, 5-hour and weekly use, resets held), or null when unreadable |
+| `remote` | null, or `{reachable: boolean, restarting?: true}` |
+| `active_login` | `{number, email}` with the address masked, or null |
+| `open_batches` | whole number |
+| `decisions_today` | `{<lane>: count}` from this month's run file, for today (UTC) |
+| `recent_jobs` | the 10 newest, oldest first: `{ts, caller, lane, used}` where `used` is the key name or `account <n>` |
+| `date_utc` | `YYYY-MM-DD` |
+| `agent` | `{not_covered_since, spent_today_usd, self_tested_claude}` |
+| `rows` | optional: the contents of `<stateDir>/status-rows.json`, passed through |
+| `next_run_at`, `head`, `last_tick_at` | `head` is the tick time (same as `last_tick_at`); `next_run_at` is the soonest `next_grant_at` of `credit_orgs`, or null; `last_tick_at` older than 1 hour adds the warning `tick has not run since <time>`, and no tick yet adds `tick has never run` |
+| `credit_orgs` | array, one per org, section 4.3 |
+| `resets` | array of `{account, grant, kind, ends_at, usable}` |
+| `warnings` | array of strings; empty when none |
+
+- C-STA-1. Addresses are masked everywhere (status, events, run lines).
+- C-STA-2. `status` reports what `tick` would do and never claims or spends.
+- C-STA-3. `~/.poolshark/status.json` keeps the fields `head`, `nextRunAt`, `eventsDir` and `claudeBin` that an install script reads (C-PAR-10).
+
+### 4.3 Credit left (`poolshark credit --json` and `credit_orgs`)
+
+Per org: `{org, plan_usd, grant_day, next_grant_at, grants:[{at, expires_at, usd}], spend_usd, left_usd, spend_read_to (a whole UTC day), keys:[names], shared_with, state, warning}`.
+
+- C-CRD-1. The source is the Admin API: spend per org from the cost report in whole UTC days (the day is stated); grants from config (`planUsd` and `grantDay`). No Console browser session and no sign-in, ever.
+- C-CRD-2. Credit left = the grants the org holds minus the spend since each grant, the grant that expires first used first. A grant is added on its grant day and expires 33 days later; the next grant day is the expiry minus 3 days. Each reading checks it and replaces a mismatch.
+- C-CRD-3. `state` is one of `ok`, `spend not read` (an Individual org: the fix is to convert it to a team org), `not read` (key listed, org not yet read), `paused by limit` (the key refused with "specified API usage limits"; kept apart from `spent`).
+- C-CRD-4. One figure per org: a second key in the same org shows `shared_with` the first, never 0.
+- C-CRD-5. Output names what poolshark cannot see: credit bought or granted outside the plan, a first grant shorter than 33 days, a changed grant pattern.
+- C-CRD-6. Expiry warning: a grant or reset that will expire with value left is reported with the dollars at stake. A `paused by limit` warning appears when the credit that expires before the limit resets is more than the limit allows.
+- C-CRD-7. `tick` reads spend every hour and once just after each grant expiry.
+
+## 5. Events, run lines and the `api` envelope
+
+### 5.1 Event line
+
+File `<eventsDir>/<YYYY-MM-DD>.jsonl` (UTC day), one JSON line per credit, batch or agent call (a pool-only call, a status read and a dry run write none):
+
+`{at, type:"credit", caller, lane, outcome, result, status, key, input_tokens, output_tokens, reported_cost_usd, detail}`
+
+- C-EVT-1. `lane` is `credit`, `batch` or `agent`. `caller` matches `[A-Za-z0-9._:/-]{1,80}`, else `unknown`. `detail` is cut at 200 characters.
+- C-EVT-2. `outcome` is the alarm word: `ok`, `key-refused`, `crash`, `rate-limited`, `network`, `spent`, `job-failed`, `no-lane`, `pending`, `collect`, `not-covered`. `result` is the finer word: `ok`, `spent`, `rejected`, `refused`, `transient`, `crash`, `unknown`, `settled`, `not-covered`, `bad-envelope`, `pending`, `error` (the 12 values). A `collect` poll is always outcome `collect`.
+- C-EVT-3. An event holds no prompt, no key value and no estimated cost: only what the API reported. A log write failure never loses the answer.
+- C-EVT-4. Two event types are added by tick and claims and use the same file: `type:"claim"` `{at, account, grant, rule, outcome, request_id}` and `type:"warning"` `{at, kind, detail}`.
+
+### 5.2 Run line
+
+File `<stateDir>/runs-<YYYY-MM>.jsonl` (UTC month), one line per job (a dry run writes none; a refusal writes one):
+
+`{ts, kind, caller, model, model_run, lane, account, key_item_id, duration_ms, total_cost_usd, is_error, input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens, stop_reason, batchable, batch_id, intent_id, cwd_kind, settled, exit_code, attempts, prompt_sha256, permission_mode}`
+
+- C-RUN-1. `lane` is `credit`, `batch`, `agent`, `pool`, `remote` or `none`. `cwd_kind` is `repo`, `caller` or `scratch`. The line holds a hash of the prompt, never the prompt. `permission_mode` is `default` when the job names none; the `--json` record does not carry it.
+- C-RUN-2. `--json` prints the line (without `permission_mode`) plus `result` and `reason`. `collect --json` adds `collected: true` and `messages`.
+- C-RUN-3. After an ok pool job, one line `{at, pct}` goes to `<stateDir>/pool-use.jsonl`; the mean of the last 50 is the per-job use for `--batch-jobs`.
+
+### 5.3 The `api` envelope, version 1
+
+`poolshark api` reads one JSON object on stdin:
+
+`{v: 1, caller, path, headers, body, timeout_ms, deadline, started_at?, caching, stream}`
+
+- C-API-1. `v` must be 1; any other value is refused (exit 10), with a `bad-envelope` event. `path` is `/v1/messages` or `/v1/messages/count_tokens`. `body` is an object. `headers`, if present, is an object. `timeout_ms` is a whole number above 0 and at most the module maximum. `deadline` is an epoch time in milliseconds. `caching: true` on `/v1/messages` adds `cache_control: {type: "ephemeral"}` when the body has none.
+- C-API-2. The origin is fixed: `https://api.anthropic.com`, API version `2023-06-01`. No flag, environment value or envelope field moves it. Only the self-test passes another origin, in-process.
+- C-API-3. stdout is one JSON line `{v, status, headers}` and then the reply body unchanged. stderr carries markers: `[poolshark] sending` (written synchronously before each socket opens) and `[poolshark] refused, not billed: <why>` after a known refusal. The last marker counts.
+- C-API-4. Exit 0: any answer the caller should see, an in-stream error event included. Exit 10: refused, not billed (a bad envelope, a spent or rejected key list, a deadline reached before the send, a failure before the socket opened). Exit 1: outcome unknown (a reset or timeout after the send, a cut stream): may be billed, never sent again.
+- C-API-5. Retry only a failure before the socket opens, and a 429 or 5xx with an API error body; never after a stdout byte. A new attempt starts only before half the caller's budget and before the deadline.
+- C-API-6. The envelope is published as lane `api` while it is sent. A later envelope version is accepted for one release after it ships (`ENVELOPE_VERSIONS`).
+
+## 6. `lend` and `report`
+
+- C-LND-1. `poolshark lend <column>` (library `lend(column)`) prints one JSON line `{app, secret, lease, lease_ends_at}`. `secret` is the app's token. `lease_ends_at` is the token's own expiry, at most one hour away. No runner is involved.
+- C-LND-2. `poolshark report <lease> --remaining <n> --reset-at <time>` (library `lease.report(headers)`) records the budget the caller read from the reply headers. `--remaining` is a whole number of 0 or more; `--reset-at` is an ISO time.
+- C-LND-3. The next lend prefers the app with the most budget left; unknown budgets keep config order; a zero-budget app has no room until its reset time.
+- C-LND-4. Leases are files under `<stateDir>`, written under the owner-recorded lock; an expired lease is removed on the next lend.
+- C-LND-5. A worker app never serves a page: an app named in both a `linear-workers` group and a `linear-pages` group is dropped from the page group (today's rule). The group file is read again within a minute of an edit, with no deploy.
+- C-LND-6. The lend secret is the only place a secret reaches stdout, and only for `lend`. Every other stdout and stderr line is scrubbed of key values and credential shapes.
+
+## 7. Adapter interfaces
+
+All three are ES module objects loaded by the engine; an adapter is one file. Adapters live in the main repository until outside authors write several.
+
+### 7.1 Source adapter (`type`)
+
+`{ type, describe(), read({secrets, now}) -> {units: [{id, room, resets, creditLeftUsd, nextGrantAt, spendLimit, state}], readAt} }`
+
+- C-ADP-1. A source reports what capacity exists and its state. It never decides and never refreshes a login it does not own (one source owns each login).
+- C-ADP-2. Built-in types: `claude-accounts` (logins from the program at `accountsCommand`, which prints a JSON array of `{ number, email, organizationUuid, accessToken, expiresAt }`; use and resets from Anthropic's usage endpoint with those logins), `console-credit` (Admin API spend plus config grants), `app-group` (Linear and other lend-a-key groups). A source error becomes a field in the output, never a thrown exit.
+
+### 7.2 Runner adapter
+
+`{ lane, canRun(job, unit), run(job, unit, {secrets, signal, now}) -> {verdict, text, usage, costUsd, stopReason} }`
+
+- C-ADP-3. A runner spends one unit on one job: Claude Code headless on an account (`run --require-session --share-history <account> --`, no key in the child environment), or the Anthropic API on a key (streamed with an idle limit, batch, agent with read-only tools). Verdict is `ok`, `spent`, `rejected`, `refused`, `transient`, `pending` or `unknown`.
+- C-ADP-4. A may-be-billed outcome is returned as `unknown`; the engine never resends it (money rules, section 8).
+
+### 7.3 Secret adapter
+
+`{ name, list() -> [names], read(name) -> string }`
+
+- C-ADP-5. Public package: `env` and the macOS `keychain`. A private adapter (a password manager, say) plugs into the same interface and stays out of the public repository.
+- C-ADP-6. `list()` is a name list only; `read(name)` hands a value only for a listed name. A value beginning `encrypted:` is ignored. If listing fails, only handed keys are used. A listing is kept 10 minutes (1 minute after a failure), with a 3-second read timeout.
+
+## 8. Money rules (engine contract, unchanged)
+
+- C-MNY-1. Nothing about a key's answers is remembered; every call asks every listed key live. Only key names are kept.
+- C-MNY-2. A request that may have been billed is never sent again, on any key. A failure after a tool that can change something settles with exit 5. Exit 5 is kept 24 hours by request hash.
+- C-MNY-3. Credit-left figures are display only.
+- C-MNY-4. Credit keys are tried soonest expiry first (config `keyExpiry`, epoch milliseconds); all configured keys serve every credit-eligible lane; the agent and batch lanes keep their own allow list (`laneKeys`) and status names a listed key that is not on it.
+- C-MNY-5. State files are written under the owner-recorded lock (process id, start time, boot time; a dead owner's lock is taken over).
+- C-MNY-6. Spend limits and cards stay the user's fail-safe. poolshark never buys credit and never touches a card.
+
+## 9. Parity table: every behaviour of `plan.md` section 6 to one contract line and its test file
+
+Each row keeps the plan's row order. Every test file in the table passes on poolshark.
+
+| # | Behaviour | Contract line | Test file |
+|---|---|---|---|
+| 1 | Money rules | C-MNY-1, C-MNY-2, C-MNY-3 | `test/engine/router.test.mjs`, `keys.test.mjs`, `messages.test.mjs`, `run-cli.test.mjs` |
+| 2 | Lanes: pool, credit streamed, batch with intents, collect | C-ADP-3, C-RUN-1, C-EXIT-5 | `test/runners/lanes.test.mjs`, `test/runners/batch.test.mjs`, `test/engine/router.test.mjs`, `planner.test.mjs`, `exec.test.mjs` |
+| 3 | Planner paths | C-ORD-1, C-ORD-4, C-CFG-1 | `test/engine/planner.test.mjs` |
+| 4 | Credit keys soonest expiry first; key walk via the key listing | C-ROOM-2, C-MNY-4, C-ADP-6 | `test/engine/keys.test.mjs`, `router.test.mjs` |
+| 5 | Exit codes; run line; `api` rules; state under the lock | C-EXIT-1 to C-EXIT-5, C-RUN-1, C-API-1 to C-API-6, C-MNY-5 | `test/engine/router.test.mjs`, `api.test.mjs`, `run-cli.test.mjs`, `messages.test.mjs`, `lock.test.mjs`, `probe.test.mjs` |
+| 6 | Agent lane with read-only tools (built, off) | C-ORD-4, C-CFG-4 (shell tools refused), C-ADP-3 | `test/runners/agent.test.mjs`, `test/runners/agent-binary.test.mjs`, `test/engine/exec.test.mjs` (`agent-binary.test.mjs` skips when the Agent SDK folder is absent) |
+| 7 | Review loop over the Messages API (built, off) | Section 3 (config field `reviewLoop`, off by default) | `test/runners/loop.test.mjs` |
+| 8 | `decide` and `claude-decision` | Section 2.1 row `decide`, C-ORD-4, C-EVT-2 | `test/engine/decide.test.mjs` |
+| 9 | Remote client | C-CMD-1, C-FLG-2 | `test/engine/remote.test.mjs` |
+| 10 | Job service for the dev host | C-CMD-2 (private; not in this contract) | (private layer) |
+| 11 | `status`, `--pool-only`, `self-test`, `keys`, `wait`, `cancel`, `message`, `collect`, `--dry-run`, every `run` flag, settings parsing | section 2 (C-CMD-3, C-CMD-4, C-FLG-1 to C-FLG-3, C-EXIT-2, C-EXIT-4), section 4 | `test/engine/cli.test.mjs`, `status.test.mjs`, `selftest.test.mjs`, `settings.test.mjs` |
+| 12 | Install job | C-CMD-2 (private layer installs the package) | (private layer) |
+| 13 | Credit events (11 outcome words, alarm) | C-EVT-1 to C-EVT-3 | `test/engine/events.test.mjs` |
+| 14 | Private-word screens | C-LND-6, C-STA-1 (no private value in public output); public CI | `test/engine/private-words.test.mjs` |
+| 15 | Resets (list; hand claim); credit left per key | C-RST-1 to C-RST-5, C-CRD-1 to C-CRD-7, section 2.1 rows `resets`, `credit` | `test/resets/resets.test.mjs`, `test/credit/credit.test.mjs` |
+| 16 | Linear app pools | C-LND-1 to C-LND-5, C-ROOM-3 | `test/sources/linear-groups.test.mjs` |
+
+Callers that must keep working unchanged:
+
+- C-PAR-10. The `poolshark` command and its `~/.local/bin/poolshark` link (a shim, so every scheduled job and script keeps its command line); the `api` envelope version 1; `~/.poolshark/status.json` (`head`, `nextRunAt`, `eventsDir`, `claudeBin`); the job service's `service.json` and `service-groups.json`; `~/.poolshark/credit-left.json`; `~/.poolshark/linear-pools.json`; the run and event files and their paths.
+
+## 10. What this contract does not cover
+
+A page or dashboard, a proxy for other people or for a chat app or IDE, buying credit, Codex and OpenAI keys in version one, the 5-hour reset in version one, machine roles and the job service. They stay out of the public surface.

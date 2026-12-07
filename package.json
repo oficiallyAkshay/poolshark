@@ -1,0 +1,32 @@
+{
+  "name": "poolshark",
+  "version": "0.1.0",
+  "description": "Routes every agent job to the account, key or free reset that has room, and tracks monthly API credit before it expires.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/oficiallyAkshay/poolshark.git"
+  },
+  "bugs": {
+    "url": "https://github.com/oficiallyAkshay/poolshark/issues"
+  },
+  "homepage": "https://github.com/oficiallyAkshay/poolshark#readme",
+  "type": "module",
+  "bin": {
+    "poolshark": "src/cli.mjs"
+  },
+  "files": [
+    "src",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "provenance": true
+  }
+}

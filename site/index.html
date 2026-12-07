@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>poolshark: get more out of the AI subscription you already pay for</title>
+<meta name="description" content="poolshark routes every job to the capacity that expires first, so your API credit, weekly usage and free resets do not run out unused.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 12h9m-3 0v3m-3-3v2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 11V8.5a3.5 3.5 0 0 1 7 0V11" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="mark" href="#">
+      <img class="mark-patch" src="art/infinity-patch.png" width="36" height="36" alt="poolshark patch" onerror="this.style.visibility='hidden'">
+      <span class="mark-t" role="img" aria-label="poolshark">p<svg viewBox="0 0 100 50" aria-hidden="true"><path d="M50 25C38 8 9 6 9 25s29 17 41 0 41-19 41 0-29 17-41 0Z"/></svg>lshark</span>
+    </a>
+    <nav class="top-nav">
+      <a href="https://github.com" data-repo="poolshark">GitHub <b data-ff="stars">&lt;&#8201;50</b></a>
+      <a class="btn btn-sm" href="https://www.npmjs.com/package/poolshark">Install</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+
+<section class="hero">
+  <div class="wrap hero-in">
+    <div class="hero-copy">
+      <h1>Get more out of the AI subscription you already pay for.</h1>
+      <p class="lead">Your plan gives you API credit, weekly usage and free resets. poolshark routes every job to the one that expires first, so none of it runs out unused.</p>
+      <div class="cta">
+        <a class="btn" href="https://www.npmjs.com/package/poolshark">Install</a>
+        <a class="btn btn-line" href="https://github.com" data-repo="poolshark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2.5 2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4 6.1 20.5l1.2-6.5L2.5 9.4l6.6-.9z"/></svg>Star on GitHub</a>
+      </div>
+      <ul class="facts">
+        <li><b>&lt;&#8201;50</b><span>clones</span></li>
+        <li><b>&lt;&#8201;3</b><span>forks</span></li>
+        <li><b>MIT</b><span>licence</span></li>
+        <li><b>No proxy, no card</b></li>
+      </ul>
+    </div>
+    <div class="hero-fig"><div id="rt-hero" data-router="router"></div></div>
+  </div>
+</section>
+
+<section class="cost">
+  <div class="wrap">
+    <p class="cost-fig"><span><span data-count="30">30</span> jobs waited.</span><span>$<span data-count="200">200</span> expired.</span></p>
+    <p class="sub">Without poolshark. That is capacity you already paid for.</p>
+  </div>
+</section>
+
+<section class="bd" id="breakdown">
+  <div class="wrap">
+    <div class="head">
+      <p class="eyebrow">The breakdown</p>
+      <h2>Six parts. You set each one.</h2>
+    </div>
+
+    <article class="part">
+      <div class="part-t">
+        <i class="pn">1</i>
+        <h3>It pulls your API keys.</h3>
+        <p>Keys are read by name from your environment or the macOS keychain. Credit keys take turns, and a key that refuses is skipped.</p>
+      </div>
+      <div class="viz viz-keys" data-reveal>
+        <div class="kc">
+          <p class="viz-l"><svg class="ic"><use href="#i-lock"/></svg>macOS keychain <span>or your environment</span></p>
+          <ul>
+            <li id="ks-a"><svg class="ic"><use href="#i-key"/></svg>org-a</li>
+            <li id="ks-b"><svg class="ic"><use href="#i-key"/></svg>org-b</li>
+          </ul>
+        </div>
+        <div class="karrow" aria-hidden="true"><span>read by name</span><i></i></div>
+        <div class="kt">
+          <p class="viz-l"><i class="num c1">1</i>API credit <span>keys take turns</span></p>
+          <ul>
+            <li><span class="turn">turn 1</span><b class="keychip" data-from="ks-a"><svg class="ic"><use href="#i-key"/></svg>org-a</b></li>
+            <li><span class="turn">turn 2</span><b class="keychip" data-from="ks-b"><svg class="ic"><use href="#i-key"/></svg>org-b</b></li>
+          </ul>
+        </div>
+      </div>
+    </article>
+
+    <article class="part">
+      <div class="part-t">
+        <i class="pn">2</i>
+        <h3>It routes across your API keys.</h3>
+        <p>Credit keys take turns. A key that refuses for a spent balance or a spend limit is skipped, and the job moves to the next key.</p>
+      </div>
+      <div class="viz viz-route" data-reveal id="route">
+        <div class="rr">
+          <div class="rr-jobs"><p class="viz-l">Jobs</p><span class="rr-src" id="rr-src">next job</span></div>
+          <ul class="rr-keys" id="rr-keys">
+            <li data-k="a"><svg class="ic"><use href="#i-key"/></svg><b>org-a</b><em class="st">ready</em><span class="ct"><i>0</i> jobs</span></li>
+            <li data-k="b" class="is-spent"><svg class="ic"><use href="#i-key"/></svg><b>org-b</b><em class="st">spent</em><span class="ct"><i>0</i> jobs</span></li>
+            <li data-k="c"><svg class="ic"><use href="#i-key"/></svg><b>org-c</b><em class="st">ready</em><span class="ct"><i>0</i> jobs</span></li>
+          </ul>
+        </div>
+        <p class="rr-note">A key paused by its spend limit shows “paused by limit”, apart from “spent”.</p>
+        <div class="rl">
+          <p class="viz-l">Lend-a-key <span>for Linear apps: one key at a time, the fullest next</span></p>
+          <ul class="rl-apps" id="rl-apps">
+            <li data-b="42"><b>app 1</b><span class="bar"><i style="--w:42%"></i></span><em>42% left</em></li>
+            <li data-b="78" class="is-next"><b>app 2</b><span class="bar"><i style="--w:78%"></i></span><em>78% left</em></li>
+            <li data-b="19"><b>app 3</b><span class="bar"><i style="--w:19%"></i></span><em>19% left</em></li>
+          </ul>
+        </div>
+      </div>
+    </article>
+
+    <article class="part">
+      <div class="part-t">
+        <i class="pn">3</i>
+        <h3>A column is your order.</h3>
+        <p>A column is an ordered list of tiers in one config file. The default: credit keys, then your logins, then a free reset.</p>
+      </div>
+      <div class="viz viz-col" data-reveal>
+        <div class="col-axis" aria-hidden="true"><span>tried first</span><i></i><span>tried last</span></div>
+        <div class="col-stack">
+          <p class="cfg">one config file</p>
+          <div class="tier t1"><i class="num c1">1</i><b>Credit keys</b></div>
+          <p class="gap"><span>no room</span><i>↓</i></p>
+          <div class="tier t2"><i class="num c2">2</i><b>Your logins</b></div>
+          <p class="gap"><span>no room</span><i>↓</i></p>
+          <div class="tier t3"><i class="num c3">3</i><b>A free reset</b></div>
+        </div>
+      </div>
+    </article>
+
+    <article class="part">
+      <div class="part-t">
+        <i class="pn">4</i>
+        <h3>It stacks many of each.</h3>
+        <p>Several logins, several orgs’ credit and the resets you hold, in one column. Logins come in through a program you write.</p>
+      </div>
+      <div class="viz viz-stack" data-reveal>
+        <div class="sg">
+          <p class="viz-l"><i class="num c1">1</i>Credit keys</p>
+          <ul>
+            <li><b>org-a</b><span class="bar b1"><i style="--w:71%"></i></span><em>$<i data-tick="142">142</i> left</em></li>
+            <li><b>org-b</b><span class="bar b1"><i style="--w:100%"></i></span><em>$<i data-tick="200">200</i> left</em></li>
+          </ul>
+        </div>
+        <div class="sg">
+          <p class="viz-l"><i class="num c2">2</i>Your logins <span class="via"><svg class="ic"><use href="#i-plug"/></svg>via your command</span></p>
+          <ul>
+            <li><b>work</b><span class="bar b2"><i style="--w:62%"></i></span><em><i data-tick="62">62</i>% left</em></li>
+            <li><b>home</b><span class="bar b2"><i style="--w:9%"></i></span><em><i data-tick="9">9</i>% left</em></li>
+          </ul>
+        </div>
+        <div class="sg">
+          <p class="viz-l"><i class="num c3">3</i>Free resets</p>
+          <ul>
+            <li class="tk-row"><span class="tk"><svg class="ic"><use href="#i-key"/></svg>reset · ends Sun 12:00</span><em>1 reset held</em></li>
+          </ul>
+        </div>
+      </div>
+    </article>
+
+    <article class="part part-d">
+      <div class="part-t">
+        <i class="pn">5</i>
+        <h3>Change the order, see the cost.</h3>
+        <p>Move a tier. The same week runs again with your order.</p>
+        <p class="note">Every column is configurable. You can also make columns for other services.</p>
+      </div>
+      <div class="viz viz-re" id="reorder" data-reveal>
+        <div class="re-in">
+          <p class="viz-l">Your order <span>tried first to last</span></p>
+          <ol class="re-list" id="re-list">
+            <li data-k="credit"><i class="num c1">1</i><b>API credit</b><span class="re-b"><button type="button" data-d="-1" aria-label="Move API credit up">↑</button><button type="button" data-d="1" aria-label="Move API credit down">↓</button></span></li>
+            <li data-k="weekly"><i class="num c2">2</i><b>Weekly usage</b><span class="re-b"><button type="button" data-d="-1" aria-label="Move Weekly usage up">↑</button><button type="button" data-d="1" aria-label="Move Weekly usage down">↓</button></span></li>
+            <li data-k="reset"><i class="num c3">3</i><b>Free reset</b><span class="re-b"><button type="button" data-d="-1" aria-label="Move Free reset up">↑</button><button type="button" data-d="1" aria-label="Move Free reset down">↓</button></span></li>
+          </ol>
+          <button class="re-def" type="button" id="re-def">Back to the default</button>
+        </div>
+        <div class="re-out" aria-live="polite">
+          <p class="viz-l">The same 60 jobs</p>
+          <div class="strip" id="strip" role="img" aria-label="The week of 60 jobs, one square each"></div>
+          <ul class="legend"><li class="k-credit">credit</li><li class="k-weekly">weekly usage</li><li class="k-after">after the reset</li><li class="k-wait">waited</li></ul>
+          <table class="res">
+            <thead><tr><th></th><th>This order</th><th>Default</th></tr></thead>
+            <tbody>
+              <tr><th>Jobs waited</th><td id="re-w">0</td><td>0</td></tr>
+              <tr><th>Credit expired</th><td id="re-e">$0</td><td>$0</td></tr>
+            </tbody>
+          </table>
+          <p class="verdict" id="re-v">The default: expiry first. Nothing waits, nothing expires.</p>
+        </div>
+      </div>
+    </article>
+
+    <article class="part part-e">
+      <div class="part-t">
+        <i class="pn">6</i>
+        <h3>Adapters plug in each source.</h3>
+        <p>Sources, secret stores and runners are plugs, and lend-a-key hands a key to your Linear apps.</p>
+        <p class="note">poolshark reads your logins from a program you write and does not replace your login tool. One source owns each login, and poolshark never refreshes a login that a source owns.</p>
+      </div>
+      <div class="viz viz-ad" data-reveal>
+        <div class="ad">
+          <div class="ad-g ad-sec">
+            <h4>Secret adapters</h4>
+            <ul><li>Environment</li><li>macOS keychain</li></ul>
+          </div>
+          <div class="ad-g ad-src">
+            <h4>Source adapters</h4>
+            <ul>
+              <li>Claude logins <small>via your command</small></li>
+              <li>Console API credit</li>
+              <li>Limit resets</li>
+              <li class="off">teamclaude <small>pluggable</small></li>
+              <li class="off">your own adapter <small>pluggable</small></li>
+            </ul>
+          </div>
+          <div class="ad-core">
+            <svg viewBox="0 0 100 50" aria-hidden="true"><path d="M50 25C38 8 9 6 9 25s29 17 41 0 41-19 41 0-29 17-41 0Z"/></svg>
+            <b>poolshark</b>
+          </div>
+          <div class="ad-g ad-run">
+            <h4>Runners</h4>
+            <ul>
+              <li>Claude Code headless</li>
+              <li>The Anthropic API</li>
+              <li class="off">Codex <small>not yet</small></li>
+              <li class="off">OpenAI keys <small>not yet</small></li>
+            </ul>
+          </div>
+          <div class="ad-g ad-lend">
+            <h4>Lend-a-key</h4>
+            <ul><li>Linear apps</li></ul>
+          </div>
+        </div>
+        <div class="runs">
+          <p><span>Runs on</span><b><img src="logos/apple.svg" alt="">macOS</b><b><img src="logos/linux.svg" alt="">Linux</b><b class="off">Windows not yet</b></p>
+          <a href="https://github.com" data-repo="poolshark"><img src="logos/github.svg" alt="">Add support on GitHub</a>
+        </div>
+      </div>
+    </article>
+  </div>
+</section>
+
+<section class="np" id="no-proxy">
+  <div class="wrap">
+    <div class="head">
+      <h2>Keep your desktop app exactly as it is.</h2>
+      <p class="sub">poolshark is not a proxy. It routes your agents’ jobs and never sits between you and Claude.</p>
+    </div>
+    <div class="np-grid" data-reveal>
+      <figure class="np-card np-bad">
+        <figcaption>A proxy or gateway</figcaption>
+        <div class="flow flow-1">
+          <span class="nd">Your app</span><i class="ar"></i><span class="nd nd-x">Proxy</span><i class="ar"></i><span class="nd">Claude</span>
+        </div>
+        <p class="can">Can turn off</p>
+        <ul class="chips">
+          <li><svg class="ic"><use href="#i-x"/></svg>Remote Control</li>
+          <li><svg class="ic"><use href="#i-x"/></svg>usage meters</li>
+          <li><svg class="ic"><use href="#i-x"/></svg>claude.ai sign-in</li>
+        </ul>
+      </figure>
+      <figure class="np-card np-good">
+        <figcaption>poolshark</figcaption>
+        <div class="flow flow-2">
+          <span class="nd g1">Your app</span><i class="ar g2"><small>direct</small></i>
+          <span class="nd nd-c">Claude</span>
+          <span class="nd nd-p g4"><svg viewBox="0 0 100 50" aria-hidden="true"><path d="M50 25C38 8 9 6 9 25s29 17 41 0 41-19 41 0-29 17-41 0Z"/></svg>poolshark</span><i class="ar g5"><small>agent jobs</small></i>
+        </div>
+        <p class="can">Stays on</p>
+        <ul class="chips">
+          <li><svg class="ic"><use href="#i-check"/></svg>Remote Control</li>
+          <li><svg class="ic"><use href="#i-check"/></svg>usage meters</li>
+          <li><svg class="ic"><use href="#i-check"/></svg>claude.ai sign-in</li>
+        </ul>
+      </figure>
+    </div>
+    <p class="fine">Can turn off: Anthropic’s own reply says Remote Control is turned off when <code>ANTHROPIC_BASE_URL</code> points at a gateway or proxy host (<a href="https://github.com/anthropics/claude-code/issues/72382">issue 72382</a>). Users report the usage meters withdrawn (<a href="https://github.com/anthropics/claude-code/issues/87876">issue 87876</a>). The desktop app’s gateway mode drops the claude.ai sign-in.</p>
+    <ul class="safe">
+      <li><svg class="ic"><use href="#i-lock"/></svg>Your keys stay on your machine.</li>
+      <li><svg class="ic"><use href="#i-check"/></svg>It never buys credit.</li>
+      <li><svg class="ic"><use href="#i-check"/></svg>A call that may be billed is never sent again.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="close">
+  <div class="wrap">
+    <img class="close-patch" src="art/infinity-patch.png" width="220" height="220" alt="poolshark patch" onerror="this.style.visibility='hidden'">
+    <h2>Use all of what you already pay for.</h2>
+    <div class="cta">
+      <a class="btn" href="https://www.npmjs.com/package/poolshark">Install</a>
+      <a class="btn btn-line" href="https://github.com" data-repo="poolshark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2.5 2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4 6.1 20.5l1.2-6.5L2.5 9.4l6.6-.9z"/></svg>Star on GitHub</a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot"><div class="wrap">
+</div></footer>
+<script src="site.js"></script>
+</body>
+</html>

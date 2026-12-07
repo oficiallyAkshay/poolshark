@@ -1,0 +1,266 @@
+#!/usr/bin/env node
+/**
+ * src/cli.mjs: the `poolshark` command. It joins the parts: the engine (run, api, keys, status, collect, ...), the secret
+ * adapters (env, the macOS keychain), the credit reader, the reset rules and the lend-a-key source.
+ *
+ * The settings come from one JSON file: `--config <file>` (before any command), else $POOLSHARK_CONFIG, else
+ * <state dir>/config.json (the state dir is $POOLSHARK_STATE_DIR, else ~/.poolshark). A missing default file means all
+ * defaults. Besides the engine's own settings the file may hold (docs/contract.md, section 3):
+ *   secrets: { adapter: "env" | "keychain" | "env+keychain" }   default env+keychain
+ *   claims:  { enabled: true }                                   false turns off automatic claims (rules 1 and 2)
+ *   sources: {
+ *     "<name>": { type: "claude-accounts", beta, claudeVersion, accountsCommand }
+ *               accountsCommand: absolute path of a program that prints a JSON array of
+ *               { number, email, organizationUuid, accessToken, expiresAt }; the logins' tokens stay the source's business
+ *     "<name>": { type: "console-credit", orgs: [{ name, adminKey, planUsd, grantDay, keys, spendLimitUsd? }], settings? }
+ *     "<name>": { type: "app-group", file }                      file: the key-group file (default <state dir>/linear-pools.json)
+ *   }
+ *
+ * Commands here: tick, credit, resets, lend, report. Every other command is the engine's.
+ * Importing this file runs nothing (the engine self-test imports every source file); only running it as the command does.
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { entry } from "./engine/cli.mjs";
+import { EXIT, loadConfig } from "./engine/settings.mjs";
+import { tick as creditTick } from "./credit/index.mjs";
+import { readBusy, readRefusals } from "./engine/marks.mjs";
+import { appendEvent as appendResetEvent, claimColumnDry, claimReset, listText, makeContext, readRows, resetsRows, tick as resetsTick } from "./resets/index.mjs";
+import { chainSecrets, createEnvSecrets, createKeychainSecrets } from "./secret-adapters/index.mjs";
+import { LendError, mintLinearToken, runLend, runReport } from "./sources/lend.mjs";
+import { createLinearGroups } from "./sources/linear-groups.mjs";
+
+export const HELP = [
+	'usage: poolshark [--config <file>] run --kind <kind> [--model <id>] [--text-only] [--batchable] [--credit-only] [--max-tokens <n>] [--column <name>] [--caller <name>] [--dry-run] [--json] -- "<prompt>"',
+	"       poolshark status [--json] [--pool-only]",
+	"       poolshark keys [--json]",
+	"       poolshark api            (one versioned envelope on stdin)",
+	"       poolshark collect <job-id>",
+	"       poolshark self-test [--json]",
+	"       poolshark tick [--json] [--dry-run]   (credit readings, expiry warnings, rule 2 reset claims; run it every 15 minutes)",
+	"       poolshark credit [--json]             (credit left per organization, as the last tick read it)",
+	"       poolshark resets list [--json] | resets claim <account> [--grant <id>] [--json]",
+	"       poolshark lend <column> | report <lease> --remaining <n> --reset-at <time>",
+	"       poolshark help",
+	"exit codes: 0 done, 1 failed, 2 usage, 3 no lane, 4 batch pending, 5 settled (may be billed; do not re-run), 10 refused (not billed)",
+].join("\n");
+
+const OWN = new Set(["lend", "report", "credit", "tick", "resets"]);
+const SETTING_ONLY = ["sources", "secrets", "claims"];
+const ADAPTERS = { env: ["env"], keychain: ["keychain"], "env+keychain": ["env", "keychain"] };
+
+const runProgram = (file) =>
+	new Promise((resolve, reject) => {
+		execFile(file, [], { timeout: 30_000, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => (err ? reject(err) : resolve(stdout)));
+	});
+
+/** `--config <file>` or `--config=<file>` before the command: returns { file, argv } with the flag removed. Throws on a missing value. */
+export function takeConfigFlag(argv) {
+	const i = argv.findIndex((a) => a === "--config" || a.startsWith("--config="));
+	if (i < 0 || (argv.indexOf("--") >= 0 && i > argv.indexOf("--"))) return { file: null, argv };
+	if (argv[i] === "--config") {
+		if (argv[i + 1] === undefined) throw new Error("--config needs a file");
+		return { file: argv[i + 1], argv: [...argv.slice(0, i), ...argv.slice(i + 2)] };
+	}
+	return { file: argv[i].slice("--config=".length), argv: [...argv.slice(0, i), ...argv.slice(i + 1)] };
+}
+
+/** The raw engine config and the extra settings, from the environment and the settings file. Throws an Error with a plain message. */
+export function loadSetup(env, { home = os.homedir(), configFile = null } = {}) {
+	const stateDir = env.POOLSHARK_STATE_DIR || path.join(home, ".poolshark");
+	const file = configFile || env.POOLSHARK_CONFIG || path.join(stateDir, "config.json");
+	let user = {};
+	try {
+		user = JSON.parse(fs.readFileSync(file, "utf8"));
+	} catch (e) {
+		if (e?.code !== "ENOENT" || configFile || env.POOLSHARK_CONFIG) throw new Error(`config file ${file} is not readable JSON`);
+	}
+	if (user === null || typeof user !== "object" || Array.isArray(user)) throw new Error("config (root): must be an object");
+	const dir = user.stateDir ?? stateDir;
+	const raw = {
+		name: "poolshark",
+		help: HELP,
+		stateDir: dir,
+		eventsDir: path.join(dir, "events"),
+		macId: os.hostname().replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 23) || "mac",
+		keyPattern: "^ANTHROPIC_API_KEY_[A-Z0-9_]+$",
+		defaultModel: "claude-sonnet-5-5",
+		decisionModel: "claude-sonnet-5-5",
+		...user,
+	};
+	const extra = Object.fromEntries(SETTING_ONLY.filter((k) => raw[k] !== undefined).map((k) => [k, raw[k]]));
+	// The load check (C-CFG-4) runs here, so every command that reads the config stops on the first fault. It reads no secret value.
+	loadConfig(raw);
+	const adapter = extra.secrets?.adapter ?? "env+keychain";
+	if (!ADAPTERS[adapter]) throw new Error(`config secrets.adapter: ${JSON.stringify(adapter)} is not one of ${Object.keys(ADAPTERS).join(", ")}`);
+	if (extra.claims !== undefined && typeof extra.claims?.enabled !== "boolean") throw new Error("config claims.enabled: must be true or false");
+	const sources = extra.sources ?? {};
+	const ofType = (type) => Object.values(sources).find((s) => s?.type === type) ?? null;
+	return { raw, stateDir: raw.stateDir, adapter, claimsEnabled: extra.claims?.enabled !== false, accountsSource: ofType("claude-accounts"), creditSource: ofType("console-credit"), groupsSource: ofType("app-group") };
+}
+
+/** The secret adapters the setting names, chained: the first that holds a name wins. */
+export function makeSecrets(adapter, env) {
+	const all = { env: createEnvSecrets({ env }), keychain: createKeychainSecrets() };
+	return chainSecrets(ADAPTERS[adapter].map((n) => all[n]));
+}
+
+/** The key vault the engine walks: names are the environment names that match the key pattern; values come from the secret adapters. */
+export function makeVault(secrets, keyPattern, env) {
+	const re = new RegExp(keyPattern);
+	return { list: async () => Object.keys(env).filter((n) => re.test(n)).sort(), read: (name) => secrets.get(name) };
+}
+
+/** The logins for the reset rules: the output of the configured accounts program. Throws when it cannot be read. */
+export async function loadAccounts(source, exec = runProgram) {
+	if (!source?.accountsCommand) throw new Error("the claude-accounts source has no accountsCommand");
+	const list = JSON.parse(await exec(source.accountsCommand));
+	if (!Array.isArray(list)) throw new Error("the accounts program did not print a JSON array");
+	return list;
+}
+
+/** The reset lane the router calls when a column is dry (rule 1). */
+export function resetLane(ctx, accountsOf) {
+	return async () => {
+		let accounts;
+		try {
+			accounts = await accountsOf();
+		} catch (e) {
+			return { outcome: "refused", detail: `logins not read: ${e.message}` };
+		}
+		const r = await claimColumnDry(ctx, accounts);
+		if (r.claimed) return { outcome: "claimed", account: r.account };
+		if (r.result?.outcome === "unknown") return { outcome: "unknown", settled: true, detail: r.result.reason ?? "the claim reply was lost" };
+		return { outcome: "refused", detail: r.reason ?? r.result?.reason ?? r.result?.outcome ?? "no reset claimed" };
+	};
+}
+
+const hasResets = (s) => Boolean(s?.beta && s?.claudeVersion && s?.accountsCommand);
+const flagValue = (rest, name) => {
+	const i = rest.indexOf(name);
+	return i >= 0 ? rest[i + 1] : undefined;
+};
+
+function creditText(file) {
+	const j = JSON.parse(file);
+	const lines = [j.at ? `credit left (read ${j.at})` : "credit left (never read)"];
+	for (const o of j.orgs ?? []) lines.push(`${o.org}: ${o.left_usd == null ? "not read" : `$${o.left_usd}`} left, state ${o.state}${o.next_grant_at ? `, next grant ${o.next_grant_at}` : ""}${o.warning ? `, ${o.warning}` : ""}`);
+	if (j.note) lines.push(j.note);
+	return lines.join("\n");
+}
+
+/**
+ * The process entry. `proc` defaults to the real process. deps (tests): env, home, fetch, now, exec (accounts program),
+ * and `engine` (extra engine providers, merged over the wired ones).
+ */
+export async function run(proc = process, deps = {}) {
+	const env = deps.env ?? proc.env;
+	const out = (text) => new Promise((resolve, reject) => proc.stdout.write(text, (e) => (e ? reject(e) : resolve())));
+	const fail = (text, code) => {
+		proc.stderr.write(`[poolshark] ${text}\n`);
+		proc.exitCode = code;
+		return code;
+	};
+	let argv;
+	let setup;
+	try {
+		const taken = takeConfigFlag(proc.argv.slice(2));
+		argv = taken.argv;
+		setup = loadSetup(env, { ...deps, configFile: taken.file });
+	} catch (e) {
+		return fail(e.message, EXIT.USAGE);
+	}
+	const { raw, stateDir, claimsEnabled, accountsSource, creditSource, groupsSource } = setup;
+	const secrets = makeSecrets(setup.adapter, env);
+	const now = deps.now ?? Date.now;
+	const fetchFn = deps.fetch ?? globalThis.fetch;
+	const accountsOf = () => loadAccounts(accountsSource, deps.exec);
+	const ctx = hasResets(accountsSource) ? makeContext({ beta: accountsSource.beta, claudeVersion: accountsSource.claudeVersion, stateDir, eventsDir: raw.eventsDir, fetch: fetchFn, now }) : null;
+
+	if (!OWN.has(argv[0])) {
+		const readResets = ctx ? async () => resetsRows(await readRows(ctx, await accountsOf())) : undefined;
+		const providers = { vault: makeVault(secrets, raw.keyPattern, env), env, now, readResets, ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
+		proc.argv = [...proc.argv.slice(0, 2), ...argv];
+		return entry(raw, providers, proc);
+	}
+
+	const [command, ...rest] = argv;
+	const json = rest.includes("--json");
+	try {
+		if (command === "lend" || command === "report") {
+			const groups = createLinearGroups({ file: groupsSource?.file ?? path.join(stateDir, "linear-pools.json") });
+			const lendDeps = { groups, secrets, stateFile: path.join(stateDir, "lend-state.json"), now, mint: (app) => mintLinearToken(app, { secrets, fetch: fetchFn }) };
+			if (command === "lend") await out(`${await runLend(rest, lendDeps)}\n`);
+			else await runReport(rest, lendDeps);
+			return (proc.exitCode = EXIT.OK);
+		}
+		if (command === "credit") {
+			let text;
+			try {
+				text = fs.readFileSync(path.join(stateDir, "credit-left.json"), "utf8");
+				JSON.parse(text);
+			} catch {
+				text = JSON.stringify({ at: null, orgs: [], note: "no credit reading yet" });
+			}
+			await out(json ? (text.endsWith("\n") ? text : `${text}\n`) : `${creditText(text)}\n`);
+			return (proc.exitCode = EXIT.OK);
+		}
+		if (command === "tick") {
+			const result = { at: new Date(now()).toISOString(), claimed: [], warnings: [], readings: [] };
+			if (creditSource?.orgs?.length) {
+				const values = new Map();
+				for (const o of creditSource.orgs) values.set(o.adminKey, await secrets.get(o.adminKey));
+				const c = await creditTick({ stateDir, now, settings: creditSource.settings, orgs: creditSource.orgs, readSecret: (n) => values.get(n), fetch: fetchFn, refusals: readRefusals(stateDir) });
+				result.readings = c.readings;
+				result.warnings.push(...c.warnings);
+			}
+			const dryRun = rest.includes("--dry-run");
+			// A dry run plans whether claims are on or off, so the plan can be checked before claims are switched on.
+			if (ctx && (claimsEnabled || dryRun)) {
+				let accounts = null;
+				try {
+					accounts = await accountsOf();
+				} catch (e) {
+					result.warnings.push({ kind: "logins-not-read", detail: `logins not read: ${String(e?.message ?? e).slice(0, 200)}` });
+				}
+				if (accounts) {
+					const r = await resetsTick({ ...ctx, busy: readBusy(stateDir) }, accounts, { dryRun });
+					result.claimed = r.claimed;
+					if (dryRun) result.planned = r.planned;
+					result.warnings.push(...r.warnings);
+				}
+			}
+			// A warning is also an event line (C-EVT-4); a dry run writes no event.
+			if (!dryRun) for (const w of result.warnings) appendResetEvent(raw.eventsDir, { at: result.at, type: "warning", kind: w.kind, detail: w.detail });
+			fs.mkdirSync(stateDir, { recursive: true });
+			fs.writeFileSync(path.join(stateDir, "last-tick.json"), `${JSON.stringify({ at: result.at })}\n`, { mode: 0o600 });
+			await out(json ? `${JSON.stringify(result)}\n` : `${[`tick at ${result.at}: ${result.claimed.length} reset claimed, ${result.readings.length} org readings`, ...result.warnings.map((w) => `warning: ${w.detail}`)].join("\n")}\n`);
+			return (proc.exitCode = EXIT.OK);
+		}
+		// resets
+		if (!ctx) return fail("resets needs a claude-accounts source with beta, claudeVersion and accountsCommand in the config file", EXIT.USAGE);
+		const accounts = await accountsOf();
+		if (rest[0] === "list") {
+			const rows = await readRows(ctx, accounts);
+			await out(json ? `${JSON.stringify({ resets: resetsRows(rows) })}\n` : `${listText(rows)}\n`);
+			return (proc.exitCode = EXIT.OK);
+		}
+		if (rest[0] === "claim" && rest[1] && !rest[1].startsWith("--")) {
+			const a = accounts.find((x) => String(x.number) === rest[1]);
+			if (!a) return fail(`no login numbered ${rest[1]}`, EXIT.USAGE);
+			const res = await claimReset(ctx, a, { grant: flagValue(rest, "--grant") ?? null });
+			await out(json ? `${JSON.stringify(res)}\n` : `${res.outcome}${res.grant ? ` (grant ${res.grant})` : ""}${res.reason ? `: ${res.reason}` : ""}\n`);
+			return (proc.exitCode = res.outcome === "reset" ? EXIT.OK : EXIT.FAILED);
+		}
+		return fail("usage: poolshark resets list [--json] | resets claim <account> [--grant <id>] [--json]", EXIT.USAGE);
+	} catch (e) {
+		if (e instanceof LendError) return fail(e.message, e.exitCode);
+		return fail(`${command} failed: ${String(e?.message ?? e).slice(0, 300)}`, EXIT.FAILED);
+	}
+}
+
+const self = fileURLToPath(import.meta.url);
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(self)) await run();
