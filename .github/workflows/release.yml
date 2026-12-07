@@ -131,8 +131,9 @@ jobs:
           f=$(ls dist/*.tgz)
           h=$(sha256sum "$f" | cut -d' ' -f1)
           if [ "$h" != "$APPROVED" ]; then echo "refused: tarball sha256 differs from the approved hash"; exit 1; fi
+      # The leading ./ matters: npm reads a bare dist/<name>.tgz as a GitHub repository.
       - name: Publish to next with provenance
-        run: npm publish dist/*.tgz --provenance --access public --tag next
+        run: npm publish ./dist/*.tgz --provenance --access public --tag next
 
   promote:
     needs: publish
