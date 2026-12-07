@@ -1,0 +1,37 @@
+# One daily run: Clonometer counts clones onto the badges branch, then
+# Footfall reads that ledger and writes its numbers to the footfall branch.
+# GitHub disables a scheduled workflow on a public repository after 60 days
+# with no commit to the repository; any commit, on any branch, resets that
+# clock.
+name: footfall
+on:
+  schedule: [{cron: "17 3 * * *"}]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: footfall-consumer
+  cancel-in-progress: false
+jobs:
+  clonometer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Clonometer reads and pushes with TRAFFIC_TOKEN only, so the job's own
+    # token gets no permission.
+    permissions: {}
+    steps:
+      # TRAFFIC_TOKEN: a fine-grained personal access token scoped to this
+      # repository only, with "Administration" read and "Contents" write.
+      - uses: oficiallyAkshay/clonometer@b1cc1b48ac9a6a38ae505cf060a0a1de82682413 # v1.2.0
+        with:
+          token: ${{ secrets.TRAFFIC_TOKEN }}
+          runs-per-day: 1
+  footfall:
+    needs: clonometer
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oficiallyAkshay/footfall@66091f63dd517c08cd92f80a88c10e6eccc44054 # v1.0.0
+        env:
+          TRAFFIC_TOKEN: ${{ secrets.TRAFFIC_TOKEN }}
