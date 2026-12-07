@@ -1,0 +1,8 @@
+{
+  "version": "1.1",
+  "repository": "oficiallyAkshay/poolshark",
+  "sources": [
+    { "id": "github", "adapter": "github", "secrets": { "token": "TRAFFIC_TOKEN" } },
+    { "id": "clonometer", "adapter": "clonometer" }
+  ]
+}
