@@ -1,0 +1,91 @@
+<h1 align="center">🦈 poolshark</h1>
+
+<p align="center">
+  <b>Stacks your AI subscription's API credit, weekly usage and free resets to maximize your usage.</b>
+</p>
+
+<p align="center"><img alt="The poolshark patch: a shark fin over a pool table" src="logo/patch/poolshark-patch.png" width="300"></p>
+
+Your AI subscription gives you API credit, weekly usage and free resets. poolshark serves one person's agents, loops and scheduled jobs from all three, so a job never waits on a limit that another unit could serve.
+
+## Features
+
+- 💳 **Credit first.** Monthly API credit is spent soonest expiry first, so it does not lapse unused.
+- 🔑 **Logins next.** Your Claude logins take turns, and the one with the most room serves the job.
+- 🔄 **Free resets last.** A reset is claimed when every other unit is dry, or before it expires.
+- 🧩 **Columns you set.** Credit keys, then logins, then free resets is the default order, and each column is configurable.
+- ⏰ **Warned before it is lost.** Credit or a reset that will expire with value left is reported, with the dollars at stake.
+- 🗝️ **One pool for any key.** Several keys or apps for one service, such as Linear, take turns in a group.
+- 🧾 **Data out.** Status and events come as JSON that any page or script can read.
+
+## Fit
+
+Use it when:
+
+- You run several Claude logins, API keys or both for your own work.
+- You run headless jobs that stall on a limit while another account sits idle.
+- You hold monthly API credit or free resets that expire if no job uses them.
+
+Look elsewhere when:
+
+- You need a proxy for other people's requests or for a chat app.
+- You want a gateway that sets budgets for API keys alone.
+
+Install the poolshark package from npm, and it runs as one command on your own machine, with its state kept there.
+
+## Set it up
+
+poolshark reads one JSON file: `--config <file>`, else `$POOLSHARK_CONFIG`, else `~/.poolshark/config.json`. Without a file, every setting is its default. This example turns on credit, logins and resets. Replace each value with your own.
+
+```json
+{
+  "secrets": { "adapter": "env+keychain" },
+  "claims": { "enabled": true },
+  "cswapPath": "/usr/local/bin/cswap",
+  "sources": {
+    "claude-accounts": {
+      "type": "claude-accounts",
+      "beta": "oauth-2025-04-20",
+      "claudeVersion": "2.1.0",
+      "accountsCommand": "/usr/local/bin/list-logins"
+    },
+    "console": {
+      "type": "console-credit",
+      "orgs": [
+        { "name": "main", "adminKey": "ANTHROPIC_ADMIN_KEY_MAIN", "planUsd": 200, "grantDay": 12, "keys": ["ANTHROPIC_API_KEY_MAIN"] }
+      ]
+    }
+  },
+  "columns": {
+    "claude-text": { "tiers": [{ "kind": "credit-keys" }, { "kind": "pool", "source": "claude-accounts" }, { "kind": "reset", "source": "claude-accounts" }] }
+  },
+  "kindColumns": { "judgment": "claude-text" }
+}
+```
+
+- `secrets.adapter` is `env`, `keychain` or `env+keychain`. Credit keys are the environment names that match `ANTHROPIC_API_KEY_<NAME>`.
+- `claims.enabled: false` turns off automatic reset claims.
+- `sources` holds one entry for each service. `console-credit` needs `planUsd` and `grantDay` for each org. `adminKey` and `keys` are names of secrets, never values.
+- `columns` sets the order of tiers for a column. `kindColumns` maps a job kind to a column.
+- `beta` is the `anthropic-beta` header value and `claudeVersion` is the version number that your Claude Code reports. Both go with every usage read and claim.
+- `accountsCommand` is the absolute path of a program that you write. poolshark ships none. It takes no arguments and prints one JSON array, one object for each login, with the access token that the login holds now:
+
+```json
+[{ "number": 1, "email": "you@example.com", "organizationUuid": "00000000-0000-0000-0000-000000000000", "accessToken": "sk-ant-oat01-…", "expiresAt": 1893456000000 }]
+```
+
+`expiresAt` is a time in milliseconds since 1970. poolshark never refreshes a token, and it never calls a login whose token has expired. Run `poolshark resets list` to check the file and the logins: it prints each time in UTC.
+
+## Security and limits
+
+poolshark needs your own API keys and Claude logins, read through the environment or the macOS keychain, and sends each only to the service it belongs to.
+
+- ❌ proxies requests for other people
+- ❌ signs in to a Console page
+- ❌ sends telemetry
+- ❌ updates itself
+- ❌ buys credit
+
+By default, reset claims are on. The usage read and the reset claim both send Claude Code's own User-Agent, because the usage read answers only to it. This can conflict with the provider's terms, and that risk is yours. Only your own accounts are in scope: use poolshark on accounts you own, never on someone else's. Switch automatic claims off in the config to stop them.
+
+By default, credit left per org comes from your plan amount and grant day in the config, because no API lists grants, so a figure can differ from the Console. Spend needs a team org, and an Individual org shows spend as not read. The 5-hour reset is shown and never claimed. Resets and spend stay current only while the tick command runs, so run it every 15 minutes from cron or launchd. Cron takes one schedule line, and launchd takes one job with a 15-minute interval. Status warns after an hour without a tick, and the exact lines are in CONTRIBUTING.

@@ -1,0 +1,335 @@
+/**
+ * src/engine/router.mjs: run one job through its planned lanes.
+ *
+ * Rules:
+ * - A lane that refused the job without billing (spent keys, a failure before the send) hands it to the next lane.
+ * - A credit call that may have been billed (a reset, idle stream or deadline after the send) never goes to another
+ *   key. The job is text only, so it may finish on the pool (no money). With no pool step left it ends with exit 5.
+ * - An agent job that ran only read-only tools and may have been billed also goes on only to the pool; one that ran a
+ *   tool that can change something settles at once.
+ * - The reset step (a column's last tier) runs only when the pool had no room. A claim that frees an account hands the job to the pool on
+ *   it; a refused claim goes on to the next step; a claim that may have been spent settles the job and is never sent again.
+ * - A pool failure ends the run: a pool job with tools may have done work that must not run twice.
+ * - Exit 5 ("settled, may be billed") is kept for 24 hours by the request's hash; an identical request in that time
+ *   gets exit 5 again without sending anything.
+ * - SIGTERM: exit 5 after a send whose outcome is not a known refusal, else 10.
+ * Every run appends one line to `<state>/runs-<YYYY-MM>.jsonl` (hashes and token counts, never the prompt).
+ * - A credit, batch or agent step is published to credit-running.json (running.mjs) when it starts and when it ends. The step's
+ *   key turn is taken here, once, so the published key is the one the step starts on.
+ */
+import { createHash } from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { appendEvent } from "./events.mjs";
+import { spreadKeys } from "./keys.mjs";
+import { AGENT_TIMEOUT_MS, agentState, runAgent } from "../runners/agent.mjs";
+import { DEFAULT_BATCH_TIMEOUT_MS, runBatch } from "../runners/batch.mjs";
+import { creditDeadlineMs, runCredit } from "../runners/credit.mjs";
+import { createPublisher } from "./running.mjs";
+import { jobGrant, REFUSED, runPool } from "../runners/pool.mjs";
+import { probeKey } from "./probe.mjs";
+import { remoteBlockReason, runRemote, serviceHealth } from "./remote.mjs";
+import { isTextJob, planLanes, poolPossible, requestedTools } from "./planner.mjs";
+import { DEFAULT_MODE, isRunCaller } from "./caller-guard.mjs";
+import { DEFAULT_MAX_TOKENS, EXIT } from "./settings.mjs";
+
+export const SETTLED_KEEP_MS = 24 * 60 * 60 * 1000;
+
+// The probe answers that mean a credit key cannot serve a job now (`error` stays: the key may be fine).
+const SPENT_ANSWERS = ["credit-too-low", "usage-limit", "rejected"];
+const WRITE_TOOLS = ["Edit", "Write", "NotebookEdit"];
+
+/**
+ * The one result check on an ok verdict, run last: why the answer cannot be returned, or null. A refusal fails; an empty
+ * answer fails unless the grant allows a write (a job that works in files may leave its report there).
+ */
+export function resultFailure(config, job, verdict) {
+	if (verdict.stopReason === "refusal") return REFUSED;
+	if (String(verdict.text ?? "").trim()) return null;
+	const mayWrite = requestedTools(jobGrant(config, job)).some((t) => WRITE_TOOLS.includes(t)) || job.permissionMode === "acceptEdits" || job.permissionMode === "bypassPermissions";
+	if (mayWrite) return null;
+	return `the answer field is empty${verdict.wrotePath ? `; the run wrote ${verdict.wrotePath}` : ""}`;
+}
+
+export const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+
+/** The hash that names one request: what a second identical call would send. */
+export function requestHash(job) {
+	const fields = ["kind", "model", "system", "prompt", "maxTokens", "cwd", "allowedTools", "addDir", "permissionMode", "repo", "branch", "textOnly", "batchable"];
+	return sha256(JSON.stringify(fields.map((f) => job[f] ?? null)));
+}
+
+const settledFile = (config, hash) => path.join(config.stateDir, "settled", `${hash}.json`);
+
+async function settledRecently(config, hash, nowMs) {
+	try {
+		const rec = JSON.parse(await fs.readFile(settledFile(config, hash), "utf8"));
+		return nowMs - rec.at < SETTLED_KEEP_MS ? rec : null;
+	} catch {
+		return null;
+	}
+}
+
+async function markSettled(config, hash, nowMs, detail) {
+	try {
+		await fs.mkdir(path.dirname(settledFile(config, hash)), { recursive: true, mode: 0o700 });
+		await fs.writeFile(settledFile(config, hash), JSON.stringify({ at: nowMs, detail }), { mode: 0o600 });
+	} catch {}
+}
+
+export const runLogFile = (config, nowMs) => path.join(config.stateDir, `runs-${new Date(nowMs).toISOString().slice(0, 7)}.jsonl`);
+
+export async function appendRun(config, record, nowMs) {
+	try {
+		await fs.mkdir(config.stateDir, { recursive: true, mode: 0o700 });
+		await fs.appendFile(runLogFile(config, nowMs), `${JSON.stringify(record)}\n`, { mode: 0o600 });
+	} catch {}
+}
+
+/** The job's lane plan, reading keys only when a credit-type step can be planned and the account list only for a pool step. */
+export async function gatherPlan(job, d, { dropSpent = false } = {}) {
+	const textJob = isTextJob(job);
+	const agentPossible = !textJob && d.config.agentReadyKinds.includes(job.kind);
+	let keys = textJob && !(job.batchable && d.config.batchableKinds.includes(job.kind)) ? await d.keyWalk.creditKeys() : undefined;
+	if (dropSpent && keys?.keys?.length > 0) {
+		// The dry run only: ask each credit key live and leave out the ones that cannot answer, so the plan lists that lane last as skipped. A real run never probes.
+		// Only the credit keys the plan holds: one max_tokens 1 call each, never the browser key.
+		const probed = await Promise.all(keys.keys.map(async (k) => ({ id: k.id, ...(await probeKey({ key: k.value, model: d.config.probeModel, fetch: d.fetch, now: d.now })) })));
+		const spent = new Set(probed.filter((k) => SPENT_ANSWERS.includes(k.answer)).map((k) => k.id));
+		keys = { ...keys, keys: keys.keys.filter((k) => !spent.has(k.id)) };
+	}
+	const batchKeys = textJob && job.batchable && d.config.batchableKinds.includes(job.kind) ? await d.keyWalk.creditKeys({ lane: "batch" }) : undefined;
+	const agentKeys = agentPossible ? await d.keyWalk.creditKeys({ lane: "agent" }) : undefined;
+	const agentReady = agentPossible ? await (d.agentState ? d.agentState() : agentState({ config: d.config, exec: d.exec })) : undefined;
+	const remote = Boolean(d.config.remote);
+	const poolList = poolPossible(job, { remote }) ? await d.readPoolList() : null;
+	let remoteBlock = remote ? remoteBlockReason(job) : null;
+	// Ready, not only reachable: a draining service takes no job. A decision has its own move to the next lane.
+	if (remote && !remoteBlock && !job.creditOnly && job.decisionPayload === undefined && (await serviceHealth(d.config.remote.url, d.fetch)).draining) remoteBlock = "the job service is restarting";
+	return { ...planLanes({ config: d.config, job, keys, batchKeys, agentKeys, agentState: agentReady, poolList, remote, remoteBlock, resetReady: Boolean(d.lanes?.reset) }), poolList };
+}
+
+/** How many of the newest pool jobs the per-job use is the mean of. */
+const POOL_USE_KEPT = 50;
+const poolUseFile = (config) => path.join(config.stateDir, "pool-use.jsonl");
+
+/**
+ * One pool job's use: the rise of its account's fuller-rising window between the reading before it and a reading taken
+ * after it started. An old reading or a window that reset in between is no measure. It never fails the job.
+ */
+async function recordPoolUse({ d, before, account, startedMs }) {
+	try {
+		const after = await d.readPoolList();
+		const of = (list) => list?.accounts?.find((a) => a.number === account);
+		const was = of(before);
+		const is = of(after);
+		const now = (d.now ?? Date.now)();
+		if (!was || !is || !(is.usageAgeSeconds * 1000 < now - startedMs)) return;
+		const rise = (window) => (is.usage?.[window]?.pct ?? 0) - (was.usage?.[window]?.pct ?? 0);
+		const pct = Math.max(rise("fiveHour"), rise("sevenDay"));
+		if (!(pct >= 0)) return;
+		await fs.mkdir(d.config.stateDir, { recursive: true, mode: 0o700 });
+		await fs.appendFile(poolUseFile(d.config), `${JSON.stringify({ at: new Date(now).toISOString(), pct })}\n`, { mode: 0o600 });
+	} catch (err) {
+		d.stderr?.(`[${d.config.name}] the pool use of this job was not recorded: ${err.message}\n`);
+	}
+}
+
+/** The mean use of one pool job in percent of an account, or null while there is no measure. */
+export async function poolUsePerJob(config) {
+	let text = "";
+	try {
+		text = await fs.readFile(poolUseFile(config), "utf8");
+	} catch {
+		return null;
+	}
+	const seen = text
+		.split("\n")
+		.flatMap((line) => {
+			try {
+				const { pct } = JSON.parse(line);
+				return Number.isFinite(pct) ? [pct] : [];
+			} catch {
+				return [];
+			}
+		})
+		.slice(-POOL_USE_KEPT);
+	return seen.length ? seen.reduce((a, b) => a + b, 0) / seen.length : null;
+}
+
+export function buildRecord({ job, model, final, attempts, startedMs, nowMs, exitCode, settled }) {
+	const v = final?.verdict ?? {};
+	const usage = v.usage ?? {};
+	const lane = final?.step.lane ?? "none";
+	const keyLane = ["credit", "batch", "agent"].includes(lane);
+	return {
+		ts: new Date(startedMs).toISOString(),
+		kind: job.kind ?? null,
+		caller: job.caller ?? null,
+		model: model ?? null,
+		model_run: v.run ?? null,
+		lane,
+		account: final && !keyLane ? (v.account ?? final.step.account) : null,
+		key_item_id: keyLane ? (v.key ?? null) : null,
+		duration_ms: nowMs - startedMs,
+		total_cost_usd: v.costUsd ?? null,
+		is_error: exitCode !== EXIT.OK && exitCode !== EXIT.PENDING,
+		input_tokens: usage.input_tokens ?? null,
+		output_tokens: usage.output_tokens ?? null,
+		cache_read_input_tokens: usage.cache_read_input_tokens ?? null,
+		cache_creation_input_tokens: usage.cache_creation_input_tokens ?? null,
+		stop_reason: v.stopReason ?? null,
+		batchable: Boolean(job.batchable),
+		...(job.autoText ? { auto_text: true } : {}),
+		batch_id: v.batchId ?? null,
+		intent_id: v.intentId ?? null,
+		cwd_kind: job.repo ? "repo" : job.cwd ? "caller" : "scratch",
+		settled: Boolean(settled),
+		exit_code: exitCode,
+		attempts,
+		prompt_sha256: sha256(job.prompt ?? ""),
+	};
+}
+
+/**
+ * Run one job. `d` holds every edge: config, keyWalk, fetch, exec, env, now, sleep, marker, readPoolList, signal,
+ * events, lanes (overrides for tests), agentState.
+ * @returns {Promise<{ exitCode, record, result, reason, intentId }>}
+ */
+/**
+ * The model a job runs: its own `--model`, else the config's default for a mechanical job and for a board session's job (`--caller run:<id>`).
+ * A job that names no model would take the model of the pool account it lands on, so a mechanical job and a run-caller's job get the default.
+ */
+export const jobModel = (job, config) => job.model ?? (job.kind === "mechanical" || isRunCaller(job.caller) ? config.defaultModel : undefined) ?? undefined;
+
+export async function runJob(job, d) {
+	const { config } = d;
+	const now = d.now ?? Date.now;
+	const startedMs = now();
+	const model = jobModel(job, config);
+	const hash = requestHash({ ...job, model });
+	const finish = async ({ final = null, attempts = [], exitCode, reason = null, result = null, settled = false, warning }) => {
+		// Line 1 of a failed run that a SIGTERM reached: it names the signal and its time, and claims no sender. On the
+		// refused path (stopped before any send) it comes before the words already there.
+		if (exitCode !== EXIT.OK && exitCode !== EXIT.PENDING && d.signal?.aborted) {
+			const at = d.signal.reason?.at ?? new Date(now()).toISOString();
+			const line1 = `${config.name} got SIGTERM at ${at} (a host restart or its caller)`;
+			reason = exitCode === EXIT.REFUSED && reason ? `${line1}; ${reason}` : line1;
+		}
+		const record = buildRecord({ job, model, final, attempts, startedMs, nowMs: now(), exitCode, settled });
+		if (settled) await markSettled(config, hash, now(), reason);
+		// The run line also holds the job's permission mode (the program's default when it names none); the --json record keeps its fields.
+		await appendRun(config, { ...record, permission_mode: job.permissionMode ?? DEFAULT_MODE }, now());
+		return { exitCode, record, result, reason, intentId: record.intent_id, ...(warning ? { warning } : {}) };
+	};
+	const prior = await settledRecently(config, hash, startedMs);
+	if (prior) return finish({ exitCode: EXIT.SETTLED, reason: `an identical request settled at ${new Date(prior.at).toISOString()}` });
+	const { steps, skipped, poolList } = await gatherPlan(job, d);
+	const event = (fields) => (d.events ?? appendEvent)(config.eventsDir, { caller: job.caller, ...fields }, now());
+	const lanes = { credit: runCreditStep, batch: runBatchStep, agent: runAgent, pool: runPoolStep, remote: runRemote, ...d.lanes };
+	const jobFull = { ...job, model, maxTokens: job.maxTokens ?? DEFAULT_MAX_TOKENS };
+	const attempts = [];
+	let mayBeBilled = null;
+	let rejected = null;
+	const running = d.running ?? createPublisher(d);
+	const queue = [...steps];
+	while (queue.length > 0) {
+		const step = queue.shift();
+		if (d.signal?.aborted) break;
+		if (mayBeBilled && step.lane !== "pool") continue;
+		const lane = await publishedLane(lanes[step.lane], step, { d, running, job: jobFull, config });
+		if (!lane) {
+			attempts.push({ lane: step.lane, account: step.account, outcome: "unavailable", detail: "this lane is not in this copy" });
+			continue;
+		}
+		const stepStartedMs = now();
+		let verdict = await lane({ step, job: jobFull, d, event });
+		if (step.lane === "pool" && verdict.outcome === "ok" && !job.noTools) await recordPoolUse({ d, before: poolList, account: step.account, startedMs: stepStartedMs });
+		// A reply the caller cannot use: the pool asks once more, then the next lane gets the job. A key lane's reply was billed,
+		// so it is recorded as billed with its cause, never as refused, and the run ends as a rejected reply if no later lane answers.
+		for (let tries = step.lane === "pool" ? 1 : 0; verdict.outcome === "ok" && job.accept?.(verdict.text); tries--) {
+			if (tries <= 0) {
+				verdict = { ...verdict, outcome: KEY_LANES.includes(step.lane) ? "billed" : "refused", detail: `reply rejected: ${job.accept(verdict.text)}` };
+				rejected = { step, verdict };
+				break;
+			}
+			verdict = await lane({ step, job: jobFull, d, event });
+		}
+		attempts.push({ lane: step.lane, account: verdict.key ?? verdict.account ?? step.account, outcome: verdict.outcome, ...(verdict.detail && verdict.outcome !== "ok" ? { detail: verdict.detail } : {}) });
+		const final = { step, verdict };
+		// A reset claim (the `reset` lane, given in `d.lanes`) frees an account: the pool gets the job on it.
+		if (verdict.outcome === "claimed") {
+			queue.unshift({ lane: "pool", account: verdict.account });
+			continue;
+		}
+		if (verdict.outcome === "ok") {
+			const cause = resultFailure(config, job, verdict);
+			if (!cause) return finish({ final, attempts, exitCode: EXIT.OK, result: verdict.text ?? "", warning: verdict.warning });
+			// A failed check ends the run: no later lane gets the job. A lane that may have billed settles; the others fail.
+			if (KEY_LANES.includes(step.lane) || mayBeBilled) return finish({ final, attempts, exitCode: EXIT.SETTLED, reason: mayBeBilled ? `${mayBeBilled.verdict.detail}; then ${cause}` : cause, settled: true });
+			return finish({ final, attempts, exitCode: EXIT.FAILED, reason: cause });
+		}
+		if (verdict.outcome === "pending") return finish({ final, attempts, exitCode: EXIT.PENDING, reason: verdict.detail ?? "batch still processing" });
+		if (verdict.outcome === "unknown") {
+			// A job that may have changed something settles at once; a text or read-only job may finish on the pool.
+			if (verdict.settled || !(isTextJob(job) || verdict.readOnly)) return finish({ final, attempts, exitCode: EXIT.SETTLED, reason: verdict.detail, settled: true });
+			mayBeBilled = final;
+			continue;
+		}
+		// A pool failure, or a job the service rejected, ends the run.
+		if ((step.lane === "pool" || step.lane === "remote") && verdict.outcome === "error") {
+			if (mayBeBilled) return finish({ final, attempts, exitCode: EXIT.SETTLED, reason: `${mayBeBilled.verdict.detail}; then ${verdict.detail}`, settled: true });
+			return finish({ final, attempts, exitCode: EXIT.FAILED, reason: verdict.detail });
+		}
+	}
+	if (mayBeBilled) return finish({ final: mayBeBilled, attempts, exitCode: EXIT.SETTLED, reason: mayBeBilled.verdict.detail, settled: true });
+	const why = [...skipped, ...attempts.map((a) => `${a.lane} ${a.account}: ${a.outcome}${a.detail ? ` (${a.detail})` : ""}`)].join("; ");
+	if (rejected) return finish({ final: rejected, attempts, exitCode: EXIT.FAILED, reason: why });
+	if (d.signal?.aborted) return finish({ attempts, exitCode: EXIT.REFUSED, reason: `stopped before any billable send${why ? `; ${why}` : ""}` });
+	if (job.creditOnly) return finish({ attempts, exitCode: EXIT.FAILED, reason: why || "the credit could not serve this job" });
+	return finish({ attempts, exitCode: EXIT.NO_LANE, reason: why || "no lane available" });
+}
+
+/** The lanes that spend a credit key; each of their steps is published while it runs. */
+const KEY_LANES = Object.freeze(["credit", "batch", "agent"]);
+
+/** How long a key step may run: its lane's own deadline. */
+function stepDeadlineMs(lane, job, config) {
+	if (lane === "credit") return job.deadlineMs ?? creditDeadlineMs(config, job.maxTokens);
+	if (lane === "batch") return job.batchTimeoutMs ?? DEFAULT_BATCH_TIMEOUT_MS;
+	return job.timeoutMs ?? AGENT_TIMEOUT_MS;
+}
+
+/**
+ * A key lane with the step's key turn taken once, each call published (running.mjs) from its start to its end on the key it
+ * starts on; any other lane as it is.
+ */
+async function publishedLane(lane, step, { d, running, job, config }) {
+	if (!lane || !KEY_LANES.includes(step.lane)) return lane;
+	const turned = { ...step, turn: await d.keyWalk.nextTurn?.() };
+	const key = spreadKeys(turned.keys.map((id) => ({ id })), turned.turn, d.config.keyExpiry)[0]?.id ?? null;
+	return async (args) => {
+		const id = await running.start({ lane: step.lane, key, deadlineMs: stepDeadlineMs(step.lane, job, config) });
+		try {
+			return await lane({ ...args, step: turned });
+		} finally {
+			await running.end(id);
+		}
+	};
+}
+
+async function runCreditStep({ step, job, d, event }) {
+	const { keys } = await d.keyWalk.creditKeys();
+	const wanted = spreadKeys(keys.filter((k) => step.keys.includes(k.id)), step.turn, d.config.keyExpiry);
+	return runCredit({ config: d.config, keys: wanted, keyWalk: d.keyWalk, job, fetch: d.fetch, marker: d.marker, event, signal: d.signal, sleep: d.sleep, ...(d.deadlineSignal ? { deadlineSignal: d.deadlineSignal } : {}) });
+}
+
+async function runBatchStep({ step, job, d, event }) {
+	const { keys } = await d.keyWalk.creditKeys({ lane: "batch" });
+	const wanted = spreadKeys(keys.filter((k) => step.keys.includes(k.id)), step.turn, d.config.keyExpiry);
+	return runBatch({ config: d.config, keys: wanted, job, fetch: d.fetch, marker: d.marker, event, now: d.now, sleep: d.sleep, batchTimeoutMs: job.batchTimeoutMs, lockOpts: d.lockOpts });
+}
+
+async function runPoolStep({ step, job, d }) {
+	return runPool({ config: d.config, job, step, exec: d.exec, env: d.env, signal: d.signal, now: d.now });
+}

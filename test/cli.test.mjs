@@ -1,0 +1,375 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { HELP, loadAccounts, loadSetup, makeSecrets, makeVault, resetLane, run, takeConfigFlag } from "../src/cli.mjs";
+
+function setup(config) {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "poolshark-cli-"));
+	if (config) fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify(config));
+	return dir;
+}
+
+function fakeProc(argv, env) {
+	const p = { argv: ["node", "poolshark", ...argv], env, out: "", err: "", exitCode: undefined };
+	p.stdout = { write: (t, cb) => ((p.out += t), cb?.()) };
+	p.stderr = { write: (t) => (p.err += t) };
+	p.stdin = { isTTY: true };
+	p.once = () => {};
+	p.removeListener = () => {};
+	return p;
+}
+
+const HOUR = 3_600_000;
+const NOW = Date.UTC(2030, 0, 10);
+const accountsSource = { type: "claude-accounts", beta: "beta-1", claudeVersion: "2.1.0", accountsCommand: "/opt/accounts" };
+const usageBody = (pct) => ({ seven_day: { utilization: pct, resets_at: new Date(NOW + 60 * HOUR).toISOString() }, cedar_ember: { eligible: true, grants: [{ id: "g1", resets_left: 1, ends_at: new Date(NOW + 10 * 24 * HOUR).toISOString(), usable_now: true, clears: ["seven_day"] }] } });
+const account = { number: 1, email: "a@b.invalid", organizationUuid: "org-1", accessToken: "tkn", expiresAt: NOW + 24 * HOUR };
+const exec = async () => JSON.stringify([account]);
+
+function resetFetch(pct, posts = []) {
+	return async (url, o = {}) => {
+		const reply = (status, body) => ({ ok: status < 400, status, text: async () => JSON.stringify(body) });
+		if (o.method === "POST") return posts.push(String(url)), reply(200, { result: "reset" });
+		return reply(200, usageBody(pct));
+	};
+}
+
+test("loadSetup fills the defaults and sets the source, claims and adapter settings apart from the engine config", () => {
+	const dir = setup({ sources: { a: accountsSource, c: { type: "console-credit", orgs: [] }, g: { type: "app-group", file: "/x/g.json" } }, claims: { enabled: false }, secrets: { adapter: "env" }, defaultModel: "m-1" });
+	const s = loadSetup({ POOLSHARK_STATE_DIR: dir }, { home: "/nobody" });
+	assert.equal(s.raw.name, "poolshark");
+	assert.equal(s.raw.defaultModel, "m-1");
+	assert.equal(s.raw.stateDir, dir);
+	assert.equal(s.raw.eventsDir, path.join(dir, "events"));
+	assert.deepEqual(Object.keys(s.raw.sources), ["a", "c", "g"], "the engine's load check sees the sources");
+	assert.equal(s.claimsEnabled, false);
+	assert.equal(s.adapter, "env");
+	assert.equal(s.accountsSource.beta, "beta-1");
+	assert.deepEqual(s.creditSource.orgs, []);
+	assert.equal(s.groupsSource.file, "/x/g.json");
+});
+
+test("the example config in the README passes the load check and turns resets on", () => {
+	const readme = fs.readFileSync(new URL("../README.md", import.meta.url), "utf8");
+	const block = /## Set it up[\s\S]*?```json\n([\s\S]*?)```/.exec(readme)?.[1];
+	assert.ok(block, "the README holds a json example under Set it up");
+	const s = loadSetup({ POOLSHARK_STATE_DIR: setup(JSON.parse(block)) });
+	assert.equal(s.accountsSource.type, "claude-accounts");
+	assert.equal(s.creditSource.orgs.length, 1);
+	assert.deepEqual(s.raw.kindColumns, { judgment: "claude-text" });
+	const sample = /accountsCommand[\s\S]*?```json\n([\s\S]*?)```/.exec(readme)?.[1];
+	assert.deepEqual(Object.keys(JSON.parse(sample)[0]), ["number", "email", "organizationUuid", "accessToken", "expiresAt"]);
+});
+
+test("loadSetup: claims are on and the adapters are env then keychain by default; a bad value is refused", () => {
+	const s = loadSetup({ POOLSHARK_STATE_DIR: setup() });
+	assert.equal(s.claimsEnabled, true);
+	assert.equal(s.adapter, "env+keychain");
+	assert.throws(() => loadSetup({ POOLSHARK_STATE_DIR: setup({ secrets: { adapter: "vault9" } }) }), /secrets\.adapter/);
+	assert.throws(() => loadSetup({ POOLSHARK_STATE_DIR: setup({ claims: { enabled: "yes" } }) }), /claims\.enabled/);
+});
+
+test("a missing default config file is all defaults; a broken or missing named file is refused", () => {
+	const dir = setup();
+	assert.equal(loadSetup({ POOLSHARK_STATE_DIR: dir }).raw.name, "poolshark");
+	assert.throws(() => loadSetup({ POOLSHARK_STATE_DIR: dir }, { configFile: path.join(dir, "absent.json") }), /not readable JSON/);
+	assert.throws(() => loadSetup({ POOLSHARK_STATE_DIR: dir, POOLSHARK_CONFIG: path.join(dir, "absent.json") }), /not readable JSON/);
+	fs.writeFileSync(path.join(dir, "config.json"), "{nope");
+	assert.throws(() => loadSetup({ POOLSHARK_STATE_DIR: dir }), /not readable JSON/);
+	fs.writeFileSync(path.join(dir, "config.json"), "[]");
+	assert.throws(() => loadSetup({ POOLSHARK_STATE_DIR: dir }), /config \(root\): must be an object/);
+});
+
+test("a config fault exits 2 with one line `config <field>: <why>` on every command that reads the config", async () => {
+	const dir = setup({ columns: { a: { tiers: [{ kind: "pool", source: "ghost" }] } } });
+	for (const argv of [["status"], ["tick"], ["credit"], ["lend", "x"]]) {
+		const proc = fakeProc(argv, {});
+		assert.equal(await run(proc, { env: { POOLSHARK_STATE_DIR: dir } }), 2, argv[0]);
+		assert.equal(proc.err, '[poolshark] config columns.a.tiers: source "ghost" is not in sources\n');
+	}
+});
+
+test("status --json through the command reports credit_orgs, resets and the stale tick warning", async () => {
+	const dir = setup({ sources: { a: accountsSource } });
+	fs.writeFileSync(path.join(dir, "credit-left.json"), JSON.stringify({ at: "x", orgs: [{ org: "o1", state: "ok" }] }));
+	fs.writeFileSync(path.join(dir, "last-tick.json"), JSON.stringify({ at: new Date(NOW - 2 * HOUR).toISOString() }));
+	const env = { POOLSHARK_STATE_DIR: dir };
+	const proc = fakeProc(["status", "--json", "--pool-only"], env);
+	assert.equal(await run(proc, { env, now: () => NOW }), 0);
+	const st = JSON.parse(proc.out);
+	assert.deepEqual(st.credit_orgs, [{ org: "o1", state: "ok" }]);
+	assert.deepEqual(st.warnings, [`tick has not run since ${new Date(NOW - 2 * HOUR).toISOString()}`]);
+	const full = fakeProc(["status", "--json"], env);
+	await run(full, { env, now: () => NOW, fetch: resetFetch(50), exec });
+	assert.deepEqual(JSON.parse(full.out).resets.map((r) => [r.account, r.grant, r.usable]), [[1, "g1", true]]);
+});
+
+test("--config is taken out of the arguments before the command, in both spellings, and never after --", () => {
+	assert.deepEqual(takeConfigFlag(["--config", "/c.json", "status"]), { file: "/c.json", argv: ["status"] });
+	assert.deepEqual(takeConfigFlag(["status", "--config=/c.json", "--json"]), { file: "/c.json", argv: ["status", "--json"] });
+	assert.deepEqual(takeConfigFlag(["run", "--", "--config", "x"]), { file: null, argv: ["run", "--", "--config", "x"] });
+	assert.throws(() => takeConfigFlag(["status", "--config"]), /needs a file/);
+});
+
+test("the vault lists the environment names that match the key pattern and reads them through the secrets; makeSecrets chains the named adapters", async () => {
+	const v = makeVault({ get: async (n) => `v-${n}` }, "^ANTHROPIC_API_KEY_[A-Z0-9_]+$", { ANTHROPIC_API_KEY_B: "1", ANTHROPIC_API_KEY_A: "2", HOME: "/h" });
+	assert.deepEqual(await v.list(), ["ANTHROPIC_API_KEY_A", "ANTHROPIC_API_KEY_B"]);
+	assert.equal(await v.read("ANTHROPIC_API_KEY_A"), "v-ANTHROPIC_API_KEY_A");
+	assert.equal(await makeSecrets("env", { X_KEY: "1" }).get("X_KEY"), "1");
+	assert.equal(makeSecrets("env+keychain", {}).name, "env+keychain");
+});
+
+test("an engine command goes to the engine: help prints the poolshark help and exits 0, --config included", async () => {
+	const dir = setup();
+	const file = path.join(dir, "other.json");
+	fs.writeFileSync(file, "{}");
+	const proc = fakeProc(["--config", file, "help"], {});
+	const code = await run(proc, { env: { POOLSHARK_STATE_DIR: dir } });
+	assert.equal(code, 0);
+	assert.equal(proc.out, `${HELP}\n`);
+});
+
+test("an unknown command exits 2 with the usage; a bad config file exits 2 before any command runs", async () => {
+	const proc = fakeProc(["frobnicate"], {});
+	assert.equal(await run(proc, { env: { POOLSHARK_STATE_DIR: setup() } }), 2);
+	assert.match(proc.err, /unknown command frobnicate/);
+	const dir = setup();
+	fs.writeFileSync(path.join(dir, "config.json"), "{nope");
+	const bad = fakeProc(["status"], {});
+	assert.equal(await run(bad, { env: { POOLSHARK_STATE_DIR: dir } }), 2);
+	assert.match(bad.err, /not readable JSON/);
+	assert.equal(await run(fakeProc(["status", "--config"], {}), { env: {} }), 2);
+});
+
+test("lend returns a lease and report records the budget with no output; an unknown lease and a bad number exit 2, an unknown column exits 2, no app exits 3", async () => {
+	const dir = setup({});
+	fs.writeFileSync(path.join(dir, "linear-pools.json"), JSON.stringify({ groups: { pages: ["ALPHA"] }, default: "pages" }));
+	const env = { POOLSHARK_STATE_DIR: dir, LINEAR_ALPHA_CLIENT_ID: "id", LINEAR_ALPHA_CLIENT_SECRET: "sec", LINEAR_TOKEN_URL: "https://tokens.invalid/t" };
+	const fetch = async () => ({ ok: true, json: async () => ({ access_token: "tok-1", expires_in: 600 }) });
+	const lendProc = fakeProc(["lend", "pages"], env);
+	assert.equal(await run(lendProc, { env, fetch }), 0, lendProc.err);
+	const lease = JSON.parse(lendProc.out);
+	assert.equal(lease.app, "alpha");
+	assert.equal(lease.secret, "tok-1");
+	assert.ok(lease.lease_ends_at);
+	const rep = fakeProc(["report", lease.lease, "--remaining", "40", "--reset-at", "2030-01-01T00:00:00Z"], env);
+	assert.equal(await run(rep, { env, fetch }), 0);
+	assert.equal(rep.out, "");
+	const bad = fakeProc(["report", "nope", "--remaining", "1", "--reset-at", "2030-01-01T00:00:00Z"], env);
+	assert.equal(await run(bad, { env, fetch }), 2);
+	assert.match(bad.err, /unknown lease/);
+	const num = fakeProc(["report", lease.lease, "--remaining", "x", "--reset-at", "2030-01-01T00:00:00Z"], env);
+	assert.equal(await run(num, { env, fetch }), 2);
+	const none = fakeProc(["lend", "pages"], env);
+	assert.equal(await run(none, { env, fetch: async () => ({ ok: false, status: 401 }) }), 3);
+	assert.match(none.err, /no app can lend/);
+	const col = fakeProc(["lend", "nope"], env);
+	assert.equal(await run(col, { env, fetch }), 2);
+	assert.match(col.err, /unknown column: nope/);
+});
+
+test("tick reads the credit through the secrets, writes credit-left.json and last-tick.json; credit prints it as text or JSON", async () => {
+	const dir = setup({ sources: { console: { type: "console-credit", orgs: [{ name: "org-a", adminKey: "ADMIN_A", planUsd: 200, grantDay: 1, keys: ["ANTHROPIC_API_KEY_A"] }] } } });
+	const env = { POOLSHARK_STATE_DIR: dir, ADMIN_A: "admin-secret" };
+	const seen = [];
+	const fetch = async (url, o) => {
+		seen.push(o?.headers?.["x-api-key"]);
+		return { ok: true, status: 200, json: async () => ({ data: [], has_more: false }), text: async () => JSON.stringify({ data: [], has_more: false }) };
+	};
+	const proc = fakeProc(["tick", "--json"], env);
+	assert.equal(await run(proc, { env, fetch, now: () => NOW }), 0);
+	const res = JSON.parse(proc.out);
+	assert.equal(res.at, new Date(NOW).toISOString());
+	assert.deepEqual(res.claimed, []);
+	assert.equal(res.readings[0].org, "org-a");
+	assert.ok(seen.length > 0 && seen.every((k) => k === "admin-secret"));
+	assert.doesNotMatch(proc.out, /admin-secret/);
+	assert.ok(fs.existsSync(path.join(dir, "credit-left.json")));
+	assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "last-tick.json"), "utf8")), { at: res.at });
+	const text = fakeProc(["tick"], env);
+	assert.equal(await run(text, { env, fetch, now: () => NOW }), 0);
+	assert.match(text.out, /^tick at /);
+	const asJson = fakeProc(["credit", "--json"], env);
+	assert.equal(await run(asJson, { env, fetch }), 0);
+	assert.equal(JSON.parse(asJson.out).orgs[0].org, "org-a");
+	const asText = fakeProc(["credit"], env);
+	assert.equal(await run(asText, { env, fetch }), 0);
+	assert.match(asText.out, /^credit left \(read /);
+	assert.match(asText.out, /org-a:/);
+});
+
+test("credit with no reading yet exits 0 and says so, as text and as JSON (C-EXIT-1)", async () => {
+	const proc = fakeProc(["credit"], {});
+	assert.equal(await run(proc, { env: { POOLSHARK_STATE_DIR: setup() } }), 0);
+	assert.match(proc.out, /no credit reading yet/);
+	const asJson = fakeProc(["credit", "--json"], {});
+	assert.equal(await run(asJson, { env: { POOLSHARK_STATE_DIR: setup() } }), 0);
+	assert.deepEqual(JSON.parse(asJson.out), { at: null, orgs: [], note: "no credit reading yet" });
+});
+
+test("tick exits 0 with a failing accounts program, names the fault in warnings, writes last-tick.json and a warning event (C-EXIT-1, C-EVT-4)", async () => {
+	const dir = setup({ sources: { a: accountsSource } });
+	const env = { POOLSHARK_STATE_DIR: dir };
+	const broken = async () => {
+		throw new Error("accounts program exploded");
+	};
+	const proc = fakeProc(["tick", "--json"], env);
+	assert.equal(await run(proc, { env, exec: broken, now: () => NOW, fetch: resetFetch(50) }), 0, proc.err);
+	const res = JSON.parse(proc.out);
+	assert.deepEqual(res.claimed, []);
+	assert.equal(res.warnings.length, 1);
+	assert.equal(res.warnings[0].kind, "logins-not-read");
+	assert.match(res.warnings[0].detail, /accounts program exploded/);
+	assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "last-tick.json"), "utf8")), { at: res.at });
+	const events = fs.readFileSync(path.join(dir, "events", "2030-01-10.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+	assert.deepEqual(events, [{ at: res.at, type: "warning", kind: "logins-not-read", detail: res.warnings[0].detail }]);
+	const text = fakeProc(["tick"], env);
+	assert.equal(await run(text, { env, exec: broken, now: () => NOW, fetch: resetFetch(50) }), 0);
+	assert.match(text.out, /warning: .*accounts program exploded/);
+});
+
+
+test("resets list prints the rows; resets claim claims one reset on the named login, by --grant", async () => {
+	const dir = setup({ sources: { a: accountsSource } });
+	const env = { POOLSHARK_STATE_DIR: dir };
+	const base = { env, exec, now: () => NOW };
+	const list = fakeProc(["resets", "list", "--json"], env);
+	assert.equal(await run(list, { ...base, fetch: resetFetch(50) }), 0);
+	assert.deepEqual(JSON.parse(list.out).resets.map((r) => r.grant), ["g1"]);
+	const text = fakeProc(["resets", "list"], env);
+	assert.equal(await run(text, { ...base, fetch: resetFetch(50) }), 0);
+	assert.match(text.out, /#1 /);
+	const posts = [];
+	const claim = fakeProc(["resets", "claim", "1", "--grant", "g1", "--json"], env);
+	assert.equal(await run(claim, { ...base, fetch: resetFetch(99, posts) }), 0);
+	assert.equal(JSON.parse(claim.out).outcome, "reset");
+	assert.equal(posts.length, 1);
+	assert.equal(await run(fakeProc(["resets", "claim", "9"], env), { ...base, fetch: resetFetch(99) }), 2);
+	assert.equal(await run(fakeProc(["resets"], env), { ...base, fetch: resetFetch(99) }), 2);
+});
+
+test("resets without a configured accounts source exits 2 and says so", async () => {
+	const proc = fakeProc(["resets", "list"], {});
+	assert.equal(await run(proc, { env: { POOLSHARK_STATE_DIR: setup() } }), 2);
+	assert.match(proc.err, /accountsCommand/);
+});
+
+test("tick runs rule 2 on the logins; --dry-run and claims.enabled false claim nothing", async () => {
+	const posts = [];
+	const soon = { ...usageBody(10) };
+	soon.cedar_ember.grants[0].ends_at = new Date(NOW + 10 * 60_000).toISOString();
+	const fetch = async (url, o = {}) => (o.method === "POST" ? (posts.push(url), { ok: true, status: 200, text: async () => JSON.stringify({ result: "reset" }) }) : { ok: true, status: 200, text: async () => JSON.stringify(soon) });
+	const env = { POOLSHARK_STATE_DIR: setup({ sources: { a: accountsSource } }) };
+	const dry = fakeProc(["tick", "--dry-run", "--json"], env);
+	assert.equal(await run(dry, { env, exec, now: () => NOW, fetch }), 0);
+	assert.deepEqual(JSON.parse(dry.out).claimed, []);
+	assert.equal(posts.length, 0);
+	const live = fakeProc(["tick", "--json"], env);
+	assert.equal(await run(live, { env, exec, now: () => NOW, fetch }), 0);
+	assert.equal(JSON.parse(live.out).claimed.length, 1);
+	assert.equal(posts.length, 1);
+	const off = { POOLSHARK_STATE_DIR: setup({ sources: { a: accountsSource }, claims: { enabled: false } }) };
+	const offProc = fakeProc(["tick", "--json"], off);
+	assert.equal(await run(offProc, { env: off, exec, now: () => NOW, fetch }), 0);
+	assert.deepEqual(JSON.parse(offProc.out).claimed, []);
+	assert.equal(posts.length, 1);
+});
+
+test("tick skips a rule 2 claim on an account a running pool job marked busy, and claims it once the mark is gone", async () => {
+	const posts = [];
+	const soon = { ...usageBody(10) };
+	soon.cedar_ember.grants[0].ends_at = new Date(NOW + 10 * 60_000).toISOString();
+	const fetch = async (url, o = {}) => (o.method === "POST" ? (posts.push(url), { ok: true, status: 200, text: async () => JSON.stringify({ result: "reset" }) }) : { ok: true, status: 200, text: async () => JSON.stringify(soon) });
+	const dir = setup({ sources: { a: accountsSource } });
+	const env = { POOLSHARK_STATE_DIR: dir };
+	fs.mkdirSync(path.join(dir, "pool-busy"));
+	const mark = path.join(dir, "pool-busy", `1.${process.pid}.0`);
+	fs.writeFileSync(mark, "");
+	const busy = fakeProc(["tick", "--json"], env);
+	assert.equal(await run(busy, { env, exec, now: () => NOW, fetch }), 0);
+	assert.deepEqual(JSON.parse(busy.out).claimed, []);
+	assert.equal(posts.length, 0);
+	fs.rmSync(mark);
+	const free = fakeProc(["tick", "--json"], env);
+	assert.equal(await run(free, { env, exec, now: () => NOW, fetch }), 0);
+	assert.equal(JSON.parse(free.out).claimed.length, 1);
+});
+
+test("tick shows state paused by limit for an org whose key last refused with the limit text", async () => {
+	const dir = setup({ sources: { console: { type: "console-credit", orgs: [{ name: "org-a", adminKey: "ADMIN_A", planUsd: 200, grantDay: 1, keys: ["ANTHROPIC_API_KEY_A"] }] } } });
+	fs.writeFileSync(path.join(dir, "credit-refusals.json"), JSON.stringify({ ANTHROPIC_API_KEY_A: "You have reached your specified API usage limits." }));
+	const env = { POOLSHARK_STATE_DIR: dir, ADMIN_A: "admin-secret" };
+	const fetch = async () => ({ ok: true, status: 200, json: async () => ({ data: [], has_more: false }), text: async () => "{}" });
+	const proc = fakeProc(["tick", "--json"], env);
+	assert.equal(await run(proc, { env, fetch, now: () => NOW }), 0);
+	assert.equal(JSON.parse(proc.out).readings[0].state, "paused by limit");
+});
+
+test("tick --dry-run --json lists the due rule 2 claim in planned, with claims on and with claims off, and sends no POST", async () => {
+	const posts = [];
+	const soon = { ...usageBody(10) };
+	soon.cedar_ember.grants[0].ends_at = new Date(NOW + 10 * 60_000).toISOString();
+	const fetch = async (url, o = {}) => (o.method === "POST" ? (posts.push(url), { ok: true, status: 200, text: async () => JSON.stringify({ result: "reset" }) }) : { ok: true, status: 200, text: async () => JSON.stringify(soon) });
+	for (const claims of [{ enabled: true }, { enabled: false }]) {
+		const env = { POOLSHARK_STATE_DIR: setup({ sources: { a: accountsSource }, claims }) };
+		const dry = fakeProc(["tick", "--dry-run", "--json"], env);
+		assert.equal(await run(dry, { env, exec, now: () => NOW, fetch }), 0);
+		const res = JSON.parse(dry.out);
+		assert.deepEqual(res.planned, [{ account: 1, grant: "g1", rule: 2 }], `claims ${claims.enabled}`);
+		assert.deepEqual(res.claimed, []);
+	}
+	assert.equal(posts.length, 0);
+	const off = { POOLSHARK_STATE_DIR: setup({ sources: { a: accountsSource }, claims: { enabled: false } }) };
+	const live = fakeProc(["tick", "--json"], off);
+	assert.equal(await run(live, { env: off, exec, now: () => NOW, fetch }), 0);
+	assert.equal(JSON.parse(live.out).planned, undefined, "a tick that is not a dry run keeps its shape");
+	assert.equal(posts.length, 0);
+});
+
+test("claims.enabled false still lets resets claim work by hand", async () => {
+	const env = { POOLSHARK_STATE_DIR: setup({ sources: { a: accountsSource }, claims: { enabled: false } }) };
+	const proc = fakeProc(["resets", "claim", "1", "--json"], env);
+	assert.equal(await run(proc, { env, exec, now: () => NOW, fetch: resetFetch(99) }), 0);
+	assert.equal(JSON.parse(proc.out).outcome, "reset");
+});
+
+test("a login program that fails ends resets with exit 1", async () => {
+	const env = { POOLSHARK_STATE_DIR: setup({ sources: { a: accountsSource } }) };
+	const proc = fakeProc(["resets", "list"], env);
+	assert.equal(await run(proc, { env, exec: async () => "not json" }), 1);
+	assert.match(proc.err, /resets failed/);
+});
+
+test("loadAccounts refuses a missing program and a non-array answer", async () => {
+	await assert.rejects(loadAccounts({}), /accountsCommand/);
+	await assert.rejects(loadAccounts(accountsSource, async () => "{}"), /JSON array/);
+	assert.deepEqual(await loadAccounts(accountsSource, async () => "[]"), []);
+});
+
+test("the reset lane claims on a dry column, refuses with the reason, settles on a lost reply and refuses when logins cannot be read", async () => {
+	const mk = (fetch) => ({ beta: "b", claudeVersion: "2.1.0", stateDir: setup(), eventsDir: path.join(setup(), "events"), now: () => NOW, fetch });
+	const accounts = async () => [account];
+	assert.deepEqual(await resetLane(mk(resetFetch(99)), accounts)(), { outcome: "claimed", account: 1 });
+	const low = await resetLane(mk(resetFetch(10)), accounts)();
+	assert.equal(low.outcome, "refused");
+	assert.match(low.detail, /95%/);
+	const lost = async (url, o = {}) => {
+		if (o.method === "POST") throw new Error("socket closed");
+		return { ok: true, status: 200, text: async () => JSON.stringify(usageBody(99)) };
+	};
+	const unknown = await resetLane(mk(lost), accounts)();
+	assert.equal(unknown.outcome, "unknown");
+	assert.equal(unknown.settled, true);
+	const unread = await resetLane(mk(resetFetch(99)), async () => Promise.reject(new Error("no program")))();
+	assert.equal(unread.outcome, "refused");
+	assert.match(unread.detail, /logins not read/);
+});
+
+test("the engine's own commands still run with the reset lane wired: status prints JSON", async () => {
+	const env = { POOLSHARK_STATE_DIR: setup({ sources: { a: accountsSource } }) };
+	const proc = fakeProc(["status", "--json"], env);
+	assert.equal(await run(proc, { env, now: () => NOW }), 0);
+	assert.ok(JSON.parse(proc.out));
+});
