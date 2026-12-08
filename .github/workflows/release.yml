@@ -17,12 +17,14 @@
 # Action tags are pinned to full commit SHAs, each resolved from the action's own repo with
 # `gh api repos/<owner>/<repo>/tags` and confirmed with `.../commits/<sha>`. Re-resolve them on
 # each template update.
-# Promotion to latest is immediate: no second person approves it, and the owner is the only
-# dispatcher. The promote job moves latest only after it proves that the registry holds the
-# tarball the build job made (dist.integrity); a mismatch or a missing version stops it.
-# npm setup (from npm's documentation; not yet run in Actions): the publish and promote jobs install npm 11.21.0
-# first, because trusted publishing needs npm 11.5.1 or later and moving a dist-tag without a token needs 11.21.0
-# or later. The promote job runs npm dist-tag add, so the npm trusted publisher must be allowed to change dist-tags.
+# Publish goes straight to latest: no second person approves it, and the owner is the only
+# dispatcher. The publish job runs npm publish with no --tag, so npm applies latest itself. There is
+# no dist-tag step: npm refused the promote job with E403 ("This trusted publisher cannot manage
+# dist-tags") on 2026-12-05 in another package and on the 0.1.0 release of this one on 2026-12-07,
+# where the owner had to move latest by hand. After publish, the verify job proves that the registry holds the tarball the build
+# job made (dist.integrity) and that latest names this version; a mismatch or a missing version fails it.
+# npm setup (from npm's documentation): the publish job installs npm 11.21.0 first, because trusted
+# publishing needs npm 11.5.1 or later.
 # The build job refuses unless package.json version equals the tag without its leading v.
 name: release
 
@@ -48,7 +50,7 @@ permissions:
   contents: read
 
 # Modes: a preflight (the default) runs the check and build jobs and prints the tarball hash; only a
-# dispatch with mode release reaches the publish job. The promote job waits on publish, so it is
+# dispatch with mode release reaches the publish job. The verify job waits on publish, so it is
 # skipped in a preflight.
 jobs:
   check:
@@ -132,36 +134,39 @@ jobs:
           h=$(sha256sum "$f" | cut -d' ' -f1)
           if [ "$h" != "$APPROVED" ]; then echo "refused: tarball sha256 differs from the approved hash"; exit 1; fi
       # The leading ./ matters: npm reads a bare dist/<name>.tgz as a GitHub repository.
-      - name: Publish to next with provenance
-        run: npm publish ./dist/*.tgz --provenance --access public --tag next
+      - name: Publish to latest with provenance
+        run: npm publish ./dist/*.tgz --provenance --access public
 
-  promote:
+  verify:
     needs: publish
     runs-on: ubuntu-latest
-    environment: release
     permissions:
       contents: read
-      id-token: write
     steps:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
-      - name: Install npm 11.21.0 (a dist-tag move without a token needs 11.21.0 or later)
-        run: npm install -g npm@11.21.0
-      - name: Promote next to latest (immediate, no second approval; registry integrity checked first)
+      - name: Verify the registry holds the built tarball under latest
         env:
           PKG_NAME: ${{ needs.publish.outputs.name }}
           PKG_VERSION: ${{ needs.publish.outputs.version }}
           EXPECTED: ${{ needs.publish.outputs.integrity }}
         run: |
-          if [ -z "$PKG_NAME" ] || [ -z "$PKG_VERSION" ] || [ -z "$EXPECTED" ]; then echo "refused: the publish job gave no name, version or integrity"; exit 1; fi
+          if [ -z "$PKG_NAME" ] || [ -z "$PKG_VERSION" ] || [ -z "$EXPECTED" ]; then echo "failed: the publish job gave no name, version or integrity"; exit 1; fi
           got=""
-          for try in 1 2 3 4 5; do
+          for try in $(seq 1 18); do # up to 3 minutes: npm listed a new version after more than 50 seconds on 2026-12-05
             got=$(npm view "$PKG_NAME@$PKG_VERSION" dist.integrity 2>/dev/null || true)
             [ -n "$got" ] && break
             sleep 10
           done
-          if [ -z "$got" ]; then echo "refused: the registry does not hold this version"; exit 1; fi
-          if [ "$got" != "$EXPECTED" ]; then echo "refused: the registry integrity differs from the built tarball"; exit 1; fi
-          npm dist-tag add "$PKG_NAME@$PKG_VERSION" latest
+          if [ -z "$got" ]; then echo "failed: the registry does not hold this version"; exit 1; fi
+          if [ "$got" != "$EXPECTED" ]; then echo "failed: the registry integrity differs from the built tarball"; exit 1; fi
+          latest=""
+          for try in $(seq 1 18); do # up to 3 minutes: npm listed a new version after more than 50 seconds on 2026-12-05
+            latest=$(npm view "$PKG_NAME" dist-tags.latest 2>/dev/null || true)
+            [ "$latest" = "$PKG_VERSION" ] && break
+            sleep 10
+          done
+          if [ "$latest" != "$PKG_VERSION" ]; then echo "failed: latest is ${latest:-not set}, not $PKG_VERSION"; exit 1; fi
+          echo "verified: $PKG_NAME@$PKG_VERSION is latest and its integrity equals the built tarball"
