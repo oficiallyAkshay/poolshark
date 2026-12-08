@@ -1,0 +1,189 @@
+{
+  "version": "1.1",
+  "generated": "2026-12-08",
+  "footfall_config": "1.1",
+  "sources": {
+    "github": {
+      "status": "ok"
+    },
+    "clonometer": {
+      "status": "ok"
+    },
+    "footfall-package": {
+      "status": "skipped",
+      "code": "NOT_FOUND"
+    }
+  },
+  "metrics": {
+    "github.last_commit": {
+      "display": "2026-12-08",
+      "label": "github.last_commit",
+      "kind": "label",
+      "exact": true,
+      "as_of": "2026-12-08",
+      "stale_after_days": 7,
+      "bound": "exact",
+      "owner_excluded": false,
+      "source": "github",
+      "hidden": true
+    },
+    "github.licence": {
+      "display": "MIT",
+      "label": "github.licence",
+      "kind": "label",
+      "exact": true,
+      "as_of": "2026-12-08",
+      "stale_after_days": 7,
+      "bound": "exact",
+      "owner_excluded": false,
+      "source": "github",
+      "hidden": true
+    },
+    "github.version": {
+      "display": "v0.1.0",
+      "label": "github.version",
+      "kind": "label",
+      "exact": true,
+      "as_of": "2026-12-08",
+      "stale_after_days": 7,
+      "bound": "exact",
+      "owner_excluded": false,
+      "source": "github",
+      "hidden": true
+    },
+    "github.releases": {
+      "display": "< 10",
+      "label": "github.releases",
+      "kind": "count",
+      "exact": false,
+      "as_of": "2026-12-08",
+      "stale_after_days": 7,
+      "bound": "exact",
+      "owner_excluded": false,
+      "source": "github"
+    },
+    "github.stars": {
+      "display": "< 50",
+      "label": "github.stars",
+      "kind": "count",
+      "exact": false,
+      "as_of": "2026-12-08",
+      "stale_after_days": 7,
+      "bound": "exact",
+      "owner_excluded": false,
+      "source": "github"
+    },
+    "github.forks": {
+      "display": "< 10",
+      "label": "github.forks",
+      "kind": "count",
+      "exact": false,
+      "as_of": "2026-12-08",
+      "stale_after_days": 7,
+      "bound": "exact",
+      "owner_excluded": true,
+      "source": "github"
+    },
+    "github.watchers": {
+      "display": "< 10",
+      "label": "github.watchers",
+      "kind": "count",
+      "exact": false,
+      "as_of": "2026-12-08",
+      "stale_after_days": 7,
+      "bound": "exact",
+      "owner_excluded": false,
+      "source": "github"
+    },
+    "github.contributors": {
+      "display": "< 5",
+      "label": "github.contributors",
+      "kind": "count",
+      "exact": false,
+      "as_of": "2026-12-08",
+      "stale_after_days": 7,
+      "bound": "exact",
+      "owner_excluded": true,
+      "source": "github"
+    },
+    "github.clones": {
+      "display": "< 10",
+      "label": "github.clones",
+      "kind": "count",
+      "exact": false,
+      "as_of": "2026-12-08",
+      "stale_after_days": 7,
+      "bound": "exact",
+      "owner_excluded": false,
+      "source": "github"
+    },
+    "github.page_views": {
+      "display": "< 50",
+      "label": "github.page_views",
+      "kind": "count",
+      "exact": false,
+      "as_of": "2026-12-08",
+      "stale_after_days": 7,
+      "bound": "exact",
+      "owner_excluded": false,
+      "source": "github"
+    },
+    "github.unique_visitors": {
+      "display": "< 10",
+      "label": "github.unique_visitors",
+      "kind": "count",
+      "exact": false,
+      "as_of": "2026-12-08",
+      "stale_after_days": 7,
+      "bound": "exact",
+      "owner_excluded": false,
+      "source": "github"
+    },
+    "clonometer.unique_cloners": {
+      "display": "< 10",
+      "label": "clonometer.unique_cloners",
+      "kind": "count",
+      "exact": false,
+      "as_of": "2026-12-08",
+      "stale_after_days": 7,
+      "bound": "exact",
+      "owner_excluded": false,
+      "source": "clonometer"
+    },
+    "github.references": {
+      "display": "< 10",
+      "label": "github.references",
+      "kind": "count",
+      "exact": false,
+      "as_of": "2026-12-08",
+      "stale_after_days": 7,
+      "bound": "lower",
+      "owner_excluded": true,
+      "source": "github"
+    },
+    "clonometer.clones_7d": {
+      "display": "< 10",
+      "label": "clonometer.clones_7d",
+      "kind": "count",
+      "exact": false,
+      "as_of": "2026-12-08",
+      "stale_after_days": 7,
+      "bound": "exact",
+      "owner_excluded": false,
+      "source": "clonometer",
+      "hidden": true
+    },
+    "clonometer.clones_total": {
+      "display": "< 10",
+      "label": "clonometer.clones_total",
+      "kind": "count",
+      "exact": false,
+      "as_of": "2026-12-08",
+      "stale_after_days": 7,
+      "bound": "exact",
+      "owner_excluded": false,
+      "source": "clonometer",
+      "hidden": true
+    }
+  }
+}
