@@ -1,4 +1,11 @@
 {
   "version": "1.0",
-  "flips": {}
+  "flips": {
+    "clonometer.clones_7d": "2026-12-09",
+    "clonometer.clones_total": "2026-12-09",
+    "clonometer.unique_cloners": "2026-12-09"
+  },
+  "pending": {
+    "github.clones": "2026-12-09"
+  }
 }
