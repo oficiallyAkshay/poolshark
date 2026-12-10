@@ -20,9 +20,9 @@ Every change that users can see needs one file in `.changeset/`, named in kebab 
 
 ```
 ---
-package: poolshark
-bump: patch
+"poolshark": patch
 ---
+
 One line for users, up to 200 characters.
 ```
 
