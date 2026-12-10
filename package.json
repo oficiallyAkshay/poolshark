@@ -17,6 +17,7 @@
   },
   "files": [
     "src",
+    "!src/engine/CARVE.md",
     "LICENSE",
     "README.md"
   ],
