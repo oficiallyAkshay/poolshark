@@ -12,11 +12,11 @@ import { BROWSER, KEY_A, apiError, capture, fakeFetch, fakeVault, json, lockOpts
 const NOW = Date.parse("2026-11-16T10:00:00Z");
 const list = { activeAccountNumber: 2, accounts: [{ number: 2, email: "person@example.com", usageStatus: "ok", usage: { fiveHour: { pct: 10 }, sevenDay: { pct: 40, resetsAt: "2026-11-20" } } }] };
 
-function setup({ config = testConfig({ decisionSourceName: "prov" }), fetch = fakeFetch(() => json(200, {})), provider = { ask: async () => ({}) }, poolList = list } = {}) {
+function setup({ config = testConfig(), fetch = fakeFetch(() => json(200, {})), poolList = list } = {}) {
 	const out = capture();
-	const vault = fakeVault({ names: [KEY_A], values: { [KEY_A]: "value-a", [BROWSER]: "browser", TEST_DECIDE_KEY: "d" } });
+	const vault = fakeVault({ names: [KEY_A], values: { [KEY_A]: "value-a", [BROWSER]: "browser" } });
 	const poolReads = { n: 0 };
-	const deps = { vault, env: {}, lockOpts, fetch, provider, now: () => NOW, readPoolList: async () => (poolReads.n++, poolList) };
+	const deps = { vault, env: {}, lockOpts, fetch, now: () => NOW, readPoolList: async () => (poolReads.n++, poolList) };
 	return { out, config, vault, poolReads, fetch, run: (argv) => main(argv, { config, deps, io: out.io }) };
 }
 
@@ -24,13 +24,12 @@ test("status --json keeps the old shape with every field its readers use, and ho
 	const s = setup();
 	assert.equal(await s.run(["status", "--json"]), EXIT.OK);
 	const st = JSON.parse(s.out.stdout);
-	assert.deepEqual(Object.keys(st), ["prov", "credit_source", "credit", "browser_key", "pool", "remote", "active_login", "open_batches", "decisions_today", "recent_jobs", "date_utc", "agent", "last_tick_at", "head", "credit_orgs", "next_run_at", "resets", "warnings"]);
+	assert.deepEqual(Object.keys(st), ["credit_source", "credit", "browser_key", "pool", "remote", "active_login", "open_batches", "decisions_today", "recent_jobs", "date_utc", "agent", "last_tick_at", "head", "credit_orgs", "next_run_at", "resets", "warnings"]);
 	assert.deepEqual([st.last_tick_at, st.head, st.next_run_at, st.credit_orgs, st.resets, st.warnings], [null, null, null, [], [], ["tick has never run"]]);
 	assert.deepEqual(st.active_login, { number: 2, email: "p…@….com" });
 	assert.deepEqual(st.pool[0], { number: 2, email: "p…@….com", room: true, headroom: 60, resets_at: "2026-11-20", usage_status: "ok" });
 	assert.deepEqual(st.credit, [{ id: KEY_A, answer: "answers", until: null, status: null, detail: null }]);
 	assert.equal(st.browser_key.id, BROWSER);
-	assert.deepEqual(st.prov, { enabled: true, reason: null });
 	assert.equal(s.out.stdout.includes("person"), false);
 	assert.deepEqual(readEventsSync(s.config), [], "status writes no event");
 });
@@ -67,7 +66,6 @@ test("status --pool-only reads no key and asks nothing live", async () => {
 	assert.equal(st.credit_source, "skipped");
 	assert.deepEqual(st.credit, []);
 	assert.equal(st.browser_key, null);
-	assert.equal(st.prov, undefined);
 	assert.equal(s.vault.calls.list, 0);
 	assert.deepEqual(s.vault.calls.read, []);
 	assert.equal(s.fetch.calls.length, 0);
@@ -109,13 +107,12 @@ test("the status table names each lane in words, with the install job's rows", a
 	await setNotCovered(s.config, NOW);
 	fs.writeFileSync(path.join(s.config.stateDir, "status-rows.json"), JSON.stringify([{ name: "self-test", state: "passed 2 hours ago" }, {}]));
 	await s.run(["status"]);
-	assert.match(s.out.stdout, /prov +- +enabled/);
 	assert.match(s.out.stdout, /credit +TEST_CREDIT_KEY_A +answers/);
 	assert.match(s.out.stdout, /browser +TEST_BROWSER_KEY +usage limit until 2026-12-01/);
 	assert.match(s.out.stdout, /agent +- +not covered since 2026-11-16/);
 	assert.match(s.out.stdout, /pool +2 p…@….com +room, headroom 60%, resets 2026-11-20/);
 	assert.match(s.out.stdout, /self-test: passed 2 hours ago\nrow: $/m);
-	const off = setup({ provider: undefined, poolList: null });
+	const off = setup({ poolList: null });
 	await off.run(["status", "--pool-only"]);
 	assert.match(off.out.stdout, /credit +- +not asked \(--pool-only\)/);
 	assert.match(off.out.stdout, /pool +- +account list unavailable/);
@@ -123,14 +120,7 @@ test("the status table names each lane in words, with the install job's rows", a
 	assert.equal(await off.run(["status", "--all"]), EXIT.USAGE);
 });
 
-test("status shows a provider with no key, no provider, the off switch, and the remote service", async () => {
-	const noKey = setup();
-	noKey.vault.values.TEST_DECIDE_KEY = undefined;
-	await noKey.run(["status", "--json"]);
-	assert.deepEqual(JSON.parse(noKey.out.stdout).prov, { enabled: false, reason: "no key" });
-	const none = setup({ provider: null });
-	await none.run(["status", "--json"]);
-	assert.deepEqual(JSON.parse(none.out.stdout).prov, { enabled: false, reason: "not configured" });
+test("status shows the off switch and the remote service", async () => {
 	const config = testConfig({ role: "dev", remote: { url: "http://service:1", tokenField: "TEST_TOKEN" } });
 	const remote = setup({ config, fetch: fakeFetch((u) => (u.endsWith("/health") ? json(200, { ok: true }) : json(200, {}))) });
 	await remote.run(["status", "--json"]);

@@ -31,7 +31,7 @@ import { probeKey } from "./probe.mjs";
 import { remoteBlockReason, runRemote, serviceHealth } from "./remote.mjs";
 import { isTextJob, planLanes, poolPossible, requestedTools } from "./planner.mjs";
 import { DEFAULT_MODE, isRunCaller } from "./caller-guard.mjs";
-import { DEFAULT_MAX_TOKENS, EXIT } from "./settings.mjs";
+import { DEFAULT_MAX_TOKENS, EXIT, localOnly } from "./settings.mjs";
 
 export const SETTLED_KEEP_MS = 24 * 60 * 60 * 1000;
 
@@ -102,10 +102,11 @@ export async function gatherPlan(job, d, { dropSpent = false } = {}) {
 	const agentKeys = agentPossible ? await d.keyWalk.creditKeys({ lane: "agent" }) : undefined;
 	const agentReady = agentPossible ? await (d.agentState ? d.agentState() : agentState({ config: d.config, exec: d.exec })) : undefined;
 	const remote = Boolean(d.config.remote);
-	const poolList = poolPossible(job, { remote }) ? await d.readPoolList() : null;
+	const poolList = poolPossible(job) ? await d.readPoolList() : null;
 	let remoteBlock = remote ? remoteBlockReason(job) : null;
-	// Ready, not only reachable: a draining service takes no job. A decision has its own move to the next lane.
-	if (remote && !remoteBlock && !job.creditOnly && job.decisionPayload === undefined && (await serviceHealth(d.config.remote.url, d.fetch)).draining) remoteBlock = "the job service is restarting";
+	if (remote && !remoteBlock && localOnly(d.config, job.caller)) remoteBlock = `caller ${job.caller} runs only on this machine`;
+	// Ready, not only reachable: a draining service takes no job.
+	if (remote && !remoteBlock && !job.creditOnly && (await serviceHealth(d.config.remote.url, d.fetch)).draining) remoteBlock = "the job service is restarting";
 	return { ...planLanes({ config: d.config, job, keys, batchKeys, agentKeys, agentState: agentReady, poolList, remote, remoteBlock, resetReady: Boolean(d.lanes?.reset) }), poolList };
 }
 

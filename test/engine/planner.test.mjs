@@ -23,7 +23,7 @@ test("a text job with a usable credit key and a pool account with room plans the
 });
 
 test("a text job keeps credit first on the dev role with a remote service", () => {
-	assert.deepEqual(plan({ kind: "mechanical" }, { remote: true }).steps.map((s) => s.lane), ["credit", "remote"]);
+	assert.deepEqual(plan({ kind: "mechanical" }, { remote: true }).steps.map((s) => s.lane), ["credit", "remote", "pool"]);
 });
 
 test("a --text-only judgment job plans the credit first", () => {
@@ -88,15 +88,16 @@ test("credit is skipped when switched off or keyless", () => {
 test("a credit-only job has no pool step and reads no account list", () => {
 	assert.deepEqual(plan({ kind: "mechanical", creditOnly: true }).steps.map((s) => s.lane), ["credit"]);
 	assert.equal(poolPossible({ kind: "mechanical", creditOnly: true }), false);
-	assert.equal(poolPossible({ kind: "mechanical" }, { remote: true }), false);
 	assert.equal(poolPossible({ kind: "mechanical", repo: "r" }), false);
 	assert.equal(poolPossible({ kind: "mechanical" }), true);
 });
 
-test("the remote step replaces the pool with the dev role", () => {
-	assert.deepEqual(plan({ kind: "judgment" }, { remote: true }).steps, [{ lane: "remote", account: "service" }]);
+test("with the dev role the remote step comes first and this machine's pool after it", () => {
+	assert.deepEqual(plan({ kind: "judgment" }, { remote: true }).steps, [{ lane: "remote", account: "service" }, { lane: "pool", account: 1 }]);
+	assert.deepEqual(plan({ kind: "judgment" }, { remote: true, poolList: null }).steps, [{ lane: "remote", account: "service" }]);
 	const blocked = plan({ kind: "judgment", cwd: "/x" }, { remote: true, remoteBlock: "--cwd names a folder on this machine" });
-	assert.deepEqual(blocked.steps, []);
+	assert.deepEqual(blocked.steps, [{ lane: "pool", account: 1 }]);
+	assert.deepEqual(plan({ kind: "judgment", repo: "r", branch: "b" }, { remote: true }).steps, [{ lane: "remote", account: "service" }], "a repository job never runs on this machine");
 	assert.equal(blocked.skipped[0], "remote: --cwd names a folder on this machine");
 	assert.match(plan({ kind: "judgment", repo: "r" }).skipped.at(-1), /runs only through the job service/);
 });

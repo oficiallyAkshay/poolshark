@@ -46,7 +46,6 @@ const lendTiers = (source) => Object.freeze([Object.freeze({ kind: "lend", sourc
 export const DEFAULT_COLUMNS = Object.freeze({
 	[DEFAULT_COLUMN]: claudeTiers(),
 	"claude-agent": claudeTiers(),
-	"claude-decision": claudeTiers(),
 	"linear-pages": lendTiers("linear-pages"),
 	"linear-workers": lendTiers("linear-workers"),
 });
@@ -66,9 +65,10 @@ export class ConfigError extends Error {
 const NAME_RE = /^[a-z][a-z0-9-]{0,31}$/;
 const MAC_ID_RE = /^[A-Za-z0-9_-]{1,23}$/;
 const ENV_NAME_RE = /^[A-Z][A-Z0-9_]*$/;
-const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const MODEL_RE = /^[A-Za-z0-9._-]+$/;
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
+const CALLER_NAME_RE = /^[A-Za-z0-9._/-]{1,80}$/;
+const SERVICE_REPO_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
@@ -180,6 +180,32 @@ function checkKindColumns(raw, columns) {
 	return Object.freeze({ ...map });
 }
 
+/**
+ * The job service this machine serves (`serve`), or null: `{ port, host, tokenField, maxConcurrent, repos }`. `repos` maps a
+ * repository name to the absolute path of a clone on this machine; a repository job names one of them.
+ */
+function checkService(raw) {
+	const svc = optional(raw, "service", (v) => v === null || isObject(v), "must be an object", null);
+	if (!svc) return null;
+	if (!(Number.isInteger(svc.port) && svc.port >= 0 && svc.port < 65536)) throw new ConfigError("service.port", "must be a port number");
+	if (!envName(svc.tokenField)) throw new ConfigError("service.tokenField", "must be a key name");
+	if (svc.host !== undefined && !(typeof svc.host === "string" && svc.host.length > 0)) throw new ConfigError("service.host", "must be a host name or address");
+	if (svc.maxConcurrent !== undefined && !wholePositive(svc.maxConcurrent)) throw new ConfigError("service.maxConcurrent", "must be a whole number above 0");
+	const repos = svc.repos ?? {};
+	if (!isObject(repos)) throw new ConfigError("service.repos", "must map repository names to clone paths");
+	for (const [name, dir] of Object.entries(repos)) {
+		if (!SERVICE_REPO_RE.test(name)) throw new ConfigError(`service.repos.${name}`, "is not a repository name");
+		if (!absolute(dir)) throw new ConfigError(`service.repos.${name}`, "must be an absolute path");
+	}
+	return Object.freeze({ port: svc.port, host: svc.host ?? "127.0.0.1", tokenField: svc.tokenField, maxConcurrent: svc.maxConcurrent ?? 2, repos: Object.freeze({ ...repos }) });
+}
+
+/** True when this caller never sends a job to the job service: its name, or its name before a `:`, is on `localOnlyCallers`. */
+export function localOnly(config, caller) {
+	if (!caller) return false;
+	return config.localOnlyCallers.some((c) => caller === c || caller.startsWith(`${c}:`));
+}
+
 function checkReviewLoop(raw) {
 	const loop = optional(raw, "reviewLoop", isObject, "must be an object", null);
 	if (!loop) return Object.freeze({ enabled: false });
@@ -224,7 +250,6 @@ export function loadConfig(raw) {
 		macId: need(raw, "macId", (v) => typeof v === "string" && MAC_ID_RE.test(v), "must be 1 to 23 of [A-Za-z0-9_-]"),
 		keyPattern,
 		browserKey: optional(raw, "browserKey", (v) => v === null || envName(v), "must be a key name", null),
-		decisionKey: optional(raw, "decisionKey", (v) => v === null || envName(v), "must be a key name", null),
 		disableEnv: optional(raw, "disableEnv", envName, "must be an environment name", null),
 		laneKeys: Object.freeze({ agent: Object.freeze([...(laneKeys.agent ?? [])]), batch: Object.freeze([...(laneKeys.batch ?? [])]) }),
 		// Key name to the epoch time its credit expires; it only orders the keys (keys.mjs spreadKeys).
@@ -239,15 +264,14 @@ export function loadConfig(raw) {
 		sdkPath: optional(raw, "sdkPath", absolute, "must be an absolute path", null),
 		defaultModel: need(raw, "defaultModel", model, "must be a model id"),
 		probeModel: optional(raw, "probeModel", model, "must be a model id", null),
-		decisionModel: need(raw, "decisionModel", model, "must be a model id"),
 		// The environment name that carries the job service's settings file (message hook, push guard) to a pool child.
 		settingsChannelEnv: optional(raw, "settingsChannelEnv", envName, "must be an environment name", null),
 		// The environment name the worker sets on every session it starts: a call with it in its own environment or in that of
 		// any process above it is held as a board session, whatever its --caller says (caller-guard.mjs). null = no such fact.
 		workerSessionEnv: optional(raw, "workerSessionEnv", envName, "must be an environment name", null),
-		// The decision provider's name as the output's `source` and lane, and as the status row's key.
-		decisionSourceName: optional(raw, "decisionSourceName", (v) => typeof v === "string" && NAME_RE.test(v) && v !== "claude", "must be a lower-case name other than claude", "provider"),
-		decisionRepos: Object.freeze([...optional(raw, "decisionRepos", (v) => Array.isArray(v) && v.every((r) => typeof r === "string" && REPO_RE.test(r)), "must be a list of owner/name", [])].map((r) => r.toLowerCase())),
+		// Callers that never send a job to the job service: a name matches itself and every `<name>:<anything>`.
+		localOnlyCallers: Object.freeze([...optional(raw, "localOnlyCallers", (v) => Array.isArray(v) && v.every((c) => typeof c === "string" && CALLER_NAME_RE.test(c)), "must be a list of caller names", [])]),
+		service: checkService(raw),
 		// Tool names every pool job is denied (`--disallowedTools`), and plugin names (any marketplace) turned off for a pool job only.
 		disallowedTools: Object.freeze([...optional(raw, "disallowedTools", list, "must be a list of tool names", DEFAULT_DISALLOWED_TOOLS)]),
 		pluginsOff: Object.freeze([...optional(raw, "pluginsOff", list, "must be a list of plugin names", [])]),

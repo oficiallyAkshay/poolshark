@@ -34,11 +34,12 @@ import { LendError, mintLinearToken, runLend, runReport } from "./sources/lend.m
 import { createLinearGroups } from "./sources/linear-groups.mjs";
 
 export const HELP = [
-	'usage: poolshark [--config <file>] run --kind <kind> [--model <id>] [--text-only] [--batchable] [--credit-only] [--max-tokens <n>] [--column <name>] [--caller <name>] [--dry-run] [--json] -- "<prompt>"',
+	'usage: poolshark [--config <file>] run --kind <kind> [--model <id>] [--text-only] [--batchable] [--credit-only] [--max-tokens <n>] [--column <name>] [--caller <name>] [--job-id <12 hex>] [--dry-run] [--json] -- "<prompt>"',
 	"       poolshark status [--json] [--pool-only]",
 	"       poolshark keys [--json]",
 	"       poolshark api            (one versioned envelope on stdin)",
-	"       poolshark collect <job-id>",
+	"       poolshark collect <job-id> | wait <job-id> | cancel <job-id>",
+	"       poolshark serve           (the job service: the config's service block; another machine's run sends it jobs)",
 	"       poolshark self-test [--json]",
 	"       poolshark tick [--json] [--dry-run]   (credit readings, expiry warnings, rule 2 reset claims; run it every 15 minutes)",
 	"       poolshark credit [--json]             (credit left per organization, as the last tick read it)",
@@ -166,9 +167,11 @@ export async function run(proc = process, deps = {}) {
 	};
 	let argv;
 	let setup;
+	let configFile = null;
 	try {
 		const taken = takeConfigFlag(proc.argv.slice(2));
 		argv = taken.argv;
+		configFile = taken.file ? path.resolve(taken.file) : null;
 		setup = loadSetup(env, { ...deps, configFile: taken.file });
 	} catch (e) {
 		return fail(e.message, EXIT.USAGE);
@@ -182,7 +185,8 @@ export async function run(proc = process, deps = {}) {
 
 	if (!OWN.has(argv[0])) {
 		const readResets = ctx ? async () => resetsRows(await readRows(ctx, await accountsOf())) : undefined;
-		const providers = { vault: makeVault(secrets, raw.keyPattern, env), env, now, readResets, ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
+		const selfCommand = [process.execPath, self, ...(configFile ? ["--config", configFile] : [])];
+		const providers = { vault: makeVault(secrets, raw.keyPattern, env), env, now, readResets, selfCommand, ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
 		proc.argv = [...proc.argv.slice(0, 2), ...argv];
 		return entry(raw, providers, proc);
 	}
