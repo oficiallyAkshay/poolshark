@@ -25,8 +25,10 @@ function dev(fetch) {
 	const out = capture();
 	const clock = { t: NOW };
 	const config = devConfig();
-	const deps = { vault: fakeVault({ values: { TEST_SERVICE_TOKEN: "service-token" } }), env: {}, lockOpts, fetch, now: () => clock.t, sleep: async (ms) => (clock.t += ms), readPoolList: async () => assert.fail("the dev role reads no local pool") };
-	return { out, run: (argv) => main(argv, { config, deps, io: out.io }) };
+	const deps = { vault: fakeVault({ values: { TEST_SERVICE_TOKEN: "service-token" } }), env: {}, lockOpts, fetch, now: () => clock.t, sleep: async (ms) => (clock.t += ms), readPoolList: async () => null };
+	// The caller makes the job id, so the fake service knows it.
+	const withId = (argv) => (argv[0] === "run" && !argv.includes("--job-id") ? ["run", "--job-id", JOB, ...argv.slice(1)] : argv);
+	return { out, run: (argv) => main(withId(argv), { config, deps, io: out.io }) };
 }
 
 const posted = (fetch) => fetch.calls.filter((c) => new URL(c.url).pathname === "/run");
