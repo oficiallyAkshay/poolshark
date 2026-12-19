@@ -1,6 +1,6 @@
 /**
  * src/engine/redact.mjs - the one home of secret shapes. Every redactor and every secret check in the package (the key walk, the
- * remote client, the decision path) reads its shapes here. A shape added here holds everywhere.
+ * remote client) reads its shapes here. A shape added here holds everywhere.
  * Pure: no file, no setting. The bias is to over-redact a look-alike: a leaked secret costs more than a hidden word.
  */
 

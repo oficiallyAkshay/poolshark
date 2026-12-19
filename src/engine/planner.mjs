@@ -8,8 +8,9 @@
  *     credit, then the pool when an account has room: monthly credit is used before it expires.
  *   a kind config lists as agent-ready, asking only for tools in its list:  agent, then the pool.
  *   anything else (a judgment job with its tools):  the pool.
- * A credit-only job has no pool step. With the dev role and a remote service, the remote step replaces the pool.
- * A repository job runs only through the remote service.
+ * A credit-only job has no pool step. With the dev role and a remote service, the remote step comes first and the pool on this
+ * machine after it: the router runs that pool step only when the service never acknowledged the job. A repository job runs only
+ * through the remote service.
  */
 import { pickPoolAccount } from "./room.mjs";
 import { DEFAULT_COLUMN, SHELL_TOOLS } from "./settings.mjs";
@@ -51,7 +52,7 @@ export function autoTextOnly(job, { exists, home }) {
 }
 
 /** True when a pool step is possible for this job, so the account list is worth reading. */
-export const poolPossible = (job, { remote = false } = {}) => !job.creditOnly && !remote && !job.repo;
+export const poolPossible = (job) => !job.creditOnly && !job.repo;
 
 function keyStep(lane, keys, skipped) {
 	if (keys?.source === "disabled") {
@@ -139,8 +140,6 @@ function poolTier({ job, poolList, remote, remoteBlock, steps, skipped }) {
 	if (remote) {
 		if (remoteBlock) skipped.unshift(`remote: ${remoteBlock}`);
 		else steps.push({ lane: "remote", account: "service" });
-		skipped.push("pool: this machine sends pool jobs to the job service");
-		return false;
 	}
 	if (job.repo) {
 		skipped.push("pool: a --repo job runs only through the job service, which this machine does not reach");

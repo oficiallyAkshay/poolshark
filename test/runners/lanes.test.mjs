@@ -147,8 +147,8 @@ const okRun = (result = "done", model = "model-main") =>
 	]);
 
 test("pool children have every key name stripped", () => {
-	const config = poolConfig({ remote: { url: "http://h:1", tokenField: "TEST_SERVICE_TOKEN" }, role: "dev" });
-	const env = childEnv(config, { PATH: "/bin", TEST_CREDIT_KEY_A: "a", TEST_BROWSER_KEY: "b", TEST_DECIDE_KEY: "d", OWN_PAID_KEY: "o", TEST_SERVICE_TOKEN: "t", ANTHROPIC_API_KEY: "k", CLAUDE_CONFIG_DIR: "/p", CLAUDE_CODE_OAUTH_TOKEN: "x", KEEP: "1" }, { EXTRA: "2" });
+	const config = poolConfig({ remote: { url: "http://h:1", tokenField: "TEST_SERVICE_TOKEN" }, role: "dev", service: { port: 1, tokenField: "TEST_SERVED_TOKEN" } });
+	const env = childEnv(config, { PATH: "/bin", TEST_CREDIT_KEY_A: "a", TEST_BROWSER_KEY: "b", TEST_SERVED_TOKEN: "s", OWN_PAID_KEY: "o", TEST_SERVICE_TOKEN: "t", ANTHROPIC_API_KEY: "k", CLAUDE_CONFIG_DIR: "/p", CLAUDE_CODE_OAUTH_TOKEN: "x", KEEP: "1" }, { EXTRA: "2" });
 	assert.deepEqual(env, { PATH: "/bin", KEEP: "1", CLAUDE_CODE_PROMPT_CACHE_TTL: "5m", EXTRA: "2" });
 });
 

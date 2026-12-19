@@ -76,6 +76,10 @@ poolshark reads one JSON file: `--config <file>`, else `$POOLSHARK_CONFIG`, else
 
 `expiresAt` is a time in milliseconds since 1970. poolshark never refreshes a token, and it never calls a login whose token has expired. Run `poolshark resets list` to check the file and the logins: it prints each time in UTC.
 
+## Two machines
+
+One machine can run jobs for another. On the machine that serves, add `"service": { "port": 8000, "tokenField": "POOLSHARK_SERVICE_TOKEN" }` and run `poolshark serve`. On the other, set `"role": "dev"` and `"remote": { "url": "http://serving-host:8000", "tokenField": "POOLSHARK_SERVICE_TOKEN" }`. Each job carries an id that the caller makes (`run --job-id`, else one is made), and the service never runs an id twice. A job runs on the calling machine only when the service never took it. Callers named in `localOnlyCallers` always run on their own machine. `docs/duties.md` lists each duty a caller can count on.
+
 ## Security and limits
 
 poolshark needs your own API keys and Claude logins, read through the environment or the macOS keychain, and sends each only to the service it belongs to.

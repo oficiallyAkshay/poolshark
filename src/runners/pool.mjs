@@ -4,7 +4,7 @@
  * On the active login when it has room; when it is full, on another account with room through the account-switch
  * tool: `<cswap> run --require-session --share-history <account> -- <claude args>`, with the claude program's folder
  * first on PATH (the tool starts the first `claude` there). The child's environment never holds a key: every credit
- * key name, the browser and decision keys, the names config lists as handed, the remote token, API keys and the
+ * key name, the browser key, the service token, the names config lists as handed, the remote token, API keys and the
  * profile folder are removed. A job with no working folder runs in an empty scratch folder with instruction files off.
  */
 import nodeFs from "node:fs";
@@ -44,7 +44,7 @@ export function jobGrant(config, job) {
 /** A child environment with every key name removed. `extra` is added last. */
 export function childEnv(config, base, extra = {}) {
 	const env = { ...base };
-	const names = new Set([...STRIPPED, ...config.handedKeyNames, config.browserKey, config.decisionKey, config.remote?.tokenField].filter(Boolean));
+	const names = new Set([...STRIPPED, ...config.handedKeyNames, config.browserKey, config.remote?.tokenField, config.service?.tokenField].filter(Boolean));
 	for (const name of Object.keys(env)) if (names.has(name) || config.keyPattern.test(name)) delete env[name];
 	return { ...env, CLAUDE_CODE_PROMPT_CACHE_TTL: "5m", ...extra };
 }

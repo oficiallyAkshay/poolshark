@@ -6,7 +6,7 @@ import { BUILT_IN_KINDS } from "./planner.mjs";
 import { MAX_RUN_MINUTES } from "./settings.mjs";
 
 export const MAX_BATCH_TIMEOUT_MS = 12 * 60 * 60 * 1000;
-const VALUE_FLAGS = new Set(["--kind", "--model", "--cwd", "--permission-mode", "--allowed-tools", "--add-dir", "--system", "--max-tokens", "--batch-timeout", "--timeout", "--repo", "--branch", "--caller", "--deny-settings", "--disallowed-tools", "--env-allow", "--batch-jobs", "--column"]);
+const VALUE_FLAGS = new Set(["--kind", "--model", "--cwd", "--permission-mode", "--allowed-tools", "--add-dir", "--system", "--max-tokens", "--batch-timeout", "--timeout", "--repo", "--branch", "--caller", "--deny-settings", "--disallowed-tools", "--env-allow", "--batch-jobs", "--column", "--job-id"]);
 const BOOL_FLAGS = new Set(["--batchable", "--credit-only", "--text-only", "--dry-run", "--json"]);
 const PERMISSION_MODE_RE = /^[A-Za-z][A-Za-z-]*$/;
 const REPO_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
@@ -48,6 +48,7 @@ export function parseRunArgs(rest, config) {
 	if (!kinds.includes(out.kind)) return { error: `--kind must be one of ${kinds.join(", ")}` };
 	if (out.column !== undefined && !(out.column in config.columns)) return { error: `--column must be one of ${Object.keys(config.columns).join(", ")}` };
 	if (out.model !== undefined && !MODEL_RE.test(out.model)) return { error: "--model must be a model id" };
+	if (out.jobId !== undefined && !/^[0-9a-f]{12}$/.test(out.jobId)) return { error: "--job-id must be 12 lower-case hex characters" };
 	if (out.caller !== undefined && !CALLER_RE.test(out.caller)) return { error: "--caller must be a short name of letters, digits and ._:/-" };
 	const toolFlags = ["cwd", "permissionMode", "allowedTools", "addDir", "repo"];
 	if (out.textOnly) {
