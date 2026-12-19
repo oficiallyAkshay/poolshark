@@ -9,6 +9,7 @@
  * Safeguards that only a local run can honour (--deny-settings, --disallowed-tools, --env-allow, --cwd without a
  * repository, --allowed-tools, --add-dir) are refused here, never dropped.
  */
+import { randomBytes } from "node:crypto";
 import { preSocketError } from "./messages.mjs";
 
 export const PROTOCOL_VERSION = 1;
@@ -22,22 +23,15 @@ export const RESTART_RETRY_S = 5;
 export const RESTART_RETRIES = 3;
 export const CAPACITY_RETRIES = 3;
 export const JOB_ID_RE = /^[0-9a-f]{12}$/;
-export const DECISION_REMOTE_TIMEOUT_MS = 3 * 60 * 1000;
-// A decision waits on its one request for the service's own limit plus the grace, as the earlier client did.
-export const DECISION_REMOTE_WAIT_MS = DECISION_REMOTE_TIMEOUT_MS + REMOTE_WAIT_GRACE_MS;
 // The kinds the job service takes.
-export const SERVICE_KINDS = Object.freeze(["mechanical", "judgment", "decision"]);
-// The person-only first push of a new repository. Not in SERVICE_KINDS, so `run` never sends it; only `seed` does (runSeed).
-export const SEED_KIND = "seed-repository";
-// A seed answer with one of these is the service's own refusal, with its reason: never "unavailable, try another lane".
-export const SEED_ERROR_STATUSES = Object.freeze([403, 409, 422, 500, 502]);
-// A seed's wait: the service's own job limit (15 minutes, the leak check included) plus the grace.
-export const SEED_WAIT_MS = 15 * 60_000 + REMOTE_WAIT_GRACE_MS;
+export const SERVICE_KINDS = Object.freeze(["mechanical", "judgment"]);
+
+/** A new job id, made by the caller: 12 hex characters. The service refuses an id it has seen, so a job never runs twice. */
+export const newJobId = () => randomBytes(6).toString("hex");
 const OUTDATED = "the job service does not serve this client's protocol version; rerun the installer";
 
 /** Why a job cannot go to the job service, or null. */
 export function remoteBlockReason(job) {
-	if (job.decisionPayload !== undefined) return null;
 	if (!SERVICE_KINDS.includes(job.kind)) return `the job service takes only ${SERVICE_KINDS.join(", ")} jobs`;
 	if (job.noTools) return "the job service cannot switch tools off";
 	if (job.denySettings || job.disallowedTools || job.envAllow) return "the job service cannot take --deny-settings, --disallowed-tools or --env-allow";
@@ -189,8 +183,10 @@ function abortableSleep(signal) {
 }
 
 /**
- * The remote lane's step: submit detached, then poll. A decision is not detached: it waits on one request.
- * A failure after the submit left (a timeout, an abort) may have started the job there: settled, never another lane.
+ * The remote lane's step: submit detached with the caller's job id, then poll.
+ * The job may run on this machine instead only when the service never acknowledged it (no 202): unreachable, restarting,
+ * at capacity, or a refusal before it took the job. Once acknowledged, or once the request left with no answer, the job is
+ * the service's: never another lane. An id the service has seen (409) is never sent again.
  */
 export async function runRemote({ job, d }) {
 	const remote = await remoteFor(d);
@@ -198,18 +194,18 @@ export async function runRemote({ job, d }) {
 	const sleep = d.sleep ?? abortableSleep(d.signal);
 	// The service took no job yet, so a stop during a wait sends nothing more.
 	const notSent = { outcome: "unavailable", detail: "stopped before the job was sent again" };
-	const decision = job.decisionPayload !== undefined;
-	const body = decision ? { protocol: PROTOCOL_VERSION, kind: "decision", prompt: job.decisionPayload, ...(job.sourceRepo ? { sourceRepo: job.sourceRepo } : {}) } : { protocol: PROTOCOL_VERSION, kind: job.kind, prompt: job.system ? `${job.system}\n\n${job.prompt}` : job.prompt, detach: true };
+	const jobId = job.jobId ?? newJobId();
+	const body = { protocol: PROTOCOL_VERSION, jobId, kind: job.kind, prompt: job.system ? `${job.system}\n\n${job.prompt}` : job.prompt, detach: true };
 	if (job.model) body.model = job.model;
-	if (job.timeoutMs !== undefined && !decision) body.timeoutMin = Math.ceil(job.timeoutMs / 60_000);
+	if (job.timeoutMs !== undefined) body.timeoutMin = Math.ceil(job.timeoutMs / 60_000);
 	if (job.repo) Object.assign(body, { repo: job.repo, branch: job.branch, ...(job.permissionMode ? { permissionMode: job.permissionMode } : {}) });
 	const post = async () => {
 		try {
-			const res = await d.fetch(`${remote.url}/run`, { method: "POST", headers: headers(remote, true), body: JSON.stringify(body), signal: AbortSignal.timeout(decision ? DECISION_REMOTE_WAIT_MS : POLL_TIMEOUT_MS) });
+			const res = await d.fetch(`${remote.url}/run`, { method: "POST", headers: headers(remote, true), body: JSON.stringify(body), signal: AbortSignal.timeout(POLL_TIMEOUT_MS) });
 			return { res, json: await res.json().catch(() => null) };
 		} catch (e) {
 			if (preSocketError(e)) return { early: { outcome: "unavailable", detail: `the job service is unreachable (${short(e)})` }, refused: short(e) === "ECONNREFUSED" };
-			return { early: { outcome: "unknown", settled: true, detail: `no answer from the job service after the request left (${short(e)}); the job may be running there` } };
+			return { early: { outcome: "unknown", settled: true, jobId, detail: `no answer from the job service after the request left (${short(e)}); the job may be running there: read it with ${d.config.name} collect ${jobId}` } };
 		}
 	};
 	let { early, res, json, refused } = await post();
@@ -234,13 +230,9 @@ export async function runRemote({ job, d }) {
 		({ early, res, json } = await post());
 		if (early) return early;
 	}
-	if (res.status !== 202) {
-		const v = remoteVerdict(res.status, json);
-		// A decision's answer comes on this request; a refusal that is not an allowed answer moves on.
-		return decision && v.outcome === "error" && res.status === 200 ? { ...v, outcome: "unavailable" } : v;
-	}
-	const jobId = typeof json?.jobId === "string" && JOB_ID_RE.test(json.jobId) ? json.jobId : null;
-	if (!jobId) return { outcome: "unknown", settled: true, detail: "the job service accepted the job but returned no job id" };
+	// The service has seen this id: the job was sent before, so it is never run again here or there.
+	if (res.status === 409 && json?.seen === true) return { outcome: "unknown", settled: true, jobId, detail: `the job service has already seen job ${jobId}; read it with ${d.config.name} collect ${jobId}` };
+	if (res.status !== 202) return remoteVerdict(res.status, json);
 	d.stderr?.(`[${d.config.name}] job ${jobId} is queued on the job service until it starts; if this process stops, read it with: ${d.config.name} collect ${jobId}\n`);
 	const v = await pollJob(d, remote, jobId, (d.now ?? Date.now)() + (job.timeoutMs ?? 15 * 60_000) + REMOTE_WAIT_GRACE_MS, { onRunning: () => d.stderr?.(`[${d.config.name}] job ${jobId} is running on the job service\n`) });
 	if (v.outcome === "pending") return { ...v, intentId: jobId };
@@ -248,53 +240,12 @@ export async function runRemote({ job, d }) {
 	if (v.aborted) return { outcome: "unknown", settled: true, detail: "stopped" };
 	// A finished job with a reason failed there (exit 1); a lost or unreadable one is unknown.
 	if (v.outcome === "error") return v.finished ? { ...v, settled: true } : { ...v, outcome: "unknown", settled: true };
+	// An acknowledged job that found no lane there ends here: it never runs on this machine too.
+	if (v.outcome === "unavailable") return { ...v, outcome: "error" };
 	return v;
 }
 
-/**
- * A seed answer (the /run reply, or the finished job's stored one): `{ ok: true, repo, branch, commit, commits }` on state
- * "seeded", else `{ ok: false, state, status, reason }` with the service's own reason (a 400, 403 or 409 is a refusal).
- */
-export function seedVerdict(status, json) {
-	if (status === 200 && json?.state === "seeded") return { ok: true, repo: json.repo ?? null, branch: json.branch ?? null, commit: json.commit ?? null, commits: json.commits ?? null };
-	const said = typeof json?.error === "string" && json.error ? json.error.slice(0, 300) : null;
-	const refused = [400, 403, 409].includes(status) || json?.state === "refused";
-	if (status === 400 || SEED_ERROR_STATUSES.includes(status)) return { ok: false, state: refused ? "refused" : "failed", status, reason: said ?? `the job service answered ${status}` };
-	if (status === 200) return { ok: false, state: refused ? "refused" : "failed", status, reason: said ?? `the job service answered state ${String(json?.state ?? "none").slice(0, 40)}, not seeded` };
-	return { ok: false, state: "failed", status, reason: remoteVerdict(status, json).detail };
-}
-
-/**
- * The seed command: POST one seed-repository job (caller "owner", detached), then poll it with pollJob. Never retried and
- * never moved to another lane: a seed has no other lane. A failure after the request left may have started it there.
- */
-export async function runSeed(d, { repo, source, branch }) {
-	const remote = await remoteFor(d);
-	if (!remote) return { ok: false, state: "failed", status: null, reason: "the job service token could not be read; nothing was sent" };
-	const body = { protocol: PROTOCOL_VERSION, kind: SEED_KIND, repo, caller: "owner", source, branch, detach: true };
-	let res;
-	let json;
-	try {
-		res = await d.fetch(`${remote.url}/run`, { method: "POST", headers: headers(remote, true), body: JSON.stringify(body), signal: AbortSignal.timeout(POLL_TIMEOUT_MS) });
-		try {
-			json = await res.json();
-		} catch {
-			json = null; // the service answered with no JSON body: the status line below says what that means
-		}
-	} catch (e) {
-		if (preSocketError(e)) return { ok: false, state: "failed", status: null, reason: `the job service is unreachable (${short(e)}); nothing was sent` };
-		return { ok: false, state: "unknown", status: null, reason: `no answer from the job service after the request left (${short(e)}); the seed may be running there` };
-	}
-	if (res.status !== 202) return seedVerdict(res.status, json);
-	const jobId = typeof json?.jobId === "string" && JOB_ID_RE.test(json.jobId) ? json.jobId : null;
-	if (!jobId) return { ok: false, state: "unknown", status: 202, reason: "the job service accepted the seed but returned no job id" };
-	d.stderr?.(`[${d.config.name}] seed job ${jobId} is accepted by the job service\n`);
-	const v = await pollJob(d, remote, jobId, (d.now ?? Date.now)() + SEED_WAIT_MS);
-	if (v.answer) return { ...seedVerdict(v.answer.status, v.answer.json), jobId };
-	return { ok: false, state: v.outcome === "pending" ? "pending" : "unknown", status: null, jobId, reason: v.detail ?? `seed job ${jobId} could not be read` };
-}
-
-/** POST to a job's action (`cancel` or `message`). `{ status, json }`, or `{ error }` when unreachable. */
+/** POST to a job's action (`cancel`). `{ status, json }`, or `{ error }` when unreachable. */
 export async function jobAction(d, remote, jobId, action, body) {
 	try {
 		const res = await d.fetch(`${remote.url}/jobs/${jobId}/${action}`, { method: "POST", headers: headers(remote, Boolean(body)), ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(POLL_TIMEOUT_MS) });
@@ -302,19 +253,6 @@ export async function jobAction(d, remote, jobId, action, body) {
 	} catch (e) {
 		return { error: `the job service is unreachable (${short(e)})` };
 	}
-}
-
-/** Why a message cannot go to a job: the service refuses API-credit and decision jobs, which cannot read one. */
-export function messageRefusal(status) {
-	return (
-		{
-			404: "the job service has no such job",
-			409: "the job is not running, or cannot read messages (an API-credit or decision job)",
-			413: "the message is over 4096 bytes",
-			401: "the job service refused the token",
-			426: OUTDATED,
-		}[status] ?? `the job service answered ${status}`
-	);
 }
 
 /** A --repo job needs its branch on the remote: no upstream, or commits not pushed, is refused. Never echoes the remote address. */

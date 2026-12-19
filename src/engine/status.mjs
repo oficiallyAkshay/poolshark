@@ -59,7 +59,7 @@ export async function recentJobs(config, nowMs) {
 	return (await runLines(config, nowMs)).slice(-RECENT_JOBS).map((r) => ({ ts: r.ts, caller: r.caller ?? null, lane: r.lane, used: r.key_item_id ?? (typeof r.account === "number" ? `account ${r.account}` : (r.account ?? null)) }));
 }
 
-/** The status object. `d`: config, keyWalk, fetch, now, readPoolList, provider. */
+/** The status object. `d`: config, keyWalk, fetch, now, readPoolList. */
 export async function collectStatus(d, { poolOnly = false } = {}) {
 	const { config } = d;
 	const nowMs = (d.now ?? Date.now)();
@@ -69,10 +69,6 @@ export async function collectStatus(d, { poolOnly = false } = {}) {
 	const list = remote ? null : await d.readPoolList();
 	const active = activeAccount(list);
 	const out = {};
-	if (!poolOnly) {
-		const providerKey = d.provider ? await d.keyWalk.named(config.decisionKey) : null;
-		out[config.decisionSourceName] = d.provider ? (providerKey ? { enabled: true, reason: null } : { enabled: false, reason: "no key" }) : { enabled: false, reason: "not configured" };
-	}
 	const probe = poolOnly ? { source: "skipped", keys: [], browser: null } : await probeAll({ config, keyWalk: d.keyWalk, fetch: d.fetch, now: d.now });
 	const row = (k) => ({ id: k.id, answer: k.answer, until: k.until ?? null, status: k.status ?? null, detail: k.detail ?? null });
 	Object.assign(out, {
@@ -123,8 +119,6 @@ export function keyAnswerLabel(k) {
 /** The status as a table. */
 export function renderStatus(status, config) {
 	const rows = [["lane", "account", "state"]];
-	const provider = status[config.decisionSourceName];
-	if (provider) rows.push([config.decisionSourceName, "-", provider.enabled ? "enabled" : `disabled (${provider.reason})`]);
 	if (status.credit.length === 0) rows.push(["credit", "-", status.credit_source === "skipped" ? "not asked (--pool-only)" : status.credit_source === "disabled" ? "switched off" : "no credit key found"]);
 	for (const c of status.credit) rows.push(["credit", c.id, keyAnswerLabel(c)]);
 	if (status.browser_key) rows.push(["browser", status.browser_key.id, keyAnswerLabel(status.browser_key)]);

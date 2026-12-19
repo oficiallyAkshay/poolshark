@@ -20,7 +20,7 @@ const badConfig = (over, field) => assert.throws(() => loadConfig(rawConfig(tmpD
 test("the default Claude column is credit keys, then the pool, then a reset", () => {
 	assert.equal(DEFAULT_COLUMN, "claude-text");
 	assert.deepEqual(testConfig().columns[DEFAULT_COLUMN], [{ kind: "credit-keys" }, { kind: "pool", source: "claude-accounts" }, { kind: "reset", source: "claude-accounts" }]);
-	assert.deepEqual(Object.keys(testConfig().columns), ["claude-text", "claude-agent", "claude-decision", "linear-pages", "linear-workers"]);
+	assert.deepEqual(Object.keys(testConfig().columns), ["claude-text", "claude-agent", "linear-pages", "linear-workers"]);
 });
 
 test("kindColumns names the column a kind runs in; a job's own column wins; an unknown column is refused at load", () => {
@@ -108,7 +108,7 @@ test("a column with an empty tier list, an unknown tier, a repeated tier, a rese
 test("--column is checked against the configured columns", () => {
 	const config = testConfig({ columns: { fast: col("pool") } });
 	assert.equal(parseRunArgs(["--kind", "mechanical", "--column", "fast", "--", "p"], config).column, "fast");
-	assert.match(parseRunArgs(["--kind", "mechanical", "--column", "nope", "--", "p"], config).error, /--column must be one of claude-text, claude-agent, claude-decision, linear-pages, linear-workers, fast/);
+	assert.match(parseRunArgs(["--kind", "mechanical", "--column", "nope", "--", "p"], config).error, /--column must be one of claude-text, claude-agent, linear-pages, linear-workers, fast/);
 });
 
 function deps({ fetch, lanes, poolList }) {

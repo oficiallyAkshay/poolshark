@@ -2,8 +2,7 @@
  * src/engine/cli.mjs: the command line. The command's name and help text come from the config object;
  * this file names neither. The wrapping bin calls entry(rawConfig, providers).
  *
- * Commands in this file: help, api, keys, run, collect, decide (and run --kind decision), status, wait, cancel, message,
- * self-test. Exit codes are EXIT in settings.mjs.
+ * Commands in this file: help, api, keys, run, collect, status, wait, cancel, serve, self-test. Exit codes are EXIT in settings.mjs.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -14,16 +13,16 @@ import { exec as defaultExec } from "./exec.mjs";
 import { createKeyWalk, redactLine, scrubKeys } from "./keys.mjs";
 import { collectIntent, collectOldBatch, INTENT_ID_RE } from "../runners/batch.mjs";
 import { childEnv } from "../runners/pool.mjs";
-import { buildDecisionSpec, decideJob, FALLBACK_MAX_TOKENS, parseDecideArgs, providerAllowed } from "./decide.mjs";
 import { appendEvent } from "./events.mjs";
 import { allSpent, probeAll } from "./probe.mjs";
 import { DEFAULT_MODE, heldSession, isRunCaller, widening } from "./caller-guard.mjs";
 import { autoTextOnly, isTextJob } from "./planner.mjs";
 import { batchRoom } from "./room.mjs";
 import { appendRun, buildRecord, gatherPlan, jobModel, poolUsePerJob, resultFailure, runJob } from "./router.mjs";
-import { checkRepoBranch, JOB_ID_RE, jobAction, messageRefusal, otherBranchPushRefusal, pollJob, REMOTE_MAX_TIMEOUT_MINUTES, remoteFor, remoteRepoRefusal } from "./remote.mjs";
+import { checkRepoBranch, JOB_ID_RE, jobAction, otherBranchPushRefusal, pollJob, REMOTE_MAX_TIMEOUT_MINUTES, remoteFor, remoteRepoRefusal } from "./remote.mjs";
 import { EXIT, helpText, loadConfig } from "./settings.mjs";
 import { selfTest, selfTestLine } from "./selftest.mjs";
+import { serve } from "../service/index.mjs";
 import { collectStatus, renderStatus } from "./status.mjs";
 
 export const STDIN_OPTIONAL_WAIT_MS = 300;
@@ -127,13 +126,13 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 		return EXIT.OK;
 	}
 	const ctx = { config, deps, io, env, keyWalk, fetch, usage };
-	if (command === "decide") return decideCommand(rest, ctx);
-	if (command === "run") {
-		const end = rest.indexOf("--") < 0 ? rest.length : rest.indexOf("--");
-		if (rest.slice(0, end).some((a, i) => a === "--kind=decision" || (a === "--kind" && rest[i + 1] === "decision"))) return decideCommand(rest, ctx);
-		return runCommand(rest, ctx);
+	if (command === "run") return runCommand(rest, ctx);
+	if (command === "wait" || command === "cancel") return jobCommand(command, rest, ctx);
+	if (command === "serve") {
+		if (rest.length > 0) return usage("serve takes no arguments; its settings are the config's service block");
+		const token = config.service ? await keyWalk.named(config.service.tokenField) : null;
+		return serve({ config, token, command: deps.selfCommand ?? [process.execPath, process.argv[1]], signal: deps.signal, stderr: io.stderr, env, exec: deps.exec });
 	}
-	if (command === "wait" || command === "cancel" || command === "message") return jobCommand(command, rest, ctx);
 	if (command === "self-test") {
 		let role;
 		for (let i = 0; i < rest.length; i++) {
@@ -151,7 +150,7 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 		const stray = rest.find((a) => a !== "--json" && a !== "--pool-only");
 		if (stray !== undefined) return usage(`unknown argument ${stray}`);
 		const d = routerDeps(ctx);
-		const status = await collectStatus({ ...d, provider: deps.provider, readResets: deps.readResets }, { poolOnly: rest.includes("--pool-only") });
+		const status = await collectStatus({ ...d, readResets: deps.readResets }, { poolOnly: rest.includes("--pool-only") });
 		await io.stdout(rest.includes("--json") ? `${JSON.stringify(status, null, 2)}\n` : `${renderStatus(status, config)}\n`);
 		return EXIT.OK;
 	}
@@ -159,7 +158,7 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 	return usage(`unknown command ${command}`);
 }
 
-/** The edges the router, decide and status share. */
+/** The edges the router and status share. */
 function routerDeps({ config, deps, io, env, keyWalk, fetch }) {
 	const exec = deps.exec ?? defaultExec;
 	return {
@@ -180,46 +179,6 @@ function routerDeps({ config, deps, io, env, keyWalk, fetch }) {
 		deadlineSignal: deps.deadlineSignal,
 		readPoolList: deps.readPoolList ?? (() => readPoolList({ config, exec, env })),
 	};
-}
-
-/** `decide` flags, or one JSON object on stdin. `--cwd` only chooses whether the decision provider may be asked. */
-async function decideCommand(rest, ctx) {
-	const { config, deps, io, env, usage } = ctx;
-	const args = parseDecideArgs(rest);
-	if (args.error) return usage(args.error);
-	let input;
-	if (args.question === undefined) {
-		const raw = (await io.stdin()).trim();
-		if (!raw) return usage("no decision: pass --question and flags, or one JSON object on stdin");
-		try {
-			input = JSON.parse(raw);
-		} catch {
-			return usage("stdin is not one JSON object");
-		}
-		if (input && typeof input === "object" && !Array.isArray(input)) input = { minConfidence: args.minConfidence, model: args.model, type: args.type, ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) };
-	} else {
-		const state = args.state ?? (args.prompt || (await io.stdin()).trim());
-		input = { type: args.type, question: args.question, state, options: args.options.length ? args.options : undefined, criteria: args.levels.length ? args.levels : undefined, minConfidence: args.minConfidence, model: args.model };
-	}
-	const d = { ...routerDeps(ctx), provider: deps.provider, cwd: args.cwd ?? env.PWD ?? process.cwd(), caller: args.caller };
-	const n = config.name;
-	if (args.dryRun) {
-		const built = buildDecisionSpec(input);
-		if (built.error) return usage(built.error);
-		const gate = await providerAllowed(d.cwd, d);
-		const { steps, skipped } = await gatherPlan({ kind: "mechanical", noTools: true, ...(gate.allowed ? { decisionPayload: "" } : {}), prompt: "", maxTokens: FALLBACK_MAX_TOKENS }, d);
-		await io.stdout(`${JSON.stringify({ type: built.spec.type, allowed: built.spec.allowed.length, [config.decisionSourceName]: { allowed: gate.allowed, reason: gate.reason ?? null }, fallback_model: built.spec.model ?? config.decisionModel, steps, skipped }, null, 2)}\n`);
-		return gate.allowed || steps.length > 0 ? EXIT.OK : EXIT.NO_LANE;
-	}
-	const res = await decideJob(input, d);
-	if (res.exitCode === EXIT.USAGE) return usage(res.reason);
-	if (res.exitCode !== EXIT.OK) {
-		io.stderr(`[${n}] decide failed${res.lane ? ` lane=${res.lane}` : ""}: ${String(res.reason ?? "").replace(/\s+/g, " ").slice(0, 300)}${res.exitCode === EXIT.SETTLED ? ". It may be billed; do not re-run" : ""}\n`);
-		return res.exitCode;
-	}
-	io.stderr(`[${n}] decide lane=${res.lane} latency_ms=${res.latencyMs}${res.confidence !== null ? ` confidence=${res.confidence}` : ""}\n`);
-	await io.stdout(`${JSON.stringify({ lane: res.lane, answer: res.answer, confidence: res.confidence, latency_ms: res.latencyMs, source: res.source })}\n`);
-	return EXIT.OK;
 }
 
 async function runCommand(rest, { config, deps, io, env, keyWalk, fetch, usage }) {
@@ -385,25 +344,10 @@ async function remoteCollect(jobId, timeoutMs, json, ctx) {
 	return EXIT.FAILED;
 }
 
-/** `wait <job-id>`, `cancel <job-id> [--json]` and `message <job-id> "<text>"` on the job service. */
+/** `wait <job-id>` and `cancel <job-id> [--json]` on the job service. */
 async function jobCommand(command, rest, ctx) {
 	const { config, io, usage, deps } = ctx;
 	const n = config.name;
-	if (command === "message") {
-		const [jobId, ...more] = rest;
-		if (!JOB_ID_RE.test(jobId ?? "")) return usage(`${command} needs a job id (12 hex characters)`);
-		const text = (more[0] === "--" ? more.slice(1) : more).join(" ").trim();
-		if (!text) return usage(`message needs the text: ${n} message <job-id> "<text>"`);
-		const { remote, code } = await serviceOrUsage(jobId, ctx);
-		if (!remote) return code;
-		const r = await jobAction(ctx, remote, jobId, "message", { text });
-		if (r.status === 200) {
-			await io.stdout(`job ${jobId} will read the message before its next tool call\n`);
-			return EXIT.OK;
-		}
-		io.stderr(`[${n}] ${r.error ?? messageRefusal(r.status)}; job ${jobId} was not messaged\n`);
-		return EXIT.FAILED;
-	}
 	let timeoutMs = 30 * 60_000;
 	let json = false;
 	let jobId = null;

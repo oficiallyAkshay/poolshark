@@ -2,14 +2,14 @@
 
 This file fixes the public interface of poolshark. A change to a line here is a new decision by the maintainer, never a side effect of a build. Each line has an id (`C-<area>-<n>`). The parity table at the end maps every behaviour to the ids and the test files.
 
-Scope: the command, the column config, the status JSON, the event and run lines, the `api` envelope, `lend` and `report`, and the three adapter interfaces. Machine roles, the job service and the decision provider are private and are not in this contract.
+Scope: the command, the column config, the status JSON, the event and run lines, the `api` envelope, `lend` and `report`, and the three adapter interfaces. The job service (`serve`) and its client are in this contract (section 2.4); how a person places machines and roles is not.
 
 ## 1. Column order (replaces a decision)
 
 - C-ORD-1. The default Claude column `claude-text` is: tier 1 credit keys, tier 2 the subscription pool, tier 3 a free reset (action). Every column is configurable (C-CFG-1).
 - C-ORD-2. The column is configurable; the default is credit keys first, then the pool, and then resets.
 - C-ORD-3. The default is credit first. A user who wants pool first writes that order in the column config; no flag is needed.
-- C-ORD-4. `claude-agent` is credit agent lane (read-only tools), then the pool. `claude-decision` is the private decision provider where allowed, else `claude-text` with no tools. A judgment job with tools uses the pool tier only. A credit-only job has no pool tier. A job kind that may not use credit maps to a column with no credit tier.
+- C-ORD-4. `claude-agent` is credit agent lane (read-only tools), then the pool. A judgment job with tools uses the pool tier only. A credit-only job has no pool tier. A job kind that may not use credit maps to a column with no credit tier.
 
 ## 2. The command
 
@@ -31,12 +31,11 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 | `collect <id>` | Reads a pending batch (intent id or `msgbatch_` id) or a detached job id; `--batch-timeout <d>`, `--json` | the answer; the id while pending |
 | `wait <job-id>` | Waits on a detached job; `--batch-timeout <d>` (default 30m), `--json` | one line, or `{job_id, state, detail}` |
 | `cancel <job-id>` | Stops a detached job; `--json` | one line, or the service's JSON |
-| `message <job-id> "<text>"` | Sends text a detached job reads before its next tool call | one line |
 | `self-test` | Checks code and environment; `--json`, `--agent`, `--role production\|dev` | rows, or one last-line JSON with `code` and `environment` lists |
-| `decide` | One decision (also `run --kind decision`) | one JSON line `{lane, answer, confidence, latency_ms, source}` |
+| `serve` | Runs the job service from the config `service` block until a stop signal (section 2.4) | none; one stderr line when it listens |
 
-- C-CMD-1. `wait`, `cancel`, `message` and detached `collect` talk to a job service. They are public client code and refuse with exit 2 when no service is configured. The service itself is private.
-- C-CMD-2. `seed` and `credit-running` belong to the private layer and are not part of the public command.
+- C-CMD-1. `wait`, `cancel` and detached `collect` talk to a job service. They refuse with exit 2 when no service is configured.
+- C-CMD-2. There is no `decide`, `message`, `seed` or `credit-running` command, and no `decision` kind: `docs/duties.md` gives each reason. A one-word answer is a plain `run` that asks for one word.
 - C-CMD-3. An unknown command or argument exits 2 with the help text on stderr. A command with no name exits 2.
 - C-CMD-4. `status` accepts only `--json` and `--pool-only`. `keys` accepts only `--json`. `api` accepts no argument.
 
@@ -46,7 +45,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 
 | Flag | Value | Rule |
 |---|---|---|
-| `--kind` | kind name | Required. `mechanical`, `judgment`, or a kind in config `kinds`. `decision` goes to `decide` |
+| `--kind` | kind name | Required. `mechanical`, `judgment`, or a kind in config `kinds`. `decision` is not a kind |
 | `--model` | model id | `[A-Za-z0-9._[\]-]+`. A short name (`sonnet`, `opus`, `haiku`, `fable`) matches any id of its family |
 | `--cwd` | folder | Working folder of a job with tools |
 | `--permission-mode` | mode name | `[A-Za-z][A-Za-z-]*`, for example `acceptEdits` |
@@ -56,8 +55,9 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 | `--max-tokens` | 1 to 128000 | Whole number |
 | `--timeout` | minutes | Whole number, 1 to 720 |
 | `--batch-timeout` | `30m`, `90s`, `2h`, or bare seconds | At most 12h |
-| `--repo`, `--branch` | name | Go together; run through the private job service only. Repo `[A-Za-z0-9][A-Za-z0-9._-]{0,99}`; a `git push` to another branch in the prompt is refused |
+| `--repo`, `--branch` | name | Go together; run through the job service only. Repo `[A-Za-z0-9][A-Za-z0-9._-]{0,99}`; a `git push` to another branch in the prompt is refused |
 | `--caller` | short name | `[A-Za-z0-9._:/-]{1,80}`; goes on every event and run line |
+| `--job-id` | 12 lower-case hex characters | The id the job service knows the job by; made by the caller. Without it the client makes one |
 | `--deny-settings` | file | One JSON object holding only a `permissions` block |
 | `--disallowed-tools` | list | Added after the built-in disallowed list |
 | `--env-allow` | comma list | Each name must be on the config `envAllow` list |
@@ -87,12 +87,29 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 - C-EXIT-1. `status`, `keys`, `credit` and `tick` exit 0 on any read, including a read with warnings; a source that cannot be read is a field in the output, not an exit code.
 - C-EXIT-2. `self-test` exits 1 on a code fault and 3 on an environment fault.
 - C-EXIT-3. `lend` exits 0 with a lease, 3 when no app in the column has room, 2 on usage or a bad column name. `report` exits 0 when recorded, 2 on usage or an unknown or expired lease.
-- C-EXIT-4. `wait` exits 0 done, 4 pending (the 30-minute cap or the timeout is a pending state), 1 on a lost lane or a failure. `cancel` and `message` exit 0 or 1.
+- C-EXIT-4. `wait` exits 0 done, 4 pending (the 30-minute cap or the timeout is a pending state), 1 on a lost lane or a failure. `cancel` exits 0 or 1. `serve` exits 0 after a drain, 2 with no `service` block, 1 when its token cannot be read.
 - C-EXIT-5. A fatal fault in the command itself prints `[poolshark] fatal: <message up to 300 chars>` and exits 1.
+
+### 2.4 The job service
+
+`poolshark serve` runs one machine's job service; another machine's `run` sends it jobs (config `role: "dev"` and `remote: { url, tokenField }`). The config block is `service: { port, tokenField, host?, maxConcurrent?, repos? }`: `host` defaults to `127.0.0.1`, `maxConcurrent` to 2, and `repos` maps a repository name to the absolute path of a clone on the service's machine. Every route but `GET /health` needs the bearer token and protocol version 1.
+
+| Route | Answer |
+|---|---|
+| `GET /health` | `{ok, draining}` |
+| `POST /run` | Body `{jobId, kind, prompt, model?, timeoutMin?, caller?, repo?, branch?, permissionMode?}`. 202 `{jobId, status: "queued"}`; 400 or 422 with `error`; 409 `{seen: true}`; 429 at capacity and 503 `{draining: true}`, both with Retry-After |
+| `GET /jobs/<id>` | 202 `{jobId, status}` while `queued` or `running`, then the stored answer `{jobId, exitCode, result, reason, lane, account, model}`; 404 for an id it never took |
+| `POST /jobs/<id>/cancel` | `{state: "cancelled"}` or `{state: "already-done"}` |
+| `GET /repos` | `{repos: [names]}` |
+
+- C-SVC-1. The caller makes the job id. The service writes each id it takes to `<stateDir>/service/jobs/` before the job starts and refuses that id again with 409 `{seen: true}`, also after a restart: a job never runs twice. A job a restart cut off is stored as failed and never started again. A job refused with 429, 503 or 4xx is not seen, so the caller may send it again.
+- C-SVC-2. The client runs a job on its own machine only when the service never acknowledged it (no 202): unreachable, restarting, at capacity, or refused. After a 202, or after a request that left with no answer, the job is the service's (exit 1 or 5), never another lane. An id the service has seen ends with exit 5 and the `collect` line. A repository job never runs on the client.
+- C-SVC-3. `localOnlyCallers` (a list of caller names) keeps those callers off the service: a name matches itself and `<name>:<anything>`. Their jobs plan this machine's lanes only.
+- C-SVC-4. A repository job runs in a fresh worktree of its clone, with the brief's `Push branch:` and `Work path:` lines first and a pre-push hook that allows only `refs/heads/<branch>`, never `main` or `master` and never a delete. The worktree is removed when the job ends. A stop signal drains: new jobs get 503 and running jobs finish.
 
 ## 3. The column config
 
-One JSON file. Path: `--config <file>` (any command), else the environment value `POOLSHARK_CONFIG`, else `~/.poolshark/config.json`. The file holds the module config object (every field of `src/engine/settings.mjs`, kept as is: `name`, `stateDir`, `eventsDir`, `macId`, `keyPattern`, `defaultModel`, `decisionModel`, `kinds`, `agentReadyKinds`, `batchableKinds`, `laneKeys`, `keyExpiry`, `envAllow`, `claudePath`, `cswapPath`, `claudeVersionFloor`, `sdkPath`, `dailyAgentUsd`, `reviewLoop` and the rest) plus the four blocks below.
+One JSON file. Path: `--config <file>` (any command), else the environment value `POOLSHARK_CONFIG`, else `~/.poolshark/config.json`. The file holds the module config object (every field of `src/engine/settings.mjs`, kept as is: `name`, `stateDir`, `eventsDir`, `macId`, `keyPattern`, `defaultModel`, `kinds`, `localOnlyCallers`, `service`, `agentReadyKinds`, `batchableKinds`, `laneKeys`, `keyExpiry`, `envAllow`, `claudePath`, `cswapPath`, `claudeVersionFloor`, `sdkPath`, `dailyAgentUsd`, `reviewLoop` and the rest) plus the four blocks below.
 
 ```
 {
@@ -107,7 +124,7 @@ One JSON file. Path: `--config <file>` (any command), else the environment value
 }
 ```
 
-- C-CFG-1. `columns` maps a column name to an ordered `tiers` list. A tier `kind` is one of `credit-keys`, `pool`, `reset`, `lend`. Order in the list is the order the engine walks. Every column, including the defaults, is editable; poolshark ships `claude-text`, `claude-agent`, `claude-decision`, `linear-pages` and `linear-workers` as defaults that a config entry replaces whole.
+- C-CFG-1. `columns` maps a column name to an ordered `tiers` list. A tier `kind` is one of `credit-keys`, `pool`, `reset`, `lend`. Order in the list is the order the engine walks. Every column, including the defaults, is editable; poolshark ships `claude-text`, `claude-agent`, `linear-pages` and `linear-workers` as defaults that a config entry replaces whole.
 - C-CFG-2. A job names its column with its kind (`kindColumns`) or by the column default for its kind. Tiers do not nest.
 - C-CFG-3. Name rules: a column, kind or command name is `^[a-z][a-z0-9-]{0,31}$`. A key or secret name is an environment-style name `^[A-Z][A-Z0-9_]*$`. Every path is absolute.
 - C-CFG-4. Load check (runs on every command that reads config). The first fault stops the command with exit 2 and one line `config <field>: <why>`. A fault is any of: a root that is not an object; an empty `tiers` list; a tier `kind` not in the closed list; a tier `source` that names no entry in `sources`; a source `type` with no adapter; a column named by `kindColumns` or by a job that does not exist; a `reset` tier in a column with no `pool` tier before it; a `lend` tier mixed with a non-`lend` tier in one column; an app named in two groups of columns that forbid it (C-LND-5); a missing or relative path; a key name that is not an environment name; a `kinds` entry with a shell tool (`Bash`, `BashOutput`, `KillShell`, `KillBash`, `WebFetch`, `WebSearch`); `agentReadyKinds` naming a kind with no entry; `planUsd` not above 0; `grantDay` not a whole number from 1 to 31; two orgs with the same name.
@@ -136,7 +153,6 @@ One JSON file. Path: `--config <file>` (any command), else the environment value
 
 | Field | Shape |
 |---|---|
-| `<decisionSourceName>` (default `provider`) | `{enabled: boolean, reason: string or null}`; absent with `--pool-only` |
 | `credit_source` | `"live"` or `"skipped"` (the probe source) |
 | `credit` | array of `{id, answer, until, status, detail}`; `answer` is `answers`, `credit-too-low`, `usage-limit`, `rejected` or `no-answer`; `until` is a time or null |
 | `browser_key` | the same row, or null |
@@ -262,10 +278,10 @@ Each row keeps the plan's row order. Every test file in the table passes on pool
 | 5 | Exit codes; run line; `api` rules; state under the lock | C-EXIT-1 to C-EXIT-5, C-RUN-1, C-API-1 to C-API-6, C-MNY-5 | `test/engine/router.test.mjs`, `api.test.mjs`, `run-cli.test.mjs`, `messages.test.mjs`, `lock.test.mjs`, `probe.test.mjs` |
 | 6 | Agent lane with read-only tools (built, off) | C-ORD-4, C-CFG-4 (shell tools refused), C-ADP-3 | `test/runners/agent.test.mjs`, `test/runners/agent-binary.test.mjs`, `test/engine/exec.test.mjs` (`agent-binary.test.mjs` skips when the Agent SDK folder is absent) |
 | 7 | Review loop over the Messages API (built, off) | Section 3 (config field `reviewLoop`, off by default) | `test/runners/loop.test.mjs` |
-| 8 | `decide` and `claude-decision` | Section 2.1 row `decide`, C-ORD-4, C-EVT-2 | `test/engine/decide.test.mjs` |
-| 9 | Remote client | C-CMD-1, C-FLG-2 | `test/engine/remote.test.mjs` |
-| 10 | Job service for the dev host | C-CMD-2 (private; not in this contract) | (private layer) |
-| 11 | `status`, `--pool-only`, `self-test`, `keys`, `wait`, `cancel`, `message`, `collect`, `--dry-run`, every `run` flag, settings parsing | section 2 (C-CMD-3, C-CMD-4, C-FLG-1 to C-FLG-3, C-EXIT-2, C-EXIT-4), section 4 | `test/engine/cli.test.mjs`, `status.test.mjs`, `selftest.test.mjs`, `settings.test.mjs` |
+| 8 | Dropped: `decide`, `message`, `seed`, `credit-running` | C-CMD-2, `docs/duties.md` | `test/engine/remote.test.mjs` (`message` is an unknown command) |
+| 9 | Remote client: the caller's job id, local runs only for a job the service never acknowledged, local-only callers | C-CMD-1, C-FLG-2, C-SVC-1 to C-SVC-4 | `test/engine/remote.test.mjs` |
+| 10 | Job service | Section 2.4 | `test/service/service.test.mjs` |
+| 11 | `status`, `--pool-only`, `self-test`, `keys`, `wait`, `cancel`, `collect`, `--dry-run`, every `run` flag, settings parsing | section 2 (C-CMD-3, C-CMD-4, C-FLG-1 to C-FLG-3, C-EXIT-2, C-EXIT-4), section 4 | `test/engine/cli.test.mjs`, `status.test.mjs`, `selftest.test.mjs`, `settings.test.mjs` |
 | 12 | Install job | C-CMD-2 (private layer installs the package) | (private layer) |
 | 13 | Credit events (11 outcome words, alarm) | C-EVT-1 to C-EVT-3 | `test/engine/events.test.mjs` |
 | 14 | Private-word screens | C-LND-6, C-STA-1 (no private value in public output); public CI | `test/engine/private-words.test.mjs` |
@@ -274,8 +290,8 @@ Each row keeps the plan's row order. Every test file in the table passes on pool
 
 Callers that must keep working unchanged:
 
-- C-PAR-10. The `poolshark` command and its `~/.local/bin/poolshark` link (a shim, so every scheduled job and script keeps its command line); the `api` envelope version 1; `~/.poolshark/status.json` (`head`, `nextRunAt`, `eventsDir`, `claudeBin`); the job service's `service.json` and `service-groups.json`; `~/.poolshark/credit-left.json`; `~/.poolshark/linear-pools.json`; the run and event files and their paths.
+- C-PAR-10. The `poolshark` command and its `~/.local/bin/poolshark` link (a shim, so every scheduled job and script keeps its command line); the `api` envelope version 1; `~/.poolshark/status.json` (`head`, `nextRunAt`, `eventsDir`, `claudeBin`); the job service's seen-id records in `<stateDir>/service/jobs/`; `~/.poolshark/credit-left.json`; `~/.poolshark/linear-pools.json`; the run and event files and their paths.
 
 ## 10. What this contract does not cover
 
-A page or dashboard, a proxy for other people or for a chat app or IDE, buying credit, Codex and OpenAI keys in version one, the 5-hour reset in version one, machine roles and the job service. They stay out of the public surface.
+A page or dashboard, a proxy for other people or for a chat app or IDE, buying credit, Codex and OpenAI keys in version one, the 5-hour reset in version one, and how a person places machines and roles. They stay out of the public surface.

@@ -47,12 +47,13 @@ test("each malformed field is named", () => {
 	bad({ role: "other" }, "role");
 	bad({ remote: { url: "ftp://x", tokenField: "T" } }, "remote");
 	bad({ claudeVersionFloor: "2.1" }, "claudeVersionFloor");
-	bad({ decisionRepos: ["not a repo"] }, "decisionRepos");
+	bad({ localOnlyCallers: ["has space"] }, "localOnlyCallers");
 	bad({ reviewLoop: 1 }, "reviewLoop");
 	bad({ oldStateFile: "rel.json" }, "oldStateFile");
-	bad({ decisionSourceName: "claude" }, "decisionSourceName");
+	bad({ service: { port: 70000, tokenField: "T" } }, "service.port");
+	bad({ service: { port: 1, tokenField: "lower" } }, "service.tokenField");
+	bad({ service: { port: 1, tokenField: "T", repos: { r: "rel/path" } } }, "service.repos.r");
 	bad({ defaultModel: undefined }, "defaultModel");
-	bad({ decisionModel: "bad model" }, "decisionModel");
 	bad({ oldBatchCustomId: "has space" }, "oldBatchCustomId");
 	bad({ reviewLoop: { enabled: "yes" } }, "reviewLoop.enabled");
 	bad({ reviewLoop: { enabled: true, model: "bad model" } }, "reviewLoop.model");
