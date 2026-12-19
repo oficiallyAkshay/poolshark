@@ -4,15 +4,15 @@
 # and audited; that environment may have no required reviewers (the dispatching login is
 # the owner's and the self-review rule would block it). The owner's approval is not in
 # GitHub: the release decision records its result and release.mjs runs its checks before
-# it dispatches this workflow.
+# it dispatches this workflow. There is no per-release hash approval: the owner removed it on 2026-12-19.
 #
 # Setup once per package (owner): npm trusted publisher = this repo + this file;
 # GitHub environment "release" (no reviewer and no wait timer are required: promotion is immediate).
 # Flow: the leak scan runs before release on the publisher's own machine, on the record-start
 # commit, and the release record holds its result; release.mjs refuses without it. release.mjs
 # dispatches with the record-start commit (input commit); the check job refuses unless it is the
-# commit the workflow runs on, the build job prints the tarball hash, then release.mjs dispatches
-# with that recorded hash. A different commit or a different tarball cannot publish.
+# commit the workflow runs on, the build job builds the tarball, and the promote job moves latest
+# only after it proves the registry holds that tarball (dist.integrity).
 #
 # Action tags are pinned to full commit SHAs, each resolved from the action's own repo with
 # `gh api repos/<owner>/<repo>/tags` and confirmed with `.../commits/<sha>`. Re-resolve them on
@@ -36,9 +36,6 @@ on:
           - preflight
           - release
         default: preflight
-        required: false
-      artifact_sha256:
-        description: sha256 of the tarball the owner approved (needed only in release mode)
         required: false
       commit:
         description: full 40-character commit this release is for (the record-start commit); the run fails if it is another commit
@@ -124,13 +121,6 @@ jobs:
           registry-url: https://registry.npmjs.org
       - name: Install npm 11.21.0 (trusted publishing needs 11.5.1 or later)
         run: npm install -g npm@11.21.0
-      - name: Refuse unless the tarball is the approved one
-        env:
-          APPROVED: ${{ inputs.artifact_sha256 }}
-        run: |
-          f=$(ls dist/*.tgz)
-          h=$(sha256sum "$f" | cut -d' ' -f1)
-          if [ "$h" != "$APPROVED" ]; then echo "refused: tarball sha256 differs from the approved hash"; exit 1; fi
       # The leading ./ matters: npm reads a bare dist/<name>.tgz as a GitHub repository.
       - name: Publish to next with provenance
         run: npm publish ./dist/*.tgz --provenance --access public --tag next
