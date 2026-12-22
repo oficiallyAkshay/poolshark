@@ -59,3 +59,12 @@ test('a merge to main starts the release, runs one at a time, and checks before 
   assert.ok(at('npm publish ./dist') < at('gh release create'), 'the tag comes last, so a failure leaves it as it was');
   assert.match(yml, /npm publish [^\n]*--provenance/);
 });
+
+// npm can take minutes to serve a version it just took; a check that gives up early leaves the release with no tag,
+// and every later merge then plans the same version again and fails.
+test('the registry check waits at least 5 minutes for the new version before it gives up', () => {
+  const check = yml.slice(yml.indexOf('- name: Check the registry holds the built tarball'));
+  const tries = Number(/for _ in \$\(seq 1 (\d+)\)/.exec(check)?.[1]);
+  const pause = Number(/^\s+sleep (\d+)$/m.exec(check)?.[1]);
+  assert.ok(tries * pause >= 300, `the check waits ${tries * pause} seconds`);
+});
