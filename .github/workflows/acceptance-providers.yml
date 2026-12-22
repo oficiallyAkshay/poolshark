@@ -1,6 +1,8 @@
 # Proves that the providers stay apart, both ways, on the real command with stand-in programs: a Claude job never starts
 # codex (also with every Claude account full) and a Codex job never starts claude, on one machine and through the job
-# service. Runs on every merge to main and once a night. Read-only token, no secrets, no real login, no publish.
+# service. It covers OpenAI keys too, against a stand-in for the OpenAI API on the runner: only a job that asks reaches a
+# key, a refused key is skipped, and a cut answer is not sent again. Runs on every merge to main and once a night.
+# Read-only token, no secrets, no real login, no real key, no publish.
 name: acceptance-providers
 
 on:
