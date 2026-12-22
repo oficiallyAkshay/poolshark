@@ -57,6 +57,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 | `--timeout` | minutes | Whole number, 1 to 720 |
 | `--batch-timeout` | `30m`, `90s`, `2h`, or bare seconds | At most 12h |
 | `--repo`, `--branch` | name | Go together; run through the job service, or on this machine when no service is set (C-JOB-1). Repo `[A-Za-z0-9][A-Za-z0-9._-]{0,99}`; a `git push` to another branch in the prompt is refused |
+| `--provider` | `claude` or `codex` | The provider the job asks for (section 3.4). `codex` needs a `codex-logins` source; it picks the Codex column, and does not go with a `--column` of the other provider |
 | `--caller` | short name | `[A-Za-z0-9._:/-]{1,80}`; goes on every event and run line |
 | `--job-id` | 12 lower-case hex characters | The id the job service knows the job by; made by the caller. Without it the client makes one |
 | `--deny-settings` | file | One JSON object holding only a `permissions` block |
@@ -71,7 +72,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 
 - C-FLG-1. Both `--flag value` and `--flag=value` are accepted. `--lane` is refused (exit 2): the lane is chosen from the job.
 - C-FLG-2. The caller guard is a plug-in point, filled the same way a private adapter plugs in (C-ADP-5): an engine provider `callerGuard(job, { config, env, cwd, home })`. The route: import `run` from the package's `src/cli.mjs` and call `run(process, { engine: { callerGuard } })`; the `engine` object is merged over the wired providers. The guard answers null, `{ refused: <why> }` or `{ board: true }`. A refused job exits 10 with `refused: <why>` before any lane, and a run line is still written; a `board` answer runs a judgment job with nothing to read as text, as a `run:<id>` caller does. The public package ships no guard: the board-session guard lives in the private layer.
-- C-FLG-3. stderr carries one status line per run: `[poolshark] lane=<lane> key=<name>|account=<n> model=<m> cost=<usd|not reported>`, then a line for the end state (`job failed: ...`, `settled: ... It may be billed; do not re-run`, `lane=none reason=<code> <sentence> (<what each lane said>)`, `still processing: collect with poolshark collect <id>`).
+- C-FLG-3. stderr carries one status line per run: `[poolshark] lane=<lane> key=<name>|account=<n> model=<m> cost=<usd|not reported>`, then a line for the end state (`job failed: ...`, `settled: ... It may be billed; do not re-run`, `lane=none reason=<code> <sentence> (<what each lane said>)`, `still processing: collect with poolshark collect <id>`). A job that asked for Codex adds ` provider=codex asked=<flag|column>` to the first line.
 
 ### 2.3 Exit codes
 
@@ -99,8 +100,8 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 
 | Route | Answer |
 |---|---|
-| `GET /health` | `{ok, draining}` |
-| `POST /run` | Body `{jobId, kind, prompt, model?, timeoutMin?, caller?, repo?, branch?, permissionMode?}`. 202 `{jobId, status: "queued"}`; 400 or 422 with `error`; 409 `{seen: true}`; 429 at capacity and 503 `{draining: true}`, both with Retry-After |
+| `GET /health` | `{ok, draining}`, plus `providers: ["claude", "codex"]` when the service's config holds Codex logins and `codexPath` |
+| `POST /run` | Body `{jobId, kind, prompt, model?, timeoutMin?, caller?, repo?, branch?, permissionMode?, provider?}`. `provider: "codex"` runs the job as `run --provider codex`; a service with no Codex logins answers 422. 202 `{jobId, status: "queued"}`; 400 or 422 with `error`; 409 `{seen: true}`; 429 at capacity and 503 `{draining: true}`, both with Retry-After |
 | `GET /jobs/<id>` | 202 `{jobId, status}` while `queued` or `running`, then the stored answer `{jobId, exitCode, result, reason, lane, account, model}`; 404 for an id it never took |
 | `POST /jobs/<id>/cancel` | `{state: "cancelled"}` or `{state: "already-done"}` |
 | `GET /repos` | `{repos: [names]}` |
@@ -113,7 +114,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 
 ## 3. The column config
 
-One JSON file. Path: `--config <file>` (any command), else the environment value `POOLSHARK_CONFIG`, else `config.json` in the state folder (`POOLSHARK_STATE_DIR` when set, else `~/.poolshark`). The file holds the module config object (every field of `src/engine/settings.mjs`, kept as is: `name`, `stateDir`, `eventsDir`, `macId`, `keyPattern`, `defaultModel`, `kinds`, `localOnlyCallers`, `service`, `agentReadyKinds`, `batchableKinds`, `laneKeys`, `keyExpiry`, `envAllow`, `claudePath`, `cswapPath`, `claudeVersionFloor`, `sdkPath`, `dailyAgentUsd`, `reviewLoop` and the rest) plus the four blocks below.
+One JSON file. Path: `--config <file>` (any command), else the environment value `POOLSHARK_CONFIG`, else `config.json` in the state folder (`POOLSHARK_STATE_DIR` when set, else `~/.poolshark`). The file holds the module config object (every field of `src/engine/settings.mjs`, kept as is: `name`, `stateDir`, `eventsDir`, `macId`, `keyPattern`, `defaultModel`, `kinds`, `localOnlyCallers`, `service`, `agentReadyKinds`, `batchableKinds`, `laneKeys`, `keyExpiry`, `envAllow`, `claudePath`, `cswapPath`, `codexPath`, `claudeVersionFloor`, `sdkPath`, `dailyAgentUsd`, `reviewLoop` and the rest) plus the four blocks below.
 
 ```
 {
@@ -161,6 +162,17 @@ One JSON file. Path: `--config <file>` (any command), else the environment value
 - C-ASK-5. One request is claimed once. The request is marked `sent` before the send and no state after `approved` lets a claim go; a second `approve` of a claimed request exits 1 and sends nothing. The id comes from the rule, the account's organization, the reset, its count and its window, and the claim's `request_id` comes from the id, so a second machine makes the same request and sends the same claim; its fresh reading also stops it once the first claim landed.
 - C-ASK-6. A new request is one event (C-EVT-4), and `status` lists the open requests (`reset_requests`). `resets requests` lists every request; one that closed over 30 days ago is deleted.
 
+### 3.4 Providers
+
+A provider is `claude` or `codex`. The source `"<name>": { "type": "codex-logins", "logins": [{ "name", "home" }] }` holds the Codex logins: `home` is the absolute path of a Codex home folder (`CODEX_HOME`) the user signed in to. `codexPath` is the absolute path of the `codex` program.
+
+- C-PRV-1. A job is a Codex job only when it asks: `--provider codex`, or `--column` with a Codex column. Every other job is a Claude job. A Claude job's plan holds no Codex step, also when every Claude account and key is full (exit 3). A Codex job's plan holds no credit, batch, agent, pool or reset step, also when every Codex login is full (exit 3). Tests: `test/engine/providers.test.mjs`, `test/acceptance/providers.acceptance.mjs` (`npm run test:acceptance-providers`: the workflow `acceptance-providers.yml`, on every merge to `main` and once a night, with stand-in programs).
+- C-PRV-2. A Codex column is one `pool` tier on the `codex-logins` source and nothing else. The load check refuses a column that mixes it with another tier, a second `codex-logins` source, a login name used twice, a relative `home`, and a `kindColumns` entry that names a Codex column. A config with the source and no column named `codex` gets the column `codex`.
+- C-PRV-3. Room comes only from what Codex wrote: the newest `rate_limits` record (`used_percent`, `window_minutes`, `resets_at`) in the login's own session files. A login is `room` (headroom = 100 minus its fuller open window), `full` (an open window at 100 or more, until its reset), `no login` (no `auth.json` in its home) or `not read` (no record, no reset time, or every reported window has ended). No figure is guessed. The plan holds one step for each login in state `room`, most headroom first, then each login `not read`; `full` and `no login` are skipped with the reason.
+- C-PRV-4. The runner starts `<codexPath> exec --json --skip-git-repo-check --sandbox <mode> --cd <folder> [--model <id>] [--add-dir <dir>] -` with the prompt on stdin and `CODEX_HOME` set to the login's home. The child environment holds no credit key, no service token and no `OPENAI_API_KEY` or `CODEX_API_KEY`. The sandbox is the job's permission mode: none, `default` and `plan` are `read-only`; `acceptEdits` is `workspace-write`; `bypassPermissions` is `danger-full-access`. Any other mode, `--allowed-tools`, `--disallowed-tools`, `--deny-settings`, `--batchable` and `--credit-only` are refused with exit 2, never dropped. A Codex job never takes `defaultModel`: with no `--model`, Codex picks.
+- C-PRV-5. A login that answers with a usage limit, or that is signed out before any turn, hands the job to the next login. Any other failure ends the run with exit 1: the job never runs twice. Exit codes are those of section 2.3.
+- C-PRV-6. Through the job service: the client sends a Codex job (`provider: "codex"`) only to a service whose `/health` lists `codex`; any other service is skipped with the reason, and the job runs on this machine's Codex logins. poolshark never reads the contents of `auth.json`, never refreshes a login and sends no request to OpenAI itself. `docs/codex-terms.md` records what was checked about the terms.
+
 ## 4. Status JSON
 
 `poolshark status --json` prints one pretty JSON object (2-space indent) on stdout, exit 0. `--pool-only` reads only the account list. Fields (a field never disappears; a value that cannot be read is `null` or an empty array):
@@ -183,6 +195,7 @@ One JSON file. Path: `--config <file>` (any command), else the environment value
 | `credit_orgs` | array, one per org, section 4.3; an org in state `not read`, `spend not read` or `not known` adds the warning `credit not read: <org>` (`tick` gives it as a `credit-not-read` warning) |
 | `resets` | array of `{account, grant, kind, ends_at, usable}` |
 | `reset_requests` | array of the open reset requests (C-ASK-6): `{id, rule, account, grant, weekly_pct, weekly_resets_at, reset_ends_at, expires_at, reason}`; plain `status` prints one `reset request <id>` line for each |
+| `codex` | only when the config holds a `codex-logins` source: one row for each login, `{login, state, headroom, resets_at, read_at, primary, secondary}`; `state` is `room`, `full`, `not read` or `no login`; a window is `{used_pct, window_minutes, resets_at}` or null (C-PRV-3). The text status has one `codex` row for each login |
 | `warnings` | array of strings; empty when none |
 
 - C-STA-1. Addresses are masked everywhere (status, events, run lines).
@@ -213,13 +226,15 @@ File `<eventsDir>/<YYYY-MM-DD>.jsonl` (UTC day), one JSON line per credit, batch
 - C-EVT-3. An event holds no prompt, no key value and no estimated cost: only what the API reported. A log write failure never loses the answer.
 - C-EVT-4. Three event types are added by tick and claims and use the same file: `type:"claim"` `{at, account, grant, rule, outcome, request_id}`, `type:"warning"` `{at, kind, detail}` and `type:"reset-request"` `{at, id, account, grant, rule, reason, weekly_pct, weekly_resets_at, reset_ends_at, expires_at}`, written once when a request is made (C-ASK-1), so a watcher of the file can tell the owner.
 
+- C-EVT-5. A job that asked for Codex writes one more line when it ends: `{at, type:"provider", caller, provider:"codex", asked, lane, login, outcome, exit_code}`. `asked` is `flag` (`--provider`) or `column` (`--column`); `lane` is `codex`, `remote` or `none`; `login` is the login's name or null; `outcome` is `ok`, `no-lane` or `job-failed`. A Claude job writes none.
+
 ### 5.2 Run line
 
 File `<stateDir>/runs-<YYYY-MM>.jsonl` (UTC month), one line per job (a dry run writes none; a refusal writes one):
 
 `{ts, kind, caller, model, model_run, lane, account, key_item_id, duration_ms, total_cost_usd, is_error, input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens, stop_reason, batchable, batch_id, intent_id, cwd_kind, settled, exit_code, attempts, prompt_sha256, permission_mode}`
 
-- C-RUN-1. `lane` is `credit`, `batch`, `agent`, `pool`, `remote` or `none`. `cwd_kind` is `repo`, `caller` or `scratch`. The line holds a hash of the prompt, never the prompt. `permission_mode` is `default` when the job names none; the `--json` record does not carry it.
+- C-RUN-1. `lane` is `credit`, `batch`, `agent`, `pool`, `codex`, `remote` or `none`. A Codex job's line has `account` set to the login's name and two more fields, `provider: "codex"` and `provider_asked` (`flag` or `column`); the `--json` record does not carry them. `cwd_kind` is `repo`, `caller` or `scratch`. The line holds a hash of the prompt, never the prompt. `permission_mode` is `default` when the job names none; the `--json` record does not carry it.
 - C-RUN-2. `--json` prints the line (without `permission_mode`) plus `result` and `reason`. `collect --json` adds `collected: true` and `messages`.
 - C-RUN-3. After an ok pool job, one line `{at, pct}` goes to `<stateDir>/pool-use.jsonl`; the mean of the last 50 is the per-job use for `--batch-jobs`.
 
@@ -260,7 +275,7 @@ All three are ES module objects loaded by the engine; an adapter is one file. Ad
 `{ type, describe(), read({secrets, now}) -> {units: [{id, room, resets, creditLeftUsd, nextGrantAt, spendLimit, state}], readAt} }`
 
 - C-ADP-1. A source reports what capacity exists and its state. It never decides and never refreshes a login it does not own (one source owns each login).
-- C-ADP-2. Built-in types: `claude-accounts` (logins from the program at `accountsCommand`, which prints a JSON array of `{ number, email, organizationUuid, accessToken, expiresAt }`; use and resets from Anthropic's usage endpoint with those logins), `console-credit` (Admin API spend plus config grants), `app-group` (Linear and other lend-a-key groups). A source error becomes a field in the output, never a thrown exit.
+- C-ADP-2. Built-in types: `claude-accounts` (logins from the program at `accountsCommand`, which prints a JSON array of `{ number, email, organizationUuid, accessToken, expiresAt }`; use and resets from Anthropic's usage endpoint with those logins), `console-credit` (Admin API spend plus config grants), `app-group` (Linear and other lend-a-key groups), `codex-logins` (Codex home folders; room from Codex's own limits records, C-PRV-3). A source error becomes a field in the output, never a thrown exit.
 
 ### 7.2 Runner adapter
 
@@ -315,4 +330,4 @@ Callers that must keep working unchanged:
 
 ## 10. What this contract does not cover
 
-A page or dashboard, a proxy for other people or for a chat app or IDE, buying credit, Codex and OpenAI keys in version one, the 5-hour reset in version one, and how a person places machines and roles. They stay out of the public surface.
+A page or dashboard, a proxy for other people or for a chat app or IDE, buying credit, OpenAI API keys, the 5-hour reset in version one, and how a person places machines and roles. They stay out of the public surface.

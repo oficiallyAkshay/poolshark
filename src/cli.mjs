@@ -39,7 +39,7 @@ import { mintGithubAppToken } from "./sources/github-apps.mjs";
 import { createLinearGroups } from "./sources/linear-groups.mjs";
 
 export const HELP = [
-	'usage: poolshark [--config <file>] run --kind <kind> [--model <id>] [--text-only] [--batchable] [--credit-only] [--max-tokens <n>] [--column <name>] [--caller <name>] [--job-id <12 hex>] [--dry-run] [--json] -- "<prompt>"',
+	'usage: poolshark [--config <file>] run --kind <kind> [--model <id>] [--text-only] [--batchable] [--credit-only] [--max-tokens <n>] [--column <name>] [--provider claude|codex] [--caller <name>] [--job-id <12 hex>] [--dry-run] [--json] -- "<prompt>"',
 	"       poolshark status [--json] [--pool-only]",
 	"       poolshark keys [--json]",
 	"       poolshark api            (one versioned envelope on stdin)",

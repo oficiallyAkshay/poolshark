@@ -87,7 +87,8 @@ export async function serviceHealth(url, fetch, signal) {
 		const res = await fetch(`${url.replace(/\/+$/, "")}/health`, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
 		const json = await res.json();
 		const reachable = res.status === 200 && json?.ok === true;
-		return { reachable, draining: reachable && json.draining === true };
+		// `providers` is the service's own word: one that names none runs Claude jobs only.
+		return { reachable, draining: reachable && json.draining === true, providers: reachable && Array.isArray(json.providers) ? json.providers : ["claude"] };
 	} catch {
 		// No answer, or one that is not the service's JSON: the caller reports it as not reachable.
 		return { reachable: false, draining: false };
@@ -212,6 +213,8 @@ export async function runRemote({ job, d }) {
 	const body = { protocol: PROTOCOL_VERSION, jobId, kind: job.kind, prompt: job.system ? `${job.system}\n\n${job.prompt}` : job.prompt, detach: true };
 	if (job.model) body.model = job.model;
 	if (job.timeoutMs !== undefined) body.timeoutMin = Math.ceil(job.timeoutMs / 60_000);
+	// Only a job that asked for Codex names a provider; gatherPlan sends it only to a service whose /health lists codex.
+	if (job.provider === "codex") body.provider = "codex";
 	if (job.repo) Object.assign(body, { repo: job.repo, branch: job.branch, ...(job.permissionMode ? { permissionMode: job.permissionMode } : {}) });
 	const post = async () => {
 		try {

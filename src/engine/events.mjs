@@ -53,6 +53,26 @@ export function makeEvent({ caller, lane, outcome, status = null, key = null, to
 	};
 }
 
+/**
+ * The one event line of a job that asked for a provider other than the default: `{ at, type: "provider", caller, provider,
+ * asked, lane, login, outcome, exit_code }`. `asked` says how the job asked: `flag` (--provider) or `column` (--column).
+ */
+export function makeProviderEvent({ caller, provider, asked, lane, login = null, exitCode }, nowMs) {
+	if (provider !== "codex") throw new TypeError(`provider ${provider} writes no provider event`);
+	if (asked !== "flag" && asked !== "column") throw new TypeError(`asked ${asked} is not flag or column`);
+	return { at: new Date(nowMs).toISOString(), type: "provider", caller: typeof caller === "string" && CALLER_RE.test(caller) ? caller : "unknown", provider, asked, lane: String(lane), login: typeof login === "string" ? login : null, outcome: exitCode === 0 ? "ok" : exitCode === 3 ? "no-lane" : "job-failed", exit_code: exitCode };
+}
+
+/** Append one provider event. Never throws. Returns true when written. */
+export async function appendProviderEvent(dir, fields, nowMs = Date.now()) {
+	try {
+		appendState(eventFile(dir, nowMs), `${JSON.stringify(makeProviderEvent(fields, nowMs))}\n`);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export const eventFile = (dir, nowMs) => path.join(dir, `${new Date(nowMs).toISOString().slice(0, 10)}.jsonl`);
 
 /** Append one event. Never throws: a log failure must not lose the answer. Returns true when written. */
