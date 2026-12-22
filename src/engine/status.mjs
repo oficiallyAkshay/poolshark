@@ -137,7 +137,7 @@ export function renderStatus(status, config) {
 	const lines = rows.map((r) => r.map((cell, i) => cell.padEnd(widths[i])).join("  ").trimEnd());
 	lines.splice(1, 0, widths.map((w) => "-".repeat(w)).join("  "));
 	const counts = Object.entries(status.decisions_today)
-		.map(([lane, n]) => `${lane} ${n}`)
+		.map(([lane, n]) => `${lane === "none" ? "no lane" : lane} ${n}`)
 		.join(", ");
 	lines.push("", `active login: ${status.active_login ? `${status.active_login.number} ${status.active_login.email ?? ""}`.trim() : "unknown"}`, `open batches: ${status.open_batches}`, `runs today (${status.date_utc} UTC): ${counts || "none"}`);
 	for (const j of status.recent_jobs ?? []) lines.push(`job ${j.ts}  ${String(j.lane).padEnd(6)}  ${j.used ?? "-"}  ${j.caller ?? "-"}`);
