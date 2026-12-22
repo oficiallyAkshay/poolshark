@@ -38,7 +38,13 @@ export function utc(iso) {
 	return `${p.weekday} ${p.month} ${p.day}, ${p.hour}:${p.minute} UTC`;
 }
 
-const span = (ms) => (ms >= 48 * H ? `${Math.round(ms / (24 * H))} days` : `${Math.max(0, Math.round(ms / H))} hours`);
+/** A length of time in words: days from 48 hours, minutes under 2 hours, else hours. */
+const span = (ms) => {
+	if (ms >= 48 * H) return `${Math.round(ms / (24 * H))} days`;
+	if (ms >= 2 * H) return `${Math.round(ms / H)} hours`;
+	const m = Math.max(0, Math.round(ms / 60_000));
+	return `${m} minute${m === 1 ? "" : "s"}`;
+};
 const endOf = (g) => (Number.isFinite(Date.parse(g.ends_at ?? "")) ? Date.parse(g.ends_at) : Infinity);
 const isUsable = (g) => g.usable_now === true && g.paused !== true && Number(g.resets_left) > 0;
 /** "weekly" when the reset refills the weekly limit (or names nothing it clears); "five-hour" when it clears only the shorter window. */
