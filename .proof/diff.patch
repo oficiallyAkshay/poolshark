@@ -1,0 +1,679 @@
+diff --git a/README.md b/README.md
+index 82cc59a..39b2d87 100644
+--- a/README.md
++++ b/README.md
+@@ -92,6 +92,10 @@ One machine can run jobs for another. On the machine that serves, add `"service"
+ 
+ When no lane takes a job, the `lane=none` line names the cause with one code: `unreachable`, `no-token`, `repo-not-listed`, `accounts-full` or `draining`. `poolshark doctor` makes the same four checks without a job (the service answers, its token is present, its repository list, free accounts), prints one line each and changes nothing. It exits 0 only when all four pass.
+ 
++## GitHub reads without the login's budget
++
++`poolshark gh install` puts a small wrapper in the place of `gh` and keeps the real program beside it as `gh-real`. The wrapper sends the REST reads of a repository (`gh api repos/...` with no write flag, `gh run view`, `gh run list`) to a token that `poolshark lend github-reads` gives from a group of GitHub Apps, so these reads do not spend the login's hourly budget. Every other call goes to the real gh with the login, unchanged, and so does a read the lent token is refused. `GH_POOL=off` turns the wrapper off for one call, and `poolshark gh remove` puts the real gh back. A gh upgrade that writes `gh` again removes the wrapper; `poolshark doctor` says so on its `gh` line, and `poolshark gh install` puts it back. Both commands are safe to run twice.
++
+ ## Security and limits
+ 
+ poolshark needs your own API keys and Claude logins, read through the environment or the macOS keychain, and sends each only to the service it belongs to.
+diff --git a/docs/contract.md b/docs/contract.md
+index 15d2d0a..12c54da 100644
+--- a/docs/contract.md
++++ b/docs/contract.md
+@@ -25,6 +25,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
+ | `tick [--json] [--dry-run]` | Evaluates reset rule 2, the grant readings and the expiry warnings, and deletes each batch intent file last written over 24 hours ago that is done, failed or does not parse; run every 15 minutes. `--dry-run` claims nothing, deletes nothing and writes no event, also when claims are off | one JSON line `{at, claimed:[...], warnings:[...], readings:[...]}` with `--json`, plus `planned:[{account, grant, rule}]` (the resets it would claim) with `--dry-run`; else text |
+ | `lend <column>` | Lend-a-key: returns one lease (section 6) | one JSON line |
+ | `report <lease>` | Sends the budget a caller read (section 6) | none; exit code only |
++| `gh install [--bin <path of gh>] [--group <name>]`, `gh remove [--bin <path of gh>]` | Puts the gh wrapper in the place of `gh`, or puts the real gh back (C-LND-9). Each is safe to run twice | one line that says what is in place |
+ | `resets` | `list [--json]`; `claim <account> [--grant <id>] [--json]` (by hand) | text or JSON |
+ | `credit` | Credit left per org (section 4.3); `--json` | text or JSON |
+ | `keys` | Are all credit keys spent; `--json` | text; with `--json` `null` (not every key spent) or `{"until": <time or null>}`; with no credit key, "no credit key found" and the key name pattern, or `{"keys": 0}` with `--json` |
+@@ -38,7 +39,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
+ - C-CMD-1. `wait`, `cancel` and detached `collect` talk to a job service. They refuse with exit 2 when no service is configured, except `cancel` of a repository job this machine runs (C-JOB-1). The job service (`serve`, section 2.4) and its client ship in the public package. Every request the client sends ends at once on a stop signal, or after its 30-second timeout.
+ - C-CMD-2. There is no `decide`, `message`, `seed` or `credit-running` command, and no `decision` kind: `docs/duties.md` gives each reason. A one-word answer is a plain `run` that asks for one word.
+ - C-CMD-3. An unknown command or argument exits 2. A usage error on a known command prints the error and that command's usage line on stderr; an unknown command prints the error and the whole help text. A command with no name exits 2.
+-- C-CMD-4. `status` accepts only `--json` and `--pool-only`. `keys` accepts only `--json`. `api` accepts no argument. `tick` accepts only `--json` and `--dry-run`; `credit` and `resets list` only `--json`; `resets claim <account>` only `--grant <id>` and `--json`; `lend` one column; `report` one lease, `--remaining <n>` and `--reset-at <time>`. Plain `status` ends with one `warning: <text>` line per warning; plain `credit` gives the reason an org was not read.
++- C-CMD-4. `status` accepts only `--json` and `--pool-only`. `keys` accepts only `--json`. `api` accepts no argument. `tick` accepts only `--json` and `--dry-run`; `credit` and `resets list` only `--json`; `resets claim <account>` only `--grant <id>` and `--json`; `lend` one column; `report` one lease, `--remaining <n>` and `--reset-at <time>`. `gh install` accepts only `--bin <path>` and `--group <name>`; `gh remove` only `--bin <path>`. Plain `status` ends with one `warning: <text>` line per warning; plain `credit` gives the reason an org was not read.
+ 
+ ### 2.2 `run` flags
+ 
+@@ -85,7 +86,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
+ | 5 | Settled, may be billed: do not re-run. Kept 24 hours by request hash |
+ | 10 | Refused, not billed |
+ 
+-- C-EXIT-6. A run that ends with no lane names its cause with one code from a fixed list, on the `lane=none` line: `unreachable` (the job service does not answer, or no job service is set up for a `--repo` job), `no-token` (the service token is missing or refused), `repo-not-listed` (the service does not hold the `--repo` repository), `accounts-full` (every account and key here, or the service at capacity, has no room; also any cause on this machine alone), `draining` (the service is restarting). The cause the job service gave wins over this machine's. Exit codes do not change: 3 for no lane; a `--repo` job the service refuses stays exit 1, with the `lane=none reason=repo-not-listed` line in place of `job failed`. `doctor` exits 0 when all four checks pass, else 3.
++- C-EXIT-6. A run that ends with no lane names its cause with one code from a fixed list, on the `lane=none` line: `unreachable` (the job service does not answer, or no job service is set up for a `--repo` job), `no-token` (the service token is missing or refused), `repo-not-listed` (the service does not hold the `--repo` repository), `accounts-full` (every account and key here, or the service at capacity, has no room; also any cause on this machine alone), `draining` (the service is restarting). The cause the job service gave wins over this machine's. Exit codes do not change: 3 for no lane; a `--repo` job the service refuses stays exit 1, with the `lane=none reason=repo-not-listed` line in place of `job failed`. `doctor` exits 0 when all four checks pass, else 3. A fifth line, `gh`, tells the state of the gh wrapper (C-LND-9) and never changes the exit code: `ok   gh: ...`, or `warn gh: ...` when a gh upgrade removed the wrapper or its `gh-real` is missing (`warn: true` on the row with `--json`).
+ - C-EXIT-1. `status`, `keys`, `credit` and `tick` exit 0 on any read, including a read with warnings; a source that cannot be read is a field in the output, not an exit code.
+ - C-EXIT-2. `self-test` exits 1 on a code fault and 3 on an environment fault.
+ - C-EXIT-3. `lend` exits 0 with a lease, 3 when no app in the column has room, 2 on usage or a bad column name. `report` exits 0 when recorded, 2 on usage or an unknown or expired lease.
+@@ -239,6 +240,7 @@ File `<stateDir>/runs-<YYYY-MM>.jsonl` (UTC month), one line per job (a dry run
+ ```
+ { "groups": { "linear-pages": ["APP_1"] }, "default": "linear-pages" }
+ ```
++- C-LND-9. `poolshark gh install` keeps the real gh as `gh-real` beside it and writes a shell wrapper at `gh` (the first `gh` on `PATH`, or `--bin`); `gh remove` puts the real gh back and deletes the kept token. A second run of either changes nothing. The wrapper sends `gh api repos/...` with no write flag, `gh run view` and `gh run list` to a token from `poolshark lend <group>` (`--group`, default `github-reads`; the name must start with `github`), kept in `<stateDir>/gh-wrapper-token` (mode 600) for 50 minutes. Every other call goes to the real gh with the login, unchanged: one with `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN` or `GH_HOST` set, `GH_POOL=off`, a terminal on standard output, a write flag (`-X`, `--method`, `-f`, `-F`, `--field`, `--raw-field`, `--input`) or `--hostname`, and any path that is not a repository's (`graphql`, `rate_limit`). A read the lent token is refused runs again with the login and only that answer is printed; when the refusal names a rate limit, the wrapper drops the token and tells the pool with `report <lease> --remaining 0`. When the pool lends nothing the read uses the login and the pool is not asked again for a minute. A gh upgrade that writes `gh` again removes the wrapper: `doctor` names it and `gh install` puts the wrapper back, with the new gh as `gh-real`.
+ 
+ ## 7. Adapter interfaces
+ 
+@@ -297,6 +299,7 @@ Each row keeps the plan's row order. Every test file in the table passes on pool
+ | 14 | Private-word screens | C-LND-6, C-STA-1 (no private value in public output); public CI | `test/engine/private-words.test.mjs` |
+ | 15 | Resets (list; hand claim); credit left per key | C-RST-1 to C-RST-5, C-CRD-1 to C-CRD-7, section 2.1 rows `resets`, `credit` | `test/resets/resets.test.mjs`, `test/credit/credit.test.mjs` |
+ | 16 | Linear app pools | C-LND-1 to C-LND-5, C-ROOM-3 | `test/sources/linear-groups.test.mjs` |
++| 18 | The gh wrapper: `gh install`, `gh remove`, its routing rules, the `gh` line of `doctor` | C-LND-9, section 2.1 row `gh install` | `test/gh-wrapper.test.mjs` |
+ 
+ Callers that must keep working unchanged:
+ 
+diff --git a/src/cli.mjs b/src/cli.mjs
+index 7a28848..ae0ba01 100755
+--- a/src/cli.mjs
++++ b/src/cli.mjs
+@@ -16,7 +16,7 @@
+  *     "<name>": { type: "app-group", file }                      file: the key-group file (default <state dir>/linear-pools.json)
+  *   }
+  *
+- * Commands here: tick, credit, resets, lend, report. Every other command is the engine's.
++ * Commands here: tick, credit, resets, lend, report, gh. Every other command is the engine's.
+  * Importing this file runs nothing (the engine self-test imports every source file); only running it as the command does.
+  */
+ import fs from "node:fs";
+@@ -35,6 +35,7 @@ import { chainSecrets, createEnvSecrets, createKeychainSecrets } from "./secret-
+ import { LendError, mintLinearToken, runLend, runReport } from "./sources/lend.mjs";
+ import { mintGithubAppToken } from "./sources/github-apps.mjs";
+ import { createLinearGroups } from "./sources/linear-groups.mjs";
++import { findGh, install as installGhWrapper, remove as removeGhWrapper, wrapperRow } from "./gh-wrapper.mjs";
+ 
+ export const HELP = [
+ 	'usage: poolshark [--config <file>] run --kind <kind> [--model <id>] [--text-only] [--batchable] [--credit-only] [--max-tokens <n>] [--column <name>] [--caller <name>] [--job-id <12 hex>] [--dry-run] [--json] -- "<prompt>"',
+@@ -49,11 +50,13 @@ export const HELP = [
+ 	"       poolshark credit [--json]             (credit left per organization, as the last tick read it)",
+ 	"       poolshark resets list [--json] | resets claim <account> [--grant <id>] [--json]",
+ 	"       poolshark lend <column> | report <lease> --remaining <n> --reset-at <time>",
++	"       poolshark gh install [--bin <path of gh>] [--group <name>] | gh remove [--bin <path of gh>]   (the gh wrapper: a repository's REST reads use a token lent from a GitHub App group, default github-reads)",
+ 	"       poolshark help | --version",
+ 	"exit codes: 0 done, 1 failed, 2 usage, 3 no lane, 4 batch pending, 5 settled (may be billed; do not re-run), 10 refused (not billed)",
+ ].join("\n");
+ 
+-const OWN = new Set(["lend", "report", "credit", "tick", "resets"]);
++const OWN = new Set(["lend", "report", "credit", "tick", "resets", "gh"]);
++const TWO_WORD = { resets: "list or claim", gh: "install or remove" };
+ const SETTING_ONLY = ["sources", "secrets", "claims"];
+ const ADAPTERS = { env: ["env"], keychain: ["keychain"], "env+keychain": ["env", "keychain"] };
+ 
+@@ -151,12 +154,14 @@ const OWN_ARGS = {
+ 	"resets claim": { flags: ["--json"], valued: ["--grant"], plain: 2 },
+ 	lend: { plain: 1 },
+ 	report: { valued: ["--remaining", "--reset-at"], plain: 1 },
++	"gh install": { valued: ["--bin", "--group"], plain: 1 },
++	"gh remove": { valued: ["--bin"], plain: 1 },
+ };
+ 
+ /** The first fault in an own command's arguments, in words, or null. A fault stops the command before it runs anything (C-CMD-3). */
+ export function ownArgsFault(command, rest) {
+-	const spec = OWN_ARGS[command === "resets" ? `resets ${rest[0]}` : command];
+-	if (!spec) return rest[0] === undefined ? "resets needs list or claim" : `unknown argument ${rest[0]}`;
++	const spec = OWN_ARGS[TWO_WORD[command] ? `${command} ${rest[0]}` : command];
++	if (!spec) return rest[0] === undefined ? `${command} needs ${TWO_WORD[command]}` : `unknown argument ${rest[0]}`;
+ 	let plain = 0;
+ 	for (let i = 0; i < rest.length; i++) {
+ 		const a = rest[i];
+@@ -223,7 +228,7 @@ export async function run(proc = process, deps = {}) {
+ 	if (!OWN.has(argv[0]) || wantsHelp(argv)) {
+ 		const readResets = ctx ? async () => resetsRows(await readRows(ctx, await accountsOf())) : undefined;
+ 		const selfCommand = [process.execPath, self, ...(configFile ? ["--config", configFile] : [])];
+-		const providers = { vault: makeVault(secrets, raw.keyPattern, env), env, now, readResets, selfCommand, ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
++		const providers = { vault: makeVault(secrets, raw.keyPattern, env), env, now, readResets, selfCommand, doctorRows: () => [wrapperRow(findGh(env.PATH))], ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
+ 		proc.argv = [...proc.argv.slice(0, 2), ...argv];
+ 		return entry(raw, providers, proc);
+ 	}
+@@ -233,6 +238,20 @@ export async function run(proc = process, deps = {}) {
+ 	if (fault) return fail(`${fault}\n${usageLine(raw, command)}`, EXIT.USAGE);
+ 	const json = rest.includes("--json");
+ 	try {
++		if (command === "gh") {
++			const bin = flagValue(rest, "--bin") ? path.resolve(flagValue(rest, "--bin")) : findGh(env.PATH);
++			const cache = path.join(stateDir, "gh-wrapper-token");
++			let r;
++			if (rest[0] === "install") {
++				const group = flagValue(rest, "--group") ?? "github-reads";
++				// `lend` gives a GitHub App token only for a group whose name starts with "github".
++				if (!/^github[A-Za-z0-9_-]*$/i.test(group)) return fail(`--group must be a GitHub App group (a name that starts with github), not ${JSON.stringify(group)}\n${usageLine(raw, command)}`, EXIT.USAGE);
++				// The wrapper calls this installed command by the path it was run as, so a later upgrade of the package is used at once.
++				r = installGhWrapper({ bin, poolshark: [path.resolve(proc.argv[1]), ...(configFile ? ["--config", configFile] : [])], cache, group });
++			} else r = removeGhWrapper({ bin, cache });
++			await out(`${r.text}\n`);
++			return (proc.exitCode = EXIT.OK);
++		}
+ 		if (command === "lend" || command === "report") {
+ 			const groups = createLinearGroups({ file: groupsSource?.file ?? path.join(stateDir, "linear-pools.json") });
+ 			// A group whose name starts with "github" holds GitHub Apps (sources/github-apps.mjs); any other group holds Linear apps.
+diff --git a/src/engine/cli.mjs b/src/engine/cli.mjs
+index 492d3ee..050e8ad 100644
+--- a/src/engine/cli.mjs
++++ b/src/engine/cli.mjs
+@@ -149,6 +149,8 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
+ 			} else if (flag !== "--json") return usage(`unknown argument ${rest[i]}`);
+ 		}
+ 		const r = await doctor(routerDeps(ctx), { repo });
++		// Rows a plug-in adds (the gh wrapper's state): told, never a cause of "no lane", so they do not change the exit code.
++		r.checks.push(...(deps.doctorRows?.() ?? []));
+ 		await io.stdout(rest.includes("--json") ? `${JSON.stringify(r)}\n` : `${doctorLines(r)}\n`);
+ 		return r.ok ? EXIT.OK : EXIT.NO_LANE;
+ 	}
+diff --git a/src/engine/doctor.mjs b/src/engine/doctor.mjs
+index 60d1b8d..3650865 100644
+--- a/src/engine/doctor.mjs
++++ b/src/engine/doctor.mjs
+@@ -98,7 +98,7 @@ export async function doctor(d, { repo } = {}) {
+ 	return { ok: checks.every((c) => c.ok), checks };
+ }
+ 
+-/** One line per check: `ok   <name>: <detail>`, or `FAIL <name>: reason=<code> <sentence> (<detail>)`. */
++/** One line per check: `ok   <name>: <detail>` (`warn` in place of `ok` for a row that only tells), or `FAIL <name>: reason=<code> <sentence> (<detail>)`. */
+ export function doctorLines(result) {
+-	return result.checks.map((c) => (c.ok ? `ok   ${c.name}: ${c.detail}` : `FAIL ${c.name}: reason=${c.code} ${NO_LANE_REASONS[c.code]} (${c.detail})`)).join("\n");
++	return result.checks.map((c) => (c.ok ? `${c.warn ? "warn" : "ok  "} ${c.name}: ${c.detail}` : `FAIL ${c.name}: reason=${c.code} ${NO_LANE_REASONS[c.code]} (${c.detail})`)).join("\n");
+ }
+diff --git a/src/gh-wrapper.mjs b/src/gh-wrapper.mjs
+new file mode 100644
+index 0000000..9e5c443
+--- /dev/null
++++ b/src/gh-wrapper.mjs
+@@ -0,0 +1,172 @@
++/**
++ * src/gh-wrapper.mjs: `poolshark gh install | remove`. The wrapper is a small shell script put in the place of `gh`; the
++ * real program is kept beside it as `gh-real`. The wrapper sends the REST reads of a repository (`gh api repos/...` with no
++ * write flag, `gh run view`, `gh run list`) to a GitHub App token that `poolshark lend <group>` gives, so these reads do
++ * not spend the login's hourly budget. Every other call, and a read the lent token is refused, goes to the real gh with
++ * the login, unchanged. A rate-limit answer is told to the pool with `poolshark report`. `GH_POOL=off` turns it off.
++ *
++ * A gh upgrade that writes `gh` again removes the wrapper: `wrapperRow` names that case for `poolshark doctor`, and
++ * `poolshark gh install` puts the wrapper back (the new gh becomes `gh-real`). Install and remove are safe to run twice.
++ */
++import fs from "node:fs";
++import path from "node:path";
++
++export const REAL_NAME = "gh-real";
++const MARK = "# poolshark gh wrapper";
++
++const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
++
++/** The wrapper's text. `real`: the real gh; `poolshark`: the command words that run the installed poolshark; `cache`: the token cache file; `group`: the lend group. */
++export function wrapperScript({ real, poolshark, cache, group }) {
++	return `#!/bin/sh
++${MARK}: written by \`poolshark gh install\`; \`poolshark gh remove\` puts the real gh back.
++# The REST reads of a repository go to a GitHub App token that Pool Shark lends (group ${group}); every other call, and a
++# read the lent token is refused, goes to the real gh with the login, unchanged. Turn off for one call: GH_POOL=off.
++REAL=${q(real)}
++CACHE=${q(cache)}
++pool() { ${poolshark.map(q).join(" ")} "$@"; }
++[ -n "\${GH_TOKEN:-}\${GITHUB_TOKEN:-}\${GH_ENTERPRISE_TOKEN:-}\${GH_HOST:-}" ] && exec "$REAL" "$@"
++[ "\${GH_POOL:-on}" = off ] && exec "$REAL" "$@"
++[ -t 1 ] && exec "$REAL" "$@"
++route=0
++case "\${1:-}" in
++  run) case "\${2:-}" in view|list) route=1 ;; esac ;;
++  api)
++    route=1; path=""; value=0; first=1
++    for a in "$@"; do
++      if [ $first = 1 ]; then first=0; continue; fi
++      if [ $value = 1 ]; then value=0; continue; fi
++      case "$a" in
++        -X*|--method*|-f*|-F*|--field*|--raw-field*|--input*|--hostname*) route=0 ;;
++        -H|--header|-q|--jq|-t|--template|--cache|-p|--preview) value=1 ;;
++        -*) ;;
++        *) [ -z "$path" ] && path="$a" ;;
++      esac
++    done
++    case "$path" in
++      repos/*|/repos/*) ;;
++      *) route=0 ;;
++    esac ;;
++esac
++[ $route = 1 ] || exec "$REAL" "$@"
++
++now=$(date +%s); exp=0; lease=""; tok=""
++[ -r "$CACHE" ] && IFS=' ' read -r exp lease tok < "$CACHE"
++case "$exp" in ''|*[!0-9]*) exp=0 ;; esac
++if [ "$exp" -le "$now" ]; then
++  out=$(pool lend ${q(group)} 2>/dev/null) || out=""
++  tok=$(printf '%s' "$out" | sed -n 's/.*"secret":"\\([^"]*\\)".*/\\1/p')
++  lease=$(printf '%s' "$out" | sed -n 's/.*"lease":"\\([^"]*\\)".*/\\1/p')
++  umask 077
++  if [ -n "$tok" ] && [ -n "$lease" ]; then
++    printf '%s %s %s\\n' "$((now + 3000))" "$lease" "$tok" > "$CACHE.$$" && mv -f "$CACHE.$$" "$CACHE"
++    # Tell the pool this App's budget, so the next lend takes the App with the most room.
++    ( b=$(GH_TOKEN="$tok" "$REAL" api rate_limit --jq '.resources.core|"\\(.remaining) \\(.reset)"' 2>/dev/null) && set -- $b && pool report "$lease" --remaining "$1" --reset-at "$2" ) >/dev/null 2>&1 &
++  else
++    tok=""; printf '%s none none\\n' "$((now + 60))" > "$CACHE.$$" && mv -f "$CACHE.$$" "$CACHE"
++  fi
++fi
++[ -z "$tok" ] || [ "$tok" = none ] && exec "$REAL" "$@"
++
++t=$(mktemp -d "\${TMPDIR:-/tmp}/gh-pool.XXXXXX") || exec "$REAL" "$@"
++GH_TOKEN="$tok" "$REAL" "$@" > "$t/o" 2> "$t/e" < /dev/null; rc=$?
++if [ $rc -eq 0 ]; then cat "$t/o"; cat "$t/e" >&2; rm -rf "$t"; exit 0; fi
++if grep -qi 'rate limit' "$t/e" "$t/o" 2>/dev/null; then
++  rm -f "$CACHE"
++  ( pool report "$lease" --remaining 0 --reset-at "$((now + 1800))" ) >/dev/null 2>&1
++fi
++rm -rf "$t"
++exec "$REAL" "$@"
++`;
++}
++
++/** Is this file a Pool Shark gh wrapper (this one, or an earlier hand-placed one that keeps the real gh as gh-real)? */
++export function isWrapper(file) {
++	let head;
++	try {
++		const fd = fs.openSync(file, "r");
++		const buf = Buffer.alloc(4096);
++		head = buf.subarray(0, fs.readSync(fd, buf, 0, 4096, 0)).toString("latin1");
++		fs.closeSync(fd);
++	} catch {
++		return false;
++	}
++	// Any script (the real gh is a compiled program), so a hand-placed wrapper in another shell is never taken for the real gh.
++	return head.startsWith("#!") && head.includes(REAL_NAME) && /pool ?shark/i.test(head);
++}
++
++const exists = (file) => {
++	try {
++		fs.lstatSync(file);
++		return true;
++	} catch {
++		return false;
++	}
++};
++
++/** The first executable `gh` on PATH, or null. */
++export function findGh(PATH = "") {
++	for (const dir of PATH.split(path.delimiter).filter(Boolean)) {
++		const file = path.join(dir, "gh");
++		try {
++			fs.accessSync(file, fs.constants.X_OK);
++			if (fs.statSync(file).isFile()) return file;
++		} catch {}
++	}
++	return null;
++}
++
++/** The wrapper's state at `bin`: "in place", "removed by a gh upgrade" (gh is a real program again and gh-real is still beside it), "not installed", or "no gh". */
++export function wrapperState(bin) {
++	if (!bin || (!exists(bin) && !exists(path.join(path.dirname(bin), REAL_NAME)))) return "no gh";
++	const real = exists(path.join(path.dirname(bin), REAL_NAME));
++	if (isWrapper(bin)) return real ? "in place" : "broken: gh-real is missing";
++	return real ? "removed by a gh upgrade" : "not installed";
++}
++
++/** The `gh` line of `poolshark doctor`: the wrapper's state. It only tells (`ok` is always true); `warn` marks a state that `poolshark gh install` repairs. */
++export function wrapperRow(bin) {
++	const state = wrapperState(bin);
++	const row = (detail, warn) => ({ name: "gh", ok: true, code: null, detail, ...(warn ? { warn: true } : {}) });
++	if (state === "in place") return row(`the gh wrapper is in place at ${bin}`);
++	if (state === "removed by a gh upgrade") return row(`a gh upgrade removed the gh wrapper at ${bin}; run \`poolshark gh install\` to put it back`, true);
++	if (state === "not installed") return row(`the gh wrapper is not installed at ${bin}`);
++	if (state === "no gh") return row("no gh found on PATH; the gh wrapper is not installed");
++	return row(`the gh wrapper at ${bin} cannot run: ${path.join(path.dirname(bin), REAL_NAME)} is missing`, true);
++}
++
++/**
++ * Put the wrapper at `bin`. A real gh there becomes gh-real (an upgraded gh replaces the older gh-real). A wrapper already
++ * there is rewritten only when its text differs. Returns { changed, text }. Throws an Error with a plain message.
++ */
++export function install({ bin, poolshark, cache, group }) {
++	if (!bin) throw new Error("no gh found on PATH; name it with --bin <path of gh>");
++	const real = path.join(path.dirname(bin), REAL_NAME);
++	const text = wrapperScript({ real, poolshark, cache, group });
++	if (isWrapper(bin)) {
++		if (!exists(real)) throw new Error(`${bin} is a wrapper but ${real} is missing; put the real gh there first`);
++		if (fs.readFileSync(bin, "utf8") === text) return { changed: false, text: `the gh wrapper is already in place at ${bin}` };
++	} else {
++		if (!exists(bin)) throw new Error(`${bin} does not exist`);
++		fs.renameSync(bin, real);
++	}
++	const tmp = `${bin}.poolshark-${process.pid}`;
++	fs.writeFileSync(tmp, text, { mode: 0o755 });
++	fs.chmodSync(tmp, 0o755);
++	fs.renameSync(tmp, bin);
++	return { changed: true, text: `the gh wrapper is in place at ${bin}; the real gh is ${real}` };
++}
++
++/** Put the real gh back at `bin`. Returns { changed, text }. Throws when the wrapper is there but gh-real is not. */
++export function remove({ bin, cache }) {
++	if (!bin) return { changed: false, text: "no gh found on PATH; nothing to remove" };
++	const real = path.join(path.dirname(bin), REAL_NAME);
++	if (exists(bin) && !isWrapper(bin)) return { changed: false, text: `the gh wrapper is not installed at ${bin}` };
++	if (!exists(real)) {
++		if (!exists(bin)) return { changed: false, text: `no gh at ${bin}; nothing to remove` };
++		throw new Error(`${real} is missing, so the real gh cannot be put back at ${bin}`);
++	}
++	fs.renameSync(real, bin);
++	if (cache) fs.rmSync(cache, { force: true });
++	return { changed: true, text: `the real gh is back at ${bin}` };
++}
+diff --git a/test/gh-wrapper.test.mjs b/test/gh-wrapper.test.mjs
+new file mode 100644
+index 0000000..84c6c26
+--- /dev/null
++++ b/test/gh-wrapper.test.mjs
+@@ -0,0 +1,324 @@
++// `poolshark gh install | remove` and the wrapper they write: which calls go to the lent token, which go to the login,
++// the fallback on a refused read, GH_POOL=off, and the report of a rate-limit answer. The real gh and poolshark are two
++// small shell scripts that write down how they were called.
++import test from "node:test";
++import assert from "node:assert/strict";
++import { spawnSync } from "node:child_process";
++import fs from "node:fs";
++import os from "node:os";
++import path from "node:path";
++import { run } from "../src/cli.mjs";
++import { doctorLines } from "../src/engine/doctor.mjs";
++import { findGh, install, isWrapper, remove, wrapperRow, wrapperState } from "../src/gh-wrapper.mjs";
++
++const FAKE_GH = `#!/bin/sh
++# stands in for the real gh
++printf '%s|%s\\n' "\${GH_TOKEN:-login}" "$*" >> "$CALLS"
++if [ "$*" = "api rate_limit --jq .resources.core|\\"\\\\(.remaining) \\\\(.reset)\\"" ]; then echo "4999 1900000000"; exit 0; fi
++if [ -n "\${GH_TOKEN:-}" ] && [ -n "\${REFUSE:-}" ]; then echo "half an answer"; echo "$REFUSE" >&2; exit 1; fi
++echo "answer for \${GH_TOKEN:-login}"
++`;
++const FAKE_POOL = `#!/bin/sh
++printf '%s\\n' "$*" >> "$POOL_CALLS"
++case " $* " in *" lend "*)
++  [ -n "\${NO_LEND:-}" ] && exit 3
++  echo '{"app":"engine","secret":"tok-lent","lease":"lease-1","lease_ends_at":"2030-01-10T01:00:00.000Z"}' ;;
++esac
++exit 0
++`;
++
++/** A folder with a made-up real gh at bin/gh and a made-up poolshark; nothing installed yet. */
++function box() {
++	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "poolshark-gh-"));
++	fs.mkdirSync(path.join(dir, "bin"));
++	fs.mkdirSync(path.join(dir, "tmp"));
++	const bin = path.join(dir, "bin", "gh");
++	const pool = path.join(dir, "poolshark");
++	fs.writeFileSync(bin, FAKE_GH, { mode: 0o755 });
++	fs.writeFileSync(pool, FAKE_POOL, { mode: 0o755 });
++	const b = { dir, bin, real: path.join(dir, "bin", "gh-real"), pool, cache: path.join(dir, "token"), calls: path.join(dir, "calls"), poolCalls: path.join(dir, "pool-calls") };
++	b.opts = { bin, poolshark: [pool, "--config", path.join(dir, "my config.json")], cache: b.cache, group: "github-reads" };
++	b.lines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n") : []);
++	// The token's own budget read runs in the background: it is not a call the caller made.
++	b.gh = () => b.lines(b.calls).filter((l) => !l.includes("api rate_limit --jq"));
++	b.call = (args, env = {}) => {
++		fs.rmSync(b.calls, { force: true });
++		const r = spawnSync(bin, args, { encoding: "utf8", env: { PATH: "/usr/bin:/bin", TMPDIR: path.join(dir, "tmp"), CALLS: b.calls, POOL_CALLS: b.poolCalls, ...env } });
++		return { code: r.status, out: r.stdout, err: r.stderr, gh: b.gh() };
++	};
++	return b;
++}
++
++const tree = (dir) => fs.readdirSync(dir).sort().map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8"), fs.statSync(path.join(dir, f)).mode & 0o777]);
++
++/** Waits for a line the wrapper writes in the background. The test's own time limit ends a wait that never comes true. */
++async function seen(b, file, re) {
++	while (!b.lines(file).some((l) => re.test(l))) await new Promise((r) => setTimeout(r, 20));
++}
++
++test("gh install keeps the real gh as gh-real and writes the wrapper; a second install changes nothing", () => {
++	const b = box();
++	assert.equal(wrapperState(b.bin), "not installed");
++	const first = install(b.opts);
++	assert.equal(first.changed, true);
++	assert.equal(fs.readFileSync(b.real, "utf8"), FAKE_GH, "the real gh is beside the wrapper as gh-real");
++	assert.ok(isWrapper(b.bin));
++	assert.equal(fs.statSync(b.bin).mode & 0o777, 0o755);
++	assert.equal(wrapperState(b.bin), "in place");
++	const before = tree(path.dirname(b.bin));
++	const second = install(b.opts);
++	assert.equal(second.changed, false);
++	assert.match(second.text, /already in place/);
++	assert.deepEqual(tree(path.dirname(b.bin)), before, "a second install changes no file");
++	assert.deepEqual(before.map((f) => f[0]), ["gh", "gh-real"], "no other file is left behind");
++});
++
++test("gh remove puts the real gh back and deletes the kept token; a second remove changes nothing", () => {
++	const b = box();
++	install(b.opts);
++	b.call(["api", "repos/o/r"]);
++	assert.ok(fs.existsSync(b.cache), "a routed read keeps the lent token");
++	const first = remove(b.opts);
++	assert.equal(first.changed, true);
++	assert.deepEqual(tree(path.dirname(b.bin)), [["gh", FAKE_GH, 0o755]], "only the real gh is left, as gh");
++	assert.equal(fs.existsSync(b.cache), false);
++	const second = remove(b.opts);
++	assert.equal(second.changed, false);
++	assert.match(second.text, /not installed/);
++	assert.deepEqual(tree(path.dirname(b.bin)), [["gh", FAKE_GH, 0o755]]);
++});
++
++test("a gh upgrade that wrote gh again is named, and install then keeps the new gh as gh-real", () => {
++	const b = box();
++	install(b.opts);
++	fs.writeFileSync(b.bin, `${FAKE_GH}# upgraded\n`, { mode: 0o755 });
++	assert.equal(wrapperState(b.bin), "removed by a gh upgrade");
++	const row = wrapperRow(b.bin);
++	assert.deepEqual([row.name, row.ok, row.warn], ["gh", true, true]);
++	assert.match(row.detail, /a gh upgrade removed the gh wrapper .*run `poolshark gh install`/);
++	assert.match(doctorLines({ checks: [row] }), /^warn gh: a gh upgrade removed the gh wrapper/);
++	assert.equal(install(b.opts).changed, true);
++	assert.equal(fs.readFileSync(b.real, "utf8"), `${FAKE_GH}# upgraded\n`, "the upgraded gh replaces the older gh-real");
++	assert.match(doctorLines({ checks: [wrapperRow(b.bin)] }), /^ok {3}gh: the gh wrapper is in place at /);
++});
++
++test("the doctor row tells every state, and install and remove refuse what they cannot do safely", () => {
++	const b = box();
++	assert.match(wrapperRow(b.bin).detail, /is not installed at/);
++	assert.equal(wrapperRow(b.bin).warn, undefined);
++	assert.match(wrapperRow(null).detail, /no gh found on PATH/);
++	assert.match(wrapperRow(path.join(b.dir, "none", "gh")).detail, /no gh found on PATH/);
++	assert.throws(() => install({ ...b.opts, bin: null }), /no gh found on PATH; name it with --bin/);
++	assert.throws(() => install({ ...b.opts, bin: path.join(b.dir, "bin", "other") }), /does not exist/);
++	assert.equal(remove({ bin: null }).changed, false);
++	assert.equal(remove({ bin: path.join(b.dir, "bin", "other") }).changed, false);
++	install(b.opts);
++	fs.rmSync(b.real);
++	assert.equal(wrapperState(b.bin), "broken: gh-real is missing");
++	assert.equal(wrapperRow(b.bin).warn, true);
++	assert.match(wrapperRow(b.bin).detail, /cannot run: .*gh-real is missing/);
++	assert.throws(() => install(b.opts), /is a wrapper but .*gh-real is missing/);
++	assert.throws(() => remove(b.opts), /gh-real is missing, so the real gh cannot be put back/);
++	assert.ok(isWrapper(b.bin), "a refused remove leaves the wrapper");
++});
++
++test("a hand-placed wrapper in another shell is replaced by install, and its gh-real is kept", () => {
++	const b = box();
++	fs.renameSync(b.bin, b.real);
++	fs.writeFileSync(b.bin, '#!/usr/bin/env bash\n# reads go to a poolshark token\nexec "$(dirname "$0")/gh-real" "$@"\n', { mode: 0o755 });
++	assert.equal(wrapperState(b.bin), "in place");
++	assert.equal(install(b.opts).changed, true);
++	assert.equal(fs.readFileSync(b.real, "utf8"), FAKE_GH, "the real gh is not overwritten by the old wrapper");
++	assert.equal(install(b.opts).changed, false);
++	assert.equal(b.call(["api", "repos/o/r"]).out, "answer for tok-lent\n");
++});
++
++test("findGh gives the first program named gh on PATH, never a folder", () => {
++	const b = box();
++	const empty = path.join(b.dir, "empty");
++	fs.mkdirSync(path.join(empty, "gh"), { recursive: true });
++	assert.equal(findGh([empty, path.dirname(b.bin)].join(path.delimiter)), b.bin);
++	assert.equal(findGh(empty), null);
++	assert.equal(findGh(""), null);
++});
++
++test("wrapper: a REST read of a repository, run view and run list go to the lent token, lent once and kept", async () => {
++	const b = box();
++	install(b.opts);
++	const reads = [["api", "repos/o/r"], ["api", "/repos/o/r/pulls", "--paginate"], ["api", "-H", "Accept: application/vnd.github+json", "repos/o/r", "--jq", ".name"], ["api", "--jq=.name", "-i", "repos/o/r/commits/main"], ["run", "view", "5", "--json", "status"], ["run", "list", "--limit", "3"]];
++	for (const args of reads) {
++		const r = b.call(args);
++		assert.deepEqual(r.gh, [`tok-lent|${args.join(" ")}`], args.join(" "));
++		assert.deepEqual([r.code, r.out, r.err], [0, "answer for tok-lent\n", ""], args.join(" "));
++	}
++	// The budget of the lent token is told to the pool, in the background, once.
++	await seen(b, b.poolCalls, /^--config .* report /);
++	assert.deepEqual(b.lines(b.poolCalls), [`--config ${path.join(b.dir, "my config.json")} lend github-reads`, `--config ${path.join(b.dir, "my config.json")} report lease-1 --remaining 4999 --reset-at 1900000000`]);
++	assert.equal(fs.statSync(b.cache).mode & 0o777, 0o600, "the kept token is readable by its owner only");
++	assert.deepEqual(fs.readdirSync(path.join(b.dir, "tmp")), [], "no temporary file is left");
++});
++
++test("wrapper: a call with a token or host set, a write flag, graphql, rate_limit, pr, auth or any other command goes to the real gh with the login, unchanged", () => {
++	const b = box();
++	install(b.opts);
++	const byArgs = [
++		["api", "-X", "POST", "repos/o/r/issues"],
++		["api", "-XDELETE", "repos/o/r/issues/1"],
++		["api", "--method", "PATCH", "repos/o/r"],
++		["api", "--method=PUT", "repos/o/r/topics"],
++		["api", "repos/o/r/issues", "-f", "title=a b"],
++		["api", "repos/o/r/issues", "-F", "n=1"],
++		["api", "repos/o/r/issues", "--field", "n=1"],
++		["api", "repos/o/r/issues", "--raw-field", "t=x"],
++		["api", "repos/o/r/issues", "--input", "body.json"],
++		["api", "--hostname", "git.example.invalid", "repos/o/r"],
++		["api", "graphql", "-f", "query={viewer{login}}"],
++		["api", "graphql"],
++		["api", "rate_limit"],
++		["api", "user"],
++		["api", "-H", "repos/o/r", "user"],
++		["pr", "list"],
++		["pr", "view", "7", "--json", "title"],
++		["auth", "status"],
++		["run", "watch", "5"],
++		["run", "rerun", "5"],
++		["issue", "list"],
++		["--version"],
++		[],
++	];
++	for (const args of byArgs) {
++		const r = b.call(args);
++		assert.deepEqual(r.gh, [`login|${args.join(" ")}`], args.join(" "));
++		assert.deepEqual([r.code, r.out], [0, "answer for login\n"], args.join(" "));
++	}
++	const read = ["api", "repos/o/r"];
++	assert.deepEqual(b.call(read, { GH_TOKEN: "mine" }).gh, ["mine|api repos/o/r"], "GH_TOKEN is passed on as it is");
++	for (const env of [{ GITHUB_TOKEN: "mine" }, { GH_ENTERPRISE_TOKEN: "mine" }, { GH_HOST: "git.example.invalid" }]) assert.deepEqual(b.call(read, env).gh, ["login|api repos/o/r"], Object.keys(env)[0]);
++	assert.deepEqual(b.lines(b.poolCalls), [], "no token was lent for any of them");
++	assert.equal(fs.existsSync(b.cache), false);
++});
++
++test("wrapper: arguments with spaces and quotes reach gh as they were given", () => {
++	const b = box();
++	install(b.opts);
++	fs.writeFileSync(b.real, '#!/bin/sh\nfor a in "$@"; do printf \'<%s>\' "$a"; done\n', { mode: 0o755 });
++	const args = ["api", "repos/o/r", "--jq", '.[] | "a b" + .name', "-H", "X: it's"];
++	assert.equal(b.call(args).out, args.map((a) => `<${a}>`).join(""));
++	assert.equal(b.call(["pr", "view", "a b"]).out, "<pr><view><a b>");
++});
++
++test("wrapper: GH_POOL=off sends a read to the real gh with the login and lends nothing", () => {
++	const b = box();
++	install(b.opts);
++	const r = b.call(["api", "repos/o/r"], { GH_POOL: "off" });
++	assert.deepEqual(r.gh, ["login|api repos/o/r"]);
++	assert.equal(r.out, "answer for login\n");
++	assert.deepEqual(b.lines(b.poolCalls), []);
++});
++
++test("wrapper: a read the lent token is refused runs again with the login, and only the login's answer is printed", () => {
++	const b = box();
++	install(b.opts);
++	const r = b.call(["api", "repos/o/private"], { REFUSE: "gh: Not Found (HTTP 404)" });
++	assert.deepEqual(r.gh, ["tok-lent|api repos/o/private", "login|api repos/o/private"]);
++	assert.deepEqual([r.code, r.out, r.err], [0, "answer for login\n", ""]);
++	assert.ok(fs.existsSync(b.cache), "a refused read keeps the token for the next read");
++	assert.ok(!b.lines(b.poolCalls).some((l) => /--remaining 0/.test(l)), "a refusal that is no rate limit is not told as one");
++	assert.deepEqual(fs.readdirSync(path.join(b.dir, "tmp")), []);
++});
++
++test("wrapper: a rate-limit answer is told to the pool with report, the token is dropped and the read runs with the login", () => {
++	const b = box();
++	install(b.opts);
++	const r = b.call(["run", "list"], { REFUSE: "gh: API rate limit exceeded for installation (HTTP 403)" });
++	assert.deepEqual(r.gh, ["tok-lent|run list", "login|run list"]);
++	assert.equal(r.out, "answer for login\n");
++	const zero = b.lines(b.poolCalls).filter((l) => /--remaining 0/.test(l));
++	assert.equal(zero.length, 1);
++	assert.match(zero[0], /^--config .* report lease-1 --remaining 0 --reset-at \d{10}$/);
++	assert.equal(fs.existsSync(b.cache), false, "the next read asks the pool for another App");
++});
++
++test("wrapper: when the pool lends nothing the read runs with the login, and the pool is not asked again for a minute", () => {
++	const b = box();
++	install(b.opts);
++	for (let i = 0; i < 2; i++) {
++		const r = b.call(["api", "repos/o/r"], { NO_LEND: "1" });
++		assert.deepEqual(r.gh, ["login|api repos/o/r"]);
++		assert.equal(r.out, "answer for login\n");
++	}
++	assert.equal(b.lines(b.poolCalls).filter((l) => / lend /.test(l)).length, 1);
++});
++
++test("wrapper: with a terminal on standard output a read goes to the real gh with the login", (t) => {
++	const b = box();
++	install(b.opts);
++	const env = { PATH: "/usr/bin:/bin", TMPDIR: path.join(b.dir, "tmp"), CALLS: b.calls, POOL_CALLS: b.poolCalls };
++	// `script` gives the wrapper a terminal; its arguments differ between the BSD and the util-linux program.
++	const args = process.platform === "linux" ? ["-qec", `'${b.bin}' api repos/o/r`, "/dev/null"] : ["-q", "/dev/null", b.bin, "api", "repos/o/r"];
++	const r = spawnSync("script", args, { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] });
++	if (r.error?.code === "ENOENT") return t.skip("no `script` program on this machine to give a terminal");
++	assert.deepEqual(b.gh(), ["login|api repos/o/r"], r.stderr);
++	assert.deepEqual(b.lines(b.poolCalls), []);
++});
++
++function fakeProc(argv, env) {
++	const p = { argv: ["node", "poolshark", ...argv], env, out: "", err: "", exitCode: undefined };
++	p.stdout = { write: (t, cb) => ((p.out += t), cb?.()) };
++	p.stderr = { write: (t) => (p.err += t) };
++	p.stdin = { isTTY: true };
++	p.once = () => {};
++	p.removeListener = () => {};
++	return p;
++}
++
++test("poolshark gh install and gh remove: the command finds gh on PATH, the wrapper calls this poolshark with its --config, and each is safe to run twice", async () => {
++	const b = box();
++	const state = path.join(b.dir, "state");
++	fs.mkdirSync(state);
++	const config = path.join(b.dir, "config.json");
++	fs.writeFileSync(config, "{}");
++	const env = { POOLSHARK_STATE_DIR: state, PATH: path.dirname(b.bin) };
++	const cli = async (...argv) => {
++		const proc = fakeProc(argv, env);
++		const code = await run(proc, { env });
++		return { code, out: proc.out, err: proc.err };
++	};
++	const first = await cli("--config", config, "gh", "install");
++	assert.deepEqual([first.code, first.err], [0, ""]);
++	assert.match(first.out, /^the gh wrapper is in place at .*bin\/gh; the real gh is .*gh-real\n$/);
++	const text = fs.readFileSync(b.bin, "utf8");
++	assert.ok(text.includes(`pool() { '${path.resolve("poolshark")}' '--config' '${config}' "$@"; }`), "the wrapper calls the poolshark that installed it, with its config file");
++	assert.ok(text.includes(`CACHE='${path.join(state, "gh-wrapper-token")}'`));
++	assert.ok(text.includes("pool lend 'github-reads'"));
++	const second = await cli("--config", config, "gh", "install");
++	assert.deepEqual([second.code, second.out], [0, `the gh wrapper is already in place at ${b.bin}\n`]);
++	assert.equal(fs.readFileSync(b.bin, "utf8"), text);
++	const doctor = await cli("doctor", "--json");
++	assert.deepEqual(JSON.parse(doctor.out).checks.filter((c) => c.name === "gh").map((c) => [c.ok, c.detail]), [[true, `the gh wrapper is in place at ${b.bin}`]]);
++	const gone = await cli("gh", "remove");
++	assert.deepEqual([gone.code, gone.out], [0, `the real gh is back at ${b.bin}\n`]);
++	assert.equal(fs.readFileSync(b.bin, "utf8"), FAKE_GH);
++	const again = await cli("gh", "remove");
++	assert.deepEqual([again.code, again.out], [0, `the gh wrapper is not installed at ${b.bin}\n`]);
++	assert.match((await cli("doctor")).out, /^ok {3}gh: the gh wrapper is not installed at /m);
++	const named = await cli("gh", "install", "--bin", b.bin, "--group", "github-other");
++	assert.equal(named.code, 0, named.err);
++	assert.ok(fs.readFileSync(b.bin, "utf8").includes("pool lend 'github-other'"));
++});
++
++test("poolshark gh: a missing or unknown word, an unknown flag and a group that holds no GitHub Apps exit 2 with the usage line and change nothing", async () => {
++	const b = box();
++	const env = { POOLSHARK_STATE_DIR: path.join(b.dir, "state"), PATH: path.dirname(b.bin) };
++	for (const [argv, why] of [[["gh"], /gh needs install or remove/], [["gh", "upgrade"], /unknown argument upgrade/], [["gh", "install", "--nope"], /unknown argument --nope/], [["gh", "remove", "--group", "github-reads"], /unknown argument --group/], [["gh", "install", "--group", "pages"], /--group must be a GitHub App group/]]) {
++		const proc = fakeProc(argv, env);
++		assert.equal(await run(proc, { env }), 2, argv.join(" "));
++		assert.match(proc.err, why, argv.join(" "));
++		assert.match(proc.err, /^usage: poolshark gh install /m, argv.join(" "));
++		assert.equal(proc.out, "");
++		assert.deepEqual(tree(path.dirname(b.bin)), [["gh", FAKE_GH, 0o755]], argv.join(" "));
++	}
++	const none = fakeProc(["gh", "install"], { ...env, PATH: "" });
++	assert.equal(await run(none, { env: none.env }), 1);
++	assert.match(none.err, /gh failed: no gh found on PATH; name it with --bin/);
++});
