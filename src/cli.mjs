@@ -9,6 +9,8 @@
  *   secrets: { adapter: "env+keychain" }                         adapter names joined by +, tried in order: env, keychain, 1password
  *            onePassword: { mode, tokenEnv, connectUrl, opPath, cacheSeconds, refs: { "<NAME>": { vault, item, field } } }
  *            needed when the list names 1password; it holds references, never a value (docs/1password.md)
+ *   updates: "auto" | "off" | "<version>"                        default auto: fixes and features install by themselves; off takes
+ *               nothing; a version is a pin that is never moved; a major version only waits (src/update/index.mjs)
  *   claims:  { mode: "auto" | "ask" | "off" }                    default auto; ask makes a request for each reset a rule wants and
  *               claims it only after `resets approve`; off turns the rules off. The older { enabled: true | false } is auto | off.
  *   sources: {
@@ -24,13 +26,13 @@
  * is the settings file, and that file's `plugins` block names the modules that fill the plug-in points (secrets, accounts,
  * callerGuard, hooks; src/setup/index.mjs, docs/contract.md section 3.5).
  *
- * Commands here: tick, credit, resets, lend, report, gh. Every other command is the engine's.
+ * Commands here: tick, credit, resets, lend, report, gh, update. Every other command is the engine's.
  * Importing this file runs nothing (the engine self-test imports every source file); only running it as the command does.
  */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { entry, usageLine, wantsHelp } from "./engine/cli.mjs";
 import { EXIT, loadConfig } from "./engine/settings.mjs";
@@ -47,6 +49,7 @@ import { mintGithubAppToken } from "./sources/github-apps.mjs";
 import { createLinearGroups } from "./sources/linear-groups.mjs";
 import { findGh, install as installGhWrapper, remove as removeGhWrapper, wrapperRow } from "./gh-wrapper.mjs";
 import { SETTINGS_FILE, hookRunner, loadPlugin, pluginFiles, setupDir } from "./setup/index.mjs";
+import { forwardTarget, noticeText, runUpdate, updatesFault, versionsHome } from "./update/index.mjs";
 
 export const HELP = [
 	'usage: poolshark [--config <file>] run --kind <kind> [--model <id>] [--text-only] [--batchable] [--credit-only] [--max-tokens <n>] [--column <name>] [--provider claude|codex|openai] [--caller <name>] [--job-id <12 hex>] [--dry-run] [--json] -- "<prompt>"',
@@ -63,14 +66,15 @@ export const HELP = [
 	"       poolshark resets requests [--json] | resets approve <id> [--json] | resets reject <id> [--json]   (claims.mode ask: a reset is claimed only after a yes; no answer is a no)",
 	"       poolshark lend <column> | report <lease> --remaining <n> --reset-at <time>",
 	"       poolshark gh install [--bin <path of gh>] [--group <name>] | gh remove [--bin <path of gh>]   (the gh wrapper: a repository's REST reads use a token lent from a GitHub App group, default github-reads)",
+	"       poolshark update [--check] [--back] [--json]   (installs the newest allowed version; --check only says what it would do; --back goes back to the version before)",
 	"       poolshark --setup <dir> <command>     (a private setup: the folder's config.json and the plug-ins it names; else $POOLSHARK_SETUP)",
 	"       poolshark help | --version",
 	"exit codes: 0 done, 1 failed, 2 usage, 3 no lane, 4 batch pending, 5 settled (may be billed; do not re-run), 10 refused (not billed)",
 ].join("\n");
 
-const OWN = new Set(["lend", "report", "credit", "tick", "resets", "gh"]);
+const OWN = new Set(["lend", "report", "credit", "tick", "resets", "gh", "update"]);
 const TWO_WORD = { resets: "list, claim, requests, approve or reject", gh: "install or remove" };
-const SETTING_ONLY = ["sources", "secrets", "claims"];
+const SETTING_ONLY = ["sources", "secrets", "claims", "updates"];
 export const CLAIM_MODES = ["auto", "ask", "off"];
 // The address of the usage read and the claim: https, or plain http on this machine only (a stand-in for a test).
 const API_RE = /^(?:https:\/\/[^\s/]+|http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)$/;
@@ -144,13 +148,14 @@ export function loadSetup(env, { home = os.homedir(), configFile = null, setup =
 		if (claims?.mode === undefined && typeof claims?.enabled !== "boolean") throw new Error("config claims.enabled: must be true or false");
 		if (claims.enabled !== undefined && typeof claims.enabled !== "boolean") throw new Error("config claims.enabled: must be true or false");
 	}
+	if (updatesFault(extra.updates)) throw new Error(`config updates: ${updatesFault(extra.updates)}`);
 	// `mode` wins when both are set; the older `enabled` reads as auto or off.
 	const claimsMode = claims?.mode ?? (claims?.enabled === false ? "off" : "auto");
 	const sources = extra.sources ?? {};
 	const ofType = (type) => Object.values(sources).find((s) => s?.type === type) ?? null;
 	const api = ofType("claude-accounts")?.api;
 	if (api !== undefined && !(typeof api === "string" && API_RE.test(api))) throw new Error("config sources claude-accounts api: must be an https address with no path, or http on 127.0.0.1 or localhost");
-	return { raw, stateDir: raw.stateDir, plugins, adapter, onePassword, claimsMode, claimsEnabled: claimsMode !== "off", accountsSource: ofType("claude-accounts"), creditSource: ofType("console-credit"), groupsSource: ofType("app-group") };
+	return { raw, stateDir: raw.stateDir, updates: extra.updates ?? "auto", plugins, adapter, onePassword, claimsMode, claimsEnabled: claimsMode !== "off", accountsSource: ofType("claude-accounts"), creditSource: ofType("console-credit"), groupsSource: ofType("app-group") };
 }
 
 /**
@@ -225,6 +230,7 @@ const OWN_ARGS = {
 	report: { valued: ["--remaining", "--reset-at"], plain: 1 },
 	"gh install": { valued: ["--bin", "--group"], plain: 1 },
 	"gh remove": { valued: ["--bin"], plain: 1 },
+	update: { flags: ["--json", "--check", "--back"] },
 };
 
 /** The first fault in an own command's arguments, in words, or null. A fault stops the command before it runs anything (C-CMD-3). */
@@ -269,10 +275,13 @@ export async function run(proc = process, deps = {}) {
 		proc.exitCode = code;
 		return code;
 	};
+	// A newer version installed by `update` runs in place of this copy (the same arguments, its exit code).
+	const target = env.POOLSHARK_NO_FORWARD ? null : forwardTarget(versionsHome(env, deps.home), ROOT, OWN_VERSION);
+	if (target) return (proc.exitCode = await forward(target, proc.argv.slice(2), env, proc));
 	// The version needs no config: a broken config file must not hide it.
 	const first = proc.argv[2];
 	if (first === "--version" || first === "-v") {
-		await out(`${JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version}\n`);
+		await out(`${OWN_VERSION}\n`);
 		return (proc.exitCode = EXIT.OK);
 	}
 	let argv;
@@ -323,7 +332,8 @@ export async function run(proc = process, deps = {}) {
 	if (!OWN.has(argv[0]) || wantsHelp(argv)) {
 		const readResets = ctx ? async () => resetsRows(await readRows(ctx, await accountsOf())) : undefined;
 		const selfCommand = [process.execPath, self, ...(dir ? ["--setup", dir] : []), ...(configFile ? ["--config", configFile] : [])];
-		const providers = { vault: makeVault(secrets, raw.keyPattern, env, ownSecrets?.list ? () => ownSecrets.list() : null), secrets, env, now, readResets, selfCommand, doctorRows: () => [wrapperRow(findGh(env.PATH))], hook, ...(ownGuard ? { callerGuard: ownGuard } : {}), ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
+		const updateNotice = () => noticeText(versionsHome(env, deps.home));
+		const providers = { updateNotice, vault: makeVault(secrets, raw.keyPattern, env, ownSecrets?.list ? () => ownSecrets.list() : null), secrets, env, now, readResets, selfCommand, doctorRows: () => [wrapperRow(findGh(env.PATH))], hook, ...(ownGuard ? { callerGuard: ownGuard } : {}), ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
 		proc.argv = [...proc.argv.slice(0, 2), ...argv];
 		return entry(raw, providers, proc);
 	}
@@ -333,6 +343,12 @@ export async function run(proc = process, deps = {}) {
 	if (fault) return fail(`${fault}\n${usageLine(raw, command)}`, EXIT.USAGE);
 	const json = rest.includes("--json");
 	try {
+		if (command === "update") {
+			const mode = rest.includes("--back") ? "back" : rest.includes("--check") ? "check" : "install";
+			const r = await runUpdate({ home: versionsHome(env, deps.home), root: deps.root ?? ROOT, own: OWN_VERSION, setting: setup.updates, mode, stateDir, env, ...(deps.updateExec ? { exec: deps.updateExec } : {}), ...(deps.kill ? { kill: deps.kill } : {}) });
+			await out(json ? `${JSON.stringify(r)}\n` : `${r.action}: ${r.reason}${r.restarted ? " (the job service drains and starts again)" : ""}\n`);
+			return (proc.exitCode = r.ok ? EXIT.OK : EXIT.FAILED);
+		}
 		if (command === "gh") {
 			const bin = flagValue(rest, "--bin") ? path.resolve(flagValue(rest, "--bin")) : findGh(env.PATH);
 			const cache = path.join(stateDir, "gh-wrapper-token");
@@ -393,6 +409,10 @@ export async function run(proc = process, deps = {}) {
 					result.warnings.push(...r.warnings);
 				}
 			}
+			// The same check as `update`; a dry run only says what it would do. A fault is a warning, never a failed tick.
+			const u = await runUpdate({ home: versionsHome(env, deps.home), root: deps.root ?? ROOT, own: OWN_VERSION, setting: setup.updates, mode: dryRun ? "check" : "install", stateDir, env, ...(deps.updateExec ? { exec: deps.updateExec } : {}), ...(deps.kill ? { kill: deps.kill } : {}) }).catch((e) => ({ ok: false, action: "none", reason: String(e?.message ?? e) }));
+			if (u.action !== "none" || !u.ok) result.update = { action: u.action, ...(u.version ? { version: u.version } : {}), reason: u.reason };
+			if (!u.ok) result.warnings.push({ kind: "update-failed", detail: u.reason.slice(0, 200) });
 			// A dry run deletes nothing: old batch intents go on the next real tick.
 			if (!dryRun) await pruneIntents(raw, now());
 			// A warning is also an event line (C-EVT-4); a dry run writes no event.
@@ -439,4 +459,21 @@ export async function run(proc = process, deps = {}) {
 }
 
 const self = fileURLToPath(import.meta.url);
+const ROOT = path.resolve(path.dirname(self), "..");
+const OWN_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
+
+/** Run the version in service with these arguments; a stop signal goes on to it. Resolves with its exit code. */
+function forward(cli, args, env, proc) {
+	return new Promise((resolve) => {
+		const child = spawn(process.execPath, [cli, ...args], { stdio: "inherit", env: { ...env, POOLSHARK_NO_FORWARD: "1" } });
+		const pass = (sig) => child.kill(sig);
+		proc.on?.("SIGTERM", pass);
+		proc.on?.("SIGINT", pass);
+		child.on("exit", (code, sig) => {
+			proc.off?.("SIGTERM", pass);
+			proc.off?.("SIGINT", pass);
+			resolve(code ?? (sig ? 1 : 0));
+		});
+	});
+}
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(self)) await run();
