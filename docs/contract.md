@@ -354,6 +354,15 @@ Callers that must keep working unchanged:
 
 - C-PAR-10. The `poolshark` command and its `~/.local/bin/poolshark` link (a shim, so every scheduled job and script keeps its command line); the `api` envelope version 1; the job service's seen-id records in `<stateDir>/service/jobs/`; `~/.poolshark/credit-left.json`; `~/.poolshark/linear-pools.json`; the run and event files and their paths.
 
-## 10. What this contract does not cover
+## 10. Releases
+
+- C-REL-1. A merge to `main` with pending changesets (`.changeset/*.md` added since the latest `v<semver>` tag, or all of them when no tag exists) makes one release. A merge with none releases nothing.
+- C-REL-2. The version is the latest tag (else the `package.json` version) raised by the highest pending bump. The workflow sets it in the packed file; `package.json` in the repository is not edited per release. Going to 1.0 is the owner's word: before 1.0 a `major` bump is released as a minor. From 1.0 a breaking change is a major version.
+- C-REL-3. The changelog is written from the changesets, grouped by bump, and holds only the changesets of that release. It is the body of the GitHub release and the `CHANGELOG.md` in the package.
+- C-REL-4. Releases run one at a time. Two merges close together make one release covering both, or two releases in order, never a clash.
+- C-REL-5. Before publishing: `npm test` passes, the packed file installs in an empty folder and `poolshark --version` prints the version, and a public leak scan of the packed file is clean (home paths, private network addresses and host names, key-shaped values, private key blocks, email addresses).
+- C-REL-6. The package goes to npm through trusted publishing with provenance, then the GitHub release makes the tag, last. A failed run leaves npm and the tag as they were, or a rerun finishes it: it skips the publish when npm already holds the version and the release when it exists.
+
+## 11. What this contract does not cover
 
 A page or dashboard, a proxy for other people or for a chat app or IDE, buying credit, OpenAI API keys, the 5-hour reset in version one, and how a person places machines and roles. They stay out of the public surface.

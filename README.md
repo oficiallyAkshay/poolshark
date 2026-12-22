@@ -232,3 +232,7 @@ launchd, one job in `~/Library/LaunchAgents/poolshark.tick.plist`, then `launchc
 </dict>
 </plist>
 ```
+
+## Releases
+
+Every merge to `main` with a changeset is released by itself: the version is the highest pending bump (a `major` is a minor before 1.0), the changelog comes from the changesets, and the npm package (trusted publishing, with provenance), the tag and the GitHub release follow once the tests, an install check and a leak scan pass. A merge with no changeset releases nothing. See `docs/contract.md`, section 10.
