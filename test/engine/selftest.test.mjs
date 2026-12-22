@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { main } from "../../src/engine/cli.mjs";
@@ -186,4 +188,19 @@ test("the self-test's envelope spends nothing, so it is never published as a run
 	const d = deps();
 	assert.equal((await selfTest(d)).exitCode, EXIT.OK);
 	assert.equal(fs.existsSync(path.join(d.config.stateDir, "credit-running.json")), false);
+});
+
+test("the bin started as self-test --json on an empty HOME prints one JSON line and exits 0, 1 or 3 (C-EXIT-2)", () => {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), "poolshark-selftest-home-"));
+	const bin = path.join(import.meta.dirname, "..", "..", "src", "cli.mjs");
+	const env = { HOME: home, PATH: process.env.PATH, LANG: "C" };
+	const r = spawnSync(process.execPath, [bin, "self-test", "--json"], { env, encoding: "utf8", timeout: 60_000 });
+	fs.rmSync(home, { recursive: true, force: true });
+	assert.doesNotMatch(r.stderr, /unsettled top-level await/);
+	assert.ok([0, 1, 3].includes(r.status), `exit ${r.status}: ${r.stderr.slice(0, 300)}`);
+	const lines = r.stdout.trim().split("\n");
+	assert.equal(lines.length, 1);
+	const out = JSON.parse(lines[0]);
+	assert.equal(typeof out.ok, "boolean");
+	assert.ok(Array.isArray(out.code) && Array.isArray(out.environment));
 });
