@@ -17,7 +17,7 @@
  *     "<name>": { type: "app-group", file }                      file: the key-group file (default <state dir>/linear-pools.json)
  *   }
  *
- * Commands here: tick, credit, resets, lend, report. Every other command is the engine's.
+ * Commands here: tick, credit, resets, lend, report, gh. Every other command is the engine's.
  * Importing this file runs nothing (the engine self-test imports every source file); only running it as the command does.
  */
 import fs from "node:fs";
@@ -37,6 +37,7 @@ import { chainSecrets, createEnvSecrets, createKeychainSecrets } from "./secret-
 import { LendError, mintLinearToken, runLend, runReport } from "./sources/lend.mjs";
 import { mintGithubAppToken } from "./sources/github-apps.mjs";
 import { createLinearGroups } from "./sources/linear-groups.mjs";
+import { findGh, install as installGhWrapper, remove as removeGhWrapper, wrapperRow } from "./gh-wrapper.mjs";
 
 export const HELP = [
 	'usage: poolshark [--config <file>] run --kind <kind> [--model <id>] [--text-only] [--batchable] [--credit-only] [--max-tokens <n>] [--column <name>] [--caller <name>] [--job-id <12 hex>] [--dry-run] [--json] -- "<prompt>"',
@@ -52,11 +53,13 @@ export const HELP = [
 	"       poolshark resets list [--json] | resets claim <account> [--grant <id>] [--json]",
 	"       poolshark resets requests [--json] | resets approve <id> [--json] | resets reject <id> [--json]   (claims.mode ask: a reset is claimed only after a yes; no answer is a no)",
 	"       poolshark lend <column> | report <lease> --remaining <n> --reset-at <time>",
+	"       poolshark gh install [--bin <path of gh>] [--group <name>] | gh remove [--bin <path of gh>]   (the gh wrapper: a repository's REST reads use a token lent from a GitHub App group, default github-reads)",
 	"       poolshark help | --version",
 	"exit codes: 0 done, 1 failed, 2 usage, 3 no lane, 4 batch pending, 5 settled (may be billed; do not re-run), 10 refused (not billed)",
 ].join("\n");
 
-const OWN = new Set(["lend", "report", "credit", "tick", "resets"]);
+const OWN = new Set(["lend", "report", "credit", "tick", "resets", "gh"]);
+const TWO_WORD = { resets: "list, claim, requests, approve or reject", gh: "install or remove" };
 const SETTING_ONLY = ["sources", "secrets", "claims"];
 export const CLAIM_MODES = ["auto", "ask", "off"];
 // The address of the usage read and the claim: https, or plain http on this machine only (a stand-in for a test).
@@ -171,12 +174,14 @@ const OWN_ARGS = {
 	"resets reject": { flags: ["--json"], plain: 2 },
 	lend: { plain: 1 },
 	report: { valued: ["--remaining", "--reset-at"], plain: 1 },
+	"gh install": { valued: ["--bin", "--group"], plain: 1 },
+	"gh remove": { valued: ["--bin"], plain: 1 },
 };
 
 /** The first fault in an own command's arguments, in words, or null. A fault stops the command before it runs anything (C-CMD-3). */
 export function ownArgsFault(command, rest) {
-	const spec = OWN_ARGS[command === "resets" ? `resets ${rest[0]}` : command];
-	if (!spec) return rest[0] === undefined ? "resets needs list, claim, requests, approve or reject" : `unknown argument ${rest[0]}`;
+	const spec = OWN_ARGS[TWO_WORD[command] ? `${command} ${rest[0]}` : command];
+	if (!spec) return rest[0] === undefined ? `${command} needs ${TWO_WORD[command]}` : `unknown argument ${rest[0]}`;
 	let plain = 0;
 	for (let i = 0; i < rest.length; i++) {
 		const a = rest[i];
@@ -243,7 +248,7 @@ export async function run(proc = process, deps = {}) {
 	if (!OWN.has(argv[0]) || wantsHelp(argv)) {
 		const readResets = ctx ? async () => resetsRows(await readRows(ctx, await accountsOf())) : undefined;
 		const selfCommand = [process.execPath, self, ...(configFile ? ["--config", configFile] : [])];
-		const providers = { vault: makeVault(secrets, raw.keyPattern, env), env, now, readResets, selfCommand, ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
+		const providers = { vault: makeVault(secrets, raw.keyPattern, env), env, now, readResets, selfCommand, doctorRows: () => [wrapperRow(findGh(env.PATH))], ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
 		proc.argv = [...proc.argv.slice(0, 2), ...argv];
 		return entry(raw, providers, proc);
 	}
@@ -253,6 +258,20 @@ export async function run(proc = process, deps = {}) {
 	if (fault) return fail(`${fault}\n${usageLine(raw, command)}`, EXIT.USAGE);
 	const json = rest.includes("--json");
 	try {
+		if (command === "gh") {
+			const bin = flagValue(rest, "--bin") ? path.resolve(flagValue(rest, "--bin")) : findGh(env.PATH);
+			const cache = path.join(stateDir, "gh-wrapper-token");
+			let r;
+			if (rest[0] === "install") {
+				const group = flagValue(rest, "--group") ?? "github-reads";
+				// `lend` gives a GitHub App token only for a group whose name starts with "github".
+				if (!/^github[A-Za-z0-9_-]*$/i.test(group)) return fail(`--group must be a GitHub App group (a name that starts with github), not ${JSON.stringify(group)}\n${usageLine(raw, command)}`, EXIT.USAGE);
+				// The wrapper calls this installed command by the path it was run as, so a later upgrade of the package is used at once.
+				r = installGhWrapper({ bin, poolshark: [path.resolve(proc.argv[1]), ...(configFile ? ["--config", configFile] : [])], cache, group });
+			} else r = removeGhWrapper({ bin, cache });
+			await out(`${r.text}\n`);
+			return (proc.exitCode = EXIT.OK);
+		}
 		if (command === "lend" || command === "report") {
 			const groups = createLinearGroups({ file: groupsSource?.file ?? path.join(stateDir, "linear-pools.json") });
 			// A group whose name starts with "github" holds GitHub Apps (sources/github-apps.mjs); any other group holds Linear apps.

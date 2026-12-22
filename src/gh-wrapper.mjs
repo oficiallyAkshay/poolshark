@@ -5,7 +5,7 @@
  * not spend the login's hourly budget. Every other call, and a read the lent token is refused, goes to the real gh with
  * the login, unchanged. A rate-limit answer is told to the pool with `poolshark report`. `GH_POOL=off` turns it off.
  *
- * A gh upgrade that writes `gh` again removes the wrapper: `wrapperRow` names that case for `poolshark status`, and
+ * A gh upgrade that writes `gh` again removes the wrapper: `wrapperRow` names that case for `poolshark doctor`, and
  * `poolshark gh install` puts the wrapper back (the new gh becomes `gh-real`). Install and remove are safe to run twice.
  */
 import fs from "node:fs";
@@ -121,6 +121,17 @@ export function wrapperState(bin) {
 	const real = exists(path.join(path.dirname(bin), REAL_NAME));
 	if (isWrapper(bin)) return real ? "in place" : "broken: gh-real is missing";
 	return real ? "removed by a gh upgrade" : "not installed";
+}
+
+/** The `gh` line of `poolshark doctor`: the wrapper's state. It only tells (`ok` is always true); `warn` marks a state that `poolshark gh install` repairs. */
+export function wrapperRow(bin) {
+	const state = wrapperState(bin);
+	const row = (detail, warn) => ({ name: "gh", ok: true, code: null, detail, ...(warn ? { warn: true } : {}) });
+	if (state === "in place") return row(`the gh wrapper is in place at ${bin}`);
+	if (state === "removed by a gh upgrade") return row(`a gh upgrade removed the gh wrapper at ${bin}; run \`poolshark gh install\` to put it back`, true);
+	if (state === "not installed") return row(`the gh wrapper is not installed at ${bin}`);
+	if (state === "no gh") return row("no gh found on PATH; the gh wrapper is not installed");
+	return row(`the gh wrapper at ${bin} cannot run: ${path.join(path.dirname(bin), REAL_NAME)} is missing`, true);
 }
 
 /**
