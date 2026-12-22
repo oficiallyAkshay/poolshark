@@ -40,7 +40,7 @@ export const SCREENS = Object.freeze([
 			return -1;
 		},
 	},
-	{ name: "a mail address", find: byRegex(/\b(?!git@|token@|noreply@)[\w.+-]+@(?!example\.(?:com|org|net)\b|github\.com\b|users\.noreply\.github\.com\b|[\w.-]+\.invalid\b)[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b/i) },
+	{ name: "a mail address", find: byRegex(/\b(?!git@|token@|noreply@)[\w.+-]+@(?!(?:[\w-]+\.)*example\.(?:com|org|net)\b|github\.com\b|users\.noreply\.github\.com\b|[\w.-]+\.invalid\b)[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b/i) },
 	{ name: "a key", find: byRegex(/\b(?:sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}|lin_(?:api|oauth)_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,})|-----BEGIN [A-Z ]*PRIVATE KEY-----/) },
 ]);
 
