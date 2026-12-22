@@ -357,6 +357,9 @@ export async function run(proc = process, deps = {}) {
 				const group = flagValue(rest, "--group") ?? "github-reads";
 				// `lend` gives a GitHub App token only for a group whose name starts with "github".
 				if (!/^github[A-Za-z0-9_-]*$/i.test(group)) return fail(`--group must be a GitHub App group (a name that starts with github), not ${JSON.stringify(group)}\n${usageLine(raw, command)}`, EXIT.USAGE);
+				// A wrapper for a group with no app would only add a hop, so a clean machine's gh is left as it is.
+				const groupFile = groupsSource?.file ?? path.join(stateDir, "linear-pools.json");
+				if (!createLinearGroups({ file: groupFile }).apps(group)?.length) return fail(`gh install: the group ${group} holds no GitHub App, so the gh wrapper is not installed; name its apps in ${groupFile} first (docs/github-reads.md)`, EXIT.USAGE);
 				// The wrapper calls this installed command by the path it was run as, so a later upgrade of the package is used at once.
 				r = installGhWrapper({ bin, poolshark: [path.resolve(proc.argv[1]), ...(dir ? ["--setup", dir] : []), ...(configFile ? ["--config", configFile] : [])], cache, group });
 			} else r = removeGhWrapper({ bin, cache });

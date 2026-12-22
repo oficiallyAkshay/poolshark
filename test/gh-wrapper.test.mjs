@@ -278,6 +278,7 @@ test("poolshark gh install and gh remove: the command finds gh on PATH, the wrap
 	fs.mkdirSync(state);
 	const config = path.join(b.dir, "config.json");
 	fs.writeFileSync(config, "{}");
+	fs.writeFileSync(path.join(state, "linear-pools.json"), JSON.stringify({ groups: { "github-reads": ["READS_APP"], "github-other": ["OTHER_APP"] } }));
 	const env = { POOLSHARK_STATE_DIR: state, PATH: path.dirname(b.bin) };
 	const cli = async (...argv) => {
 		const proc = fakeProc(argv, env);
@@ -307,7 +308,7 @@ test("poolshark gh install and gh remove: the command finds gh on PATH, the wrap
 	assert.ok(fs.readFileSync(b.bin, "utf8").includes("pool lend 'github-other'"));
 });
 
-test("poolshark gh: a missing or unknown word, an unknown flag and a group that holds no GitHub Apps exit 2 with the usage line and change nothing", async () => {
+test("poolshark gh: a missing or unknown word, an unknown flag, a group name that is not a GitHub group and a group with no app in the group file exit 2 with the usage line and change nothing", async () => {
 	const b = box();
 	const env = { POOLSHARK_STATE_DIR: path.join(b.dir, "state"), PATH: path.dirname(b.bin) };
 	for (const [argv, why] of [[["gh"], /gh needs install or remove/], [["gh", "upgrade"], /unknown argument upgrade/], [["gh", "install", "--nope"], /unknown argument --nope/], [["gh", "remove", "--group", "github-reads"], /unknown argument --group/], [["gh", "install", "--group", "pages"], /--group must be a GitHub App group/]]) {
@@ -318,6 +319,12 @@ test("poolshark gh: a missing or unknown word, an unknown flag and a group that 
 		assert.equal(proc.out, "");
 		assert.deepEqual(tree(path.dirname(b.bin)), [["gh", FAKE_GH, 0o755]], argv.join(" "));
 	}
+	const empty = fakeProc(["gh", "install"], env);
+	assert.equal(await run(empty, { env }), 2, "no group file: a clean machine's gh is left as it is");
+	assert.match(empty.err, /^\[poolshark\] gh install: the group github-reads holds no GitHub App, so the gh wrapper is not installed; name its apps in .*linear-pools\.json first \(docs\/github-reads\.md\)\n/);
+	assert.deepEqual(tree(path.dirname(b.bin)), [["gh", FAKE_GH, 0o755]]);
+	fs.mkdirSync(env.POOLSHARK_STATE_DIR, { recursive: true });
+	fs.writeFileSync(path.join(env.POOLSHARK_STATE_DIR, "linear-pools.json"), JSON.stringify({ groups: { "github-reads": ["READS_APP"] } }));
 	const none = fakeProc(["gh", "install"], { ...env, PATH: "" });
 	assert.equal(await run(none, { env: none.env }), 1);
 	assert.match(none.err, /gh failed: no gh found on PATH; name it with --bin/);
