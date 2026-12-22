@@ -449,3 +449,19 @@ test("a stop aborts a pending POST /run, and every other request to the service 
 	assert.equal(poll.aborted, true, "a stopped poll ends as stopped");
 	assert.deepEqual(health, { reachable: false, draining: false }, "a stopped health request ends at once as not reachable");
 });
+
+test("a service that names its own job id in its 202 answer is polled by that id", async () => {
+	// Live, 2026-12-22: a job service that makes its own ids took the job and answered with another id; the client polled the id it
+	// made, got 404 and settled a job that was queued there.
+	const THEIRS = "fedcba987654";
+	const fetch = service({
+		"POST /run": json(202, { jobId: THEIRS }),
+		[`GET /jobs/${THEIRS}`]: json(200, { jobId: THEIRS, exitCode: 0, result: "their answer", account: 1 }),
+	});
+	const s = setup(fetch);
+	assert.equal(await s.run(["run", "--kind", "judgment", "--", "do it"]), EXIT.OK);
+	assert.equal(s.out.stdout, "their answer\n");
+	assert.equal(fetch.calls[1].body.jobId, JOB, "the caller's id is still sent");
+	assert.match(s.out.stderr, /job fedcba987654 is queued on the job service/);
+	assert.ok(!fetch.calls.some((c) => c.url.endsWith(`/jobs/${JOB}`)), "the caller's id is never polled");
+});
