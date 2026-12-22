@@ -23,7 +23,7 @@ poolshark cancel <id>
 | 10 | Refused. The job never started. |
 | 1 | The job failed. |
 
-With a `remote` block in the settings (one `url`, or `urls` for several service machines), `run --repo --branch` goes to the job service on the other machine instead, and `cancel` asks that service ([Two machines](../README.md#two-machines)).
+With a `remote` block in the settings (one `url`, or `urls` for several service machines), `run --repo --branch` goes to the job service on the other machine instead, and `cancel` asks that service ([Two machines](job-service.md)).
 
 ## A settings example
 
