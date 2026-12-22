@@ -17,6 +17,18 @@ export const EXIT = Object.freeze({
 	REFUSED: 10,
 });
 
+/**
+ * Why no lane took a job: a code from this fixed list and its plain sentence, printed as `lane=none reason=<code> <sentence>`.
+ * `doctor` names the same codes for the check that fails.
+ */
+export const NO_LANE_REASONS = Object.freeze({
+	unreachable: "the job service cannot be reached",
+	"no-token": "the job service token is missing or refused",
+	"repo-not-listed": "the job service does not hold this repository",
+	"accounts-full": "every account and key is at its limit",
+	draining: "the job service is restarting and takes no new job",
+});
+
 // The one origin the module ever sends a key to. Only the self-test passes another, in-process, never through argv or the environment.
 export const API_ORIGIN = "https://api.anthropic.com";
 export const API_VERSION = "2023-06-01";

@@ -43,6 +43,7 @@ export const HELP = [
 	"       poolshark collect <job-id> | wait <job-id> | cancel <job-id>",
 	"       poolshark serve           (the job service: the config's service block; another machine's run sends it jobs)",
 	"       poolshark self-test [--json]",
+	"       poolshark doctor [--json] [--repo <name>]   (why a run would find no lane: the job service, its token, its repositories and free accounts; changes nothing)",
 	"       poolshark tick [--json] [--dry-run]   (reads credit, warns before it expires, claims a free reset before it ends; run it every 15 minutes)",
 	"       poolshark credit [--json]             (credit left per organization, as the last tick read it)",
 	"       poolshark resets list [--json] | resets claim <account> [--grant <id>] [--json]",

@@ -8,6 +8,7 @@
  *   GET  /jobs/<id>              202 { jobId, status } while queued or running, then the stored { status, body }
  *   POST /jobs/<id>/cancel       { state: "cancelled" | "already-done" }
  *   GET  /repos                  { repos: [names] }
+ *   GET  /room                   { accounts, free }: the pool accounts this machine reads, and how many have room (null unread)
  *
  * The caller makes the job id. Each id is written to the state folder (an exclusive create) before the job starts, so an id
  * the service has seen is refused with 409 `{ seen: true }`, even after a restart: no job runs twice. A job a restart cut off
@@ -21,6 +22,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { exec as defaultExec } from "../engine/exec.mjs";
+import { roomOf } from "../engine/room.mjs";
 import { JOB_ID_RE, PROTOCOL_VERSION, REMOTE_MAX_TIMEOUT_MINUTES, SERVICE_KINDS } from "../engine/remote.mjs";
 
 export const MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -57,7 +59,7 @@ export function bodyError(body, repos) {
 	if ((body.repo === undefined) !== (body.branch === undefined)) return { status: 400, error: "repo and branch go together" };
 	if (body.permissionMode !== undefined && (body.repo === undefined || !(typeof body.permissionMode === "string" && MODE_RE.test(body.permissionMode)))) return { status: 400, error: "permissionMode needs repo and branch, and a mode name" };
 	if (body.repo !== undefined) {
-		if (!Object.hasOwn(repos, body.repo)) return { status: 422, error: `repo must be one of ${Object.keys(repos).join(", ") || "(none)"}` };
+		if (!Object.hasOwn(repos, body.repo)) return { status: 422, code: "repo-not-listed", error: `repo must be one of ${Object.keys(repos).join(", ") || "(none)"}` };
 		if (!(typeof body.branch === "string" && BRANCH_RE.test(body.branch) && !body.branch.includes("..") && !["main", "master"].includes(body.branch))) return { status: 422, error: "branch must be a branch name other than main or master" };
 	}
 	return null;
@@ -76,7 +78,7 @@ export function runArgs(body, worktree) {
  * The service. `deps`: config (with `service`), token, stateDir, command ([program, ...args] that starts this package's
  * command), env, exec, now. Returns { server, handle, drain, idle, jobs }.
  */
-export function createService({ config, token, stateDir = config.stateDir, command, env = process.env, exec = defaultExec, now = Date.now }) {
+export function createService({ config, token, stateDir = config.stateDir, command, env = process.env, exec = defaultExec, now = Date.now, readPoolList = async () => null }) {
 	const svc = config.service;
 	const jobsDir = path.join(stateDir, "service", "jobs");
 	fs.mkdirSync(jobsDir, { recursive: true, mode: 0o700 });
@@ -175,6 +177,11 @@ export function createService({ config, token, stateDir = config.stateDir, comma
 		const version = Number(req.headers["x-protocol-version"] ?? PROTOCOL_VERSION);
 		if (version !== PROTOCOL_VERSION) return send(res, 426, { error: "this service serves protocol version 1" });
 		if (req.method === "GET" && url.pathname === "/repos") return send(res, 200, { repos: Object.keys(svc.repos) });
+		if (req.method === "GET" && url.pathname === "/room") {
+			const list = await readPoolList().catch(() => null);
+			const accounts = Array.isArray(list?.accounts) ? list.accounts : null;
+			return send(res, 200, { accounts: accounts?.length ?? null, free: accounts ? accounts.filter((a) => roomOf(a).eligible).length : null });
+		}
 		const m = /^\/jobs\/([0-9a-f]{12})(\/cancel)?$/.exec(url.pathname);
 		if (m && req.method === "GET" && !m[2]) {
 			const rec = read(m[1]);
@@ -200,7 +207,7 @@ export function createService({ config, token, stateDir = config.stateDir, comma
 				return send(res, 400, { error: "the body is not JSON" });
 			}
 			const bad = bodyError(body, svc.repos);
-			if (bad) return send(res, bad.status, { error: bad.error });
+			if (bad) return send(res, bad.status, { error: bad.error, ...(bad.code ? { code: bad.code } : {}) });
 			if (read(body.jobId)) return send(res, 409, { seen: true, jobId: body.jobId, error: "this job id was seen before; the job is not run again" });
 			if (draining) return send(res, 503, { draining: true, error: "the service is stopping" }, { "retry-after": String(RETRY_AFTER_S) });
 			if (live.size >= svc.maxConcurrent) return send(res, 429, { error: "the service is at capacity" }, { "retry-after": String(RETRY_AFTER_S) });
@@ -228,7 +235,7 @@ export function createService({ config, token, stateDir = config.stateDir, comma
 }
 
 /** `serve`: listen until the signal aborts, then drain and close. Resolves with the exit code. */
-export async function serve({ config, token, command, signal, stderr, env, exec }) {
+export async function serve({ config, token, command, signal, stderr, env, exec, readPoolList }) {
 	if (!config.service) {
 		stderr(`[${config.name}] serve needs a "service" block in the config (port and tokenField)\n`);
 		return 2;
@@ -237,7 +244,7 @@ export async function serve({ config, token, command, signal, stderr, env, exec 
 		stderr(`[${config.name}] the service token ${config.service.tokenField} could not be read\n`);
 		return 1;
 	}
-	const s = createService({ config, token, command, env, exec });
+	const s = createService({ config, token, command, env, exec, readPoolList });
 	await new Promise((resolve, reject) => {
 		s.server.once("error", reject);
 		s.server.listen(config.service.port, config.service.host, resolve);
