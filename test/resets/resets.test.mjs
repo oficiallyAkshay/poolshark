@@ -211,3 +211,11 @@ test("tick leaves an account a running job uses unless it is out of room", async
 	const out = await tick(ctx, [acct(1), acct(2)]);
 	assert.deepEqual(out.claimed.map((c) => c.account), [2]);
 });
+
+test("a time under 2 hours is said in minutes, from 2 hours in hours, from 48 hours in days", () => {
+	const hold = (ms) => evaluate({ weekly: { pct: 99, resetsAt: at(ms) }, grants: [grant()] }, NOW).hold;
+	assert.equal(hold(45 * 60_000), "the weekly limit refills by itself in 45 minutes");
+	assert.equal(hold(60_000), "the weekly limit refills by itself in 1 minute");
+	assert.equal(hold(119 * 60_000), "the weekly limit refills by itself in 119 minutes");
+	assert.equal(hold(2 * H), "the weekly limit refills by itself in 2 hours");
+});
