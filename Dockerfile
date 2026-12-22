@@ -9,11 +9,11 @@ RUN apt-get update \
 COPY package.json package-lock.json LICENSE README.md /opt/poolshark/
 COPY src /opt/poolshark/src
 RUN cd /opt/poolshark && rm -rf node_modules && npm install -g . \
- && mkdir -p /etc/poolshark /home/node/.poolshark /repos \
- && chown -R node:node /home/node /repos
+ && mkdir -p /etc/poolshark /var/lib/poolshark /repos \
+ && chown -R node:node /home/node /var/lib/poolshark /repos
 COPY docker/config.json /etc/poolshark/config.json
 USER node
-ENV POOLSHARK_CONFIG=/etc/poolshark/config.json POOLSHARK_STATE_DIR=/home/node/.poolshark
+ENV POOLSHARK_CONFIG=/etc/poolshark/config.json POOLSHARK_STATE_DIR=/var/lib/poolshark
 EXPOSE 8000
 # Healthy only when git and claude start and the state folder can be written (the service answers 503 otherwise).
 HEALTHCHECK --interval=30s --timeout=15s --start-period=10s CMD node -e "fetch('http://127.0.0.1:8000/health').then(r=>process.exit(r.status===200?0:1),()=>process.exit(1))"
