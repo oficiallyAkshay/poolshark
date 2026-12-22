@@ -20,7 +20,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { appendEvent } from "./events.mjs";
+import { appendEvent, appendProviderEvent } from "./events.mjs";
 import { spreadKeys } from "./keys.mjs";
 import { AGENT_TIMEOUT_MS, agentState, runAgent } from "../runners/agent.mjs";
 import { DEFAULT_BATCH_TIMEOUT_MS, runBatch } from "../runners/batch.mjs";
@@ -30,7 +30,9 @@ import { appendState, writeState } from "./state-file.mjs";
 import { jobGrant, REFUSED, runPool } from "../runners/pool.mjs";
 import { probeKey } from "./probe.mjs";
 import { remoteBlockReason, runRemote, serviceHealth } from "./remote.mjs";
-import { isTextJob, planLanes, poolPossible, requestedTools } from "./planner.mjs";
+import { isTextJob, jobProvider, planLanes, poolPossible, requestedTools } from "./planner.mjs";
+import { runCodex } from "../runners/codex.mjs";
+import { readCodexLogins } from "../sources/codex-logins.mjs";
 import { DEFAULT_MAX_TOKENS, EXIT, localOnly } from "./settings.mjs";
 
 /** The mode a job runs in when it names none: the program's default. */
@@ -61,7 +63,8 @@ export const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 /** The hash that names one request: what a second identical call would send. */
 export function requestHash(job) {
 	const fields = ["kind", "model", "system", "prompt", "maxTokens", "cwd", "allowedTools", "addDir", "permissionMode", "repo", "branch", "textOnly", "batchable"];
-	return sha256(JSON.stringify(fields.map((f) => job[f] ?? null)));
+	// A Codex job is another request than the same words as a Claude job; a Claude job's hash is as it always was.
+	return sha256(JSON.stringify([...fields.map((f) => job[f] ?? null), ...(job.provider === "codex" ? ["codex"] : [])]));
 }
 
 const settledFile = (config, hash) => path.join(config.stateDir, "settled", `${hash}.json`);
@@ -91,6 +94,7 @@ export async function appendRun(config, record, nowMs) {
 
 /** The job's lane plan, reading keys only when a credit-type step can be planned and the account list only for a pool step. */
 export async function gatherPlan(job, d, { dropSpent = false } = {}) {
+	if (jobProvider(d.config, job) === "codex") return gatherCodexPlan(job, d);
 	const textJob = isTextJob(job);
 	const agentPossible = !textJob && d.config.agentReadyKinds.includes(job.kind);
 	let keys = textJob && !(job.batchable && d.config.batchableKinds.includes(job.kind)) ? await d.keyWalk.creditKeys() : undefined;
@@ -117,6 +121,31 @@ export async function gatherPlan(job, d, { dropSpent = false } = {}) {
 	// A repository job with no job service to reach has no lane at all: no account is at fault.
 	if (job.repo && !remote) remoteCode = "unreachable";
 	return { ...planLanes({ config: d.config, job, keys, batchKeys, agentKeys, agentState: agentReady, poolList, remote, remoteBlock, resetReady: Boolean(d.lanes?.reset) }), poolList, remoteCode };
+}
+
+/**
+ * The plan of a job that asked for Codex. It reads no credit key, no Claude account list and no agent state. The job service
+ * gets the job only when its own /health says it runs Codex jobs: a service that does not say so would run it on Claude.
+ */
+async function gatherCodexPlan(job, d) {
+	const { config } = d;
+	const remote = Boolean(config.remote);
+	let remoteBlock = remote ? remoteBlockReason(job) : null;
+	if (remote && !remoteBlock && localOnly(config, job.caller)) remoteBlock = `caller ${job.caller} runs only on this machine`;
+	let remoteCode = null;
+	if (remote && !remoteBlock) {
+		const health = await serviceHealth(config.remote.url, d.fetch, d.signal);
+		if (health.draining) {
+			remoteBlock = "the job service is restarting";
+			remoteCode = "draining";
+		} else if (!health.providers?.includes("codex")) {
+			remoteBlock = health.reachable ? "the job service does not run Codex jobs" : "the job service cannot be reached";
+			if (!health.reachable) remoteCode = "unreachable";
+		}
+	}
+	if (job.repo && !remote) remoteCode = "unreachable";
+	const codexLogins = job.repo ? null : await (d.readCodexLogins ?? (() => readCodexLogins(config, (d.now ?? Date.now)())))();
+	return { ...planLanes({ config, job, codexLogins, remote, remoteBlock }), poolList: null, remoteCode };
 }
 
 /** How many of the newest pool jobs the per-job use is the mean of. */
@@ -209,15 +238,17 @@ export function buildRecord({ job, model, final, attempts, startedMs, nowMs, exi
 /**
  * The model a job runs: its own `--model`, else the config's default for a mechanical job and for a board session's job (`--caller run:<id>`).
  * A job that names no model would take the model of the pool account it lands on, so a mechanical job and a run-caller's job get the default.
+ * A Codex job never gets that default (it is a Claude model id): with no `--model` it runs the model Codex itself picks.
  */
-export const jobModel = (job, config) => job.model ?? (job.kind === "mechanical" || isRunCaller(job.caller) ? config.defaultModel : undefined) ?? undefined;
+export const jobModel = (job, config) => job.model ?? (jobProvider(config, job) !== "codex" && (job.kind === "mechanical" || isRunCaller(job.caller)) ? config.defaultModel : undefined) ?? undefined;
 
 export async function runJob(job, d) {
 	const { config } = d;
 	const now = d.now ?? Date.now;
 	const startedMs = now();
 	const model = jobModel(job, config);
-	const hash = requestHash({ ...job, model });
+	const codexJob = jobProvider(config, job) === "codex";
+	const hash = requestHash({ ...job, model, ...(codexJob ? { provider: "codex" } : {}) });
 	const finish = async ({ final = null, attempts = [], exitCode, reason = null, reasonCode = null, result = null, settled = false, warning }) => {
 		// Line 1 of a failed run that a SIGTERM reached: it names the signal and its time, and claims no sender. On the
 		// refused path (stopped before any send) it comes before the words already there.
@@ -229,7 +260,10 @@ export async function runJob(job, d) {
 		const record = buildRecord({ job, model, final, attempts, startedMs, nowMs: now(), exitCode, settled });
 		if (settled) await markSettled(config, hash, now(), reason);
 		// The run line also holds the job's permission mode (the program's default when it names none); the --json record keeps its fields.
-		await appendRun(config, { ...record, permission_mode: job.permissionMode ?? DEFAULT_MODE }, now());
+		// A Codex job's run line and its one event line name the provider and how the job asked for it.
+		const asked = codexJob ? { provider: "codex", provider_asked: job.providerAsked ?? "column" } : {};
+		await appendRun(config, { ...record, permission_mode: job.permissionMode ?? DEFAULT_MODE, ...asked }, now());
+		if (codexJob) await (d.providerEvents ?? appendProviderEvent)(config.eventsDir, { caller: job.caller, provider: "codex", asked: asked.provider_asked, lane: record.lane, login: record.lane === "codex" ? record.account : null, exitCode }, now());
 		return { exitCode, record, result, reason, reasonCode, intentId: record.intent_id, ...(warning ? { warning } : {}) };
 	};
 	const prior = await settledRecently(config, hash, startedMs);
@@ -238,7 +272,7 @@ export async function runJob(job, d) {
 	// Why the job service took no job, when it is the cause: it names the reason of a run that ends with no lane.
 	let serviceCode = remoteCode;
 	const event = (fields) => (d.events ?? appendEvent)(config.eventsDir, { caller: job.caller, ...fields }, now());
-	const lanes = { credit: runCreditStep, batch: runBatchStep, agent: runAgent, pool: runPoolStep, remote: runRemote, ...d.lanes };
+	const lanes = { credit: runCreditStep, batch: runBatchStep, agent: runAgent, pool: runPoolStep, remote: runRemote, codex: runCodexStep, ...d.lanes };
 	const jobFull = { ...job, model, maxTokens: job.maxTokens ?? DEFAULT_MAX_TOKENS };
 	const attempts = [];
 	let mayBeBilled = null;
@@ -290,7 +324,7 @@ export async function runJob(job, d) {
 			continue;
 		}
 		// A pool failure, or a job the service rejected, ends the run.
-		if ((step.lane === "pool" || step.lane === "remote") && verdict.outcome === "error") {
+		if ((step.lane === "pool" || step.lane === "remote" || step.lane === "codex") && verdict.outcome === "error") {
 			if (mayBeBilled) return finish({ final, attempts, exitCode: EXIT.SETTLED, reason: `${mayBeBilled.verdict.detail}; then ${verdict.detail}`, settled: true });
 			return finish({ final, attempts, exitCode: EXIT.FAILED, reason: verdict.detail, reasonCode: verdict.code === "repo-not-listed" ? verdict.code : null });
 		}
@@ -341,6 +375,10 @@ async function runBatchStep({ step, job, d, event }) {
 	const { keys } = await d.keyWalk.creditKeys({ lane: "batch" });
 	const wanted = spreadKeys(keys.filter((k) => step.keys.includes(k.id)), step.turn, d.config.keyExpiry);
 	return runBatch({ config: d.config, keys: wanted, job, fetch: d.fetch, marker: d.marker, event, now: d.now, sleep: d.sleep, batchTimeoutMs: job.batchTimeoutMs, lockOpts: d.lockOpts });
+}
+
+async function runCodexStep({ step, job, d }) {
+	return runCodex({ config: d.config, job, step, exec: d.exec, env: d.env, signal: d.signal });
 }
 
 async function runPoolStep({ step, job, d }) {

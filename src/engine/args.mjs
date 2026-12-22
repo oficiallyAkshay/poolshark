@@ -3,10 +3,11 @@
  * --caller, --deny-settings, --disallowed-tools and --env-allow. --lane is gone (the cloud lane was removed).
  */
 import { BUILT_IN_KINDS } from "./planner.mjs";
-import { MAX_RUN_MINUTES } from "./settings.mjs";
+import { codexRefusal } from "../runners/codex.mjs";
+import { columnProvider, MAX_RUN_MINUTES, PROVIDERS } from "./settings.mjs";
 
 export const MAX_BATCH_TIMEOUT_MS = 12 * 60 * 60 * 1000;
-const VALUE_FLAGS = new Set(["--kind", "--model", "--cwd", "--permission-mode", "--allowed-tools", "--add-dir", "--system", "--max-tokens", "--batch-timeout", "--timeout", "--repo", "--branch", "--caller", "--deny-settings", "--disallowed-tools", "--env-allow", "--batch-jobs", "--column", "--job-id"]);
+const VALUE_FLAGS = new Set(["--kind", "--model", "--cwd", "--permission-mode", "--allowed-tools", "--add-dir", "--system", "--max-tokens", "--batch-timeout", "--timeout", "--repo", "--branch", "--caller", "--deny-settings", "--disallowed-tools", "--env-allow", "--batch-jobs", "--column", "--job-id", "--provider"]);
 const BOOL_FLAGS = new Set(["--batchable", "--credit-only", "--text-only", "--dry-run", "--json"]);
 const PERMISSION_MODE_RE = /^[A-Za-z][A-Za-z-]*$/;
 const REPO_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
@@ -47,6 +48,16 @@ export function parseRunArgs(rest, config) {
 	const kinds = [...BUILT_IN_KINDS, ...Object.keys(config.kinds).filter((k) => !BUILT_IN_KINDS.includes(k))];
 	if (!kinds.includes(out.kind)) return { error: `--kind must be one of ${kinds.join(", ")}` };
 	if (out.column !== undefined && !(out.column in config.columns)) return { error: `--column must be one of ${Object.keys(config.columns).join(", ")}` };
+	if (out.provider !== undefined && !PROVIDERS.includes(out.provider)) return { error: `--provider must be one of ${PROVIDERS.join(", ")}` };
+	// A job is a Codex job only when it asks: by --provider codex, or by --column with a Codex column. Nothing else sends it there.
+	const columnOf = out.column !== undefined ? columnProvider(config, out.column) : null;
+	if (out.provider !== undefined && columnOf && out.provider !== columnOf) return { error: `--provider ${out.provider} does not go with --column ${out.column}, a ${columnOf} column` };
+	if ((out.provider ?? columnOf) === "codex") {
+		const column = out.column ?? Object.keys(config.columns).find((c) => columnProvider(config, c) === "codex");
+		if (column === undefined) return { error: "--provider codex needs a codex-logins source in the config" };
+		out.providerAsked = out.provider === "codex" ? "flag" : "column";
+		Object.assign(out, { provider: "codex", column });
+	} else delete out.provider;
 	if (out.model !== undefined && !MODEL_RE.test(out.model)) return { error: "--model must be a model id" };
 	if (out.jobId !== undefined && !/^[0-9a-f]{12}$/.test(out.jobId)) return { error: "--job-id must be 12 lower-case hex characters" };
 	if (out.caller !== undefined && !CALLER_RE.test(out.caller)) return { error: "--caller must be a short name of letters, digits and ._:/-" };
@@ -85,6 +96,10 @@ export function parseRunArgs(rest, config) {
 		out.batchJobs = /^\d+$/.test(out.batchJobs) ? Number(out.batchJobs) : 0;
 		if (!(out.batchJobs >= 1)) return { error: "--batch-jobs must be a whole number from 1" };
 		if (!out.dryRun) return { error: "--batch-jobs goes with --dry-run: it asks whether a batch fits, and starts nothing" };
+	}
+	if (out.provider === "codex") {
+		const unfit = codexRefusal(out);
+		if (unfit) return { error: `--provider codex does not take this job: ${unfit}` };
 	}
 	if (out.envAllow !== undefined) {
 		const names = out.envAllow.split(",").filter(Boolean);

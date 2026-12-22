@@ -3,8 +3,8 @@
  * this machine runs it with its own `run` command, so the job takes this machine's lanes.
  *
  * Routes (every one but /health needs the bearer token and protocol version 1):
- *   GET  /health                 { ok, draining }
- *   POST /run                    { jobId, kind, prompt, model?, timeoutMin?, caller?, repo?, branch?, permissionMode? } -> 202 { jobId, status }
+ *   GET  /health                 { ok, draining }, plus { providers: ["claude", "codex"] } when this machine runs Codex jobs
+ *   POST /run                    { jobId, kind, prompt, model?, timeoutMin?, caller?, repo?, branch?, permissionMode?, provider? } -> 202 { jobId, status }
  *   GET  /jobs/<id>              202 { jobId, status } while queued or running, then the stored { status, body }
  *   POST /jobs/<id>/cancel       { state: "cancelled" | "already-done" }
  *   GET  /repos                  { repos: [names] }
@@ -25,6 +25,7 @@ import { exec as defaultExec } from "../engine/exec.mjs";
 import { roomOf } from "../engine/room.mjs";
 import { stateFolder, writeState } from "../engine/state-file.mjs";
 import { JOB_ID_RE, PROTOCOL_VERSION, REMOTE_MAX_TIMEOUT_MINUTES, SERVICE_KINDS } from "../engine/remote.mjs";
+import { PROVIDERS } from "../engine/settings.mjs";
 
 export const MAX_BODY_BYTES = 2 * 1024 * 1024;
 export const RETRY_AFTER_S = 30;
@@ -49,7 +50,7 @@ export function prePushHook(branch) {
 }
 
 /** Why a /run body cannot be taken (400 or 422 with the reason), or null. */
-export function bodyError(body, repos) {
+export function bodyError(body, repos, providers = ["claude"]) {
 	if (body === null || typeof body !== "object" || Array.isArray(body)) return { status: 400, error: "the body must be one JSON object" };
 	if (typeof body.jobId !== "string" || !JOB_ID_RE.test(body.jobId)) return { status: 400, error: "jobId must be 12 lower-case hex characters, made by the caller" };
 	if (!SERVICE_KINDS.includes(body.kind)) return { status: 400, error: `kind must be one of ${SERVICE_KINDS.join(", ")}` };
@@ -57,6 +58,7 @@ export function bodyError(body, repos) {
 	if (body.model !== undefined && !(typeof body.model === "string" && /^[A-Za-z0-9._[\]-]+$/.test(body.model))) return { status: 400, error: "model must be a model id" };
 	if (body.caller !== undefined && !(typeof body.caller === "string" && CALLER_RE.test(body.caller))) return { status: 400, error: "caller must be a short name" };
 	if (body.timeoutMin !== undefined && !(Number.isInteger(body.timeoutMin) && body.timeoutMin >= 1 && body.timeoutMin <= REMOTE_MAX_TIMEOUT_MINUTES)) return { status: 400, error: `timeoutMin must be 1 to ${REMOTE_MAX_TIMEOUT_MINUTES}` };
+	if (body.provider !== undefined && !providers.includes(body.provider)) return PROVIDERS.includes(body.provider) ? { status: 422, error: `this service runs no ${body.provider} jobs` } : { status: 400, error: `provider must be one of ${PROVIDERS.join(", ")}` };
 	if ((body.repo === undefined) !== (body.branch === undefined)) return { status: 400, error: "repo and branch go together" };
 	if (body.permissionMode !== undefined && (body.repo === undefined || !(typeof body.permissionMode === "string" && MODE_RE.test(body.permissionMode)))) return { status: 400, error: "permissionMode needs repo and branch, and a mode name" };
 	if (body.repo !== undefined) {
@@ -70,6 +72,8 @@ export function bodyError(body, repos) {
 export function runArgs(body, worktree) {
 	const args = ["run", "--kind", body.kind, "--json", "--caller", body.caller ?? "service"];
 	if (body.model) args.push("--model", body.model);
+	// Only a body that names Codex becomes a Codex job; any other body runs as a Claude job.
+	if (body.provider === "codex") args.push("--provider", "codex");
 	args.push("--timeout", String(body.timeoutMin ?? DEFAULT_TIMEOUT_MIN));
 	if (worktree) args.push("--cwd", worktree, ...(body.permissionMode ? ["--permission-mode", body.permissionMode] : []));
 	return args;
@@ -81,6 +85,7 @@ export function runArgs(body, worktree) {
  */
 export function createService({ config, token, stateDir = config.stateDir, command, env = process.env, exec = defaultExec, now = Date.now, readPoolList = async () => null }) {
 	const svc = config.service;
+	const providers = config.codex && config.codexPath ? ["claude", "codex"] : ["claude"];
 	const jobsDir = path.join(stateDir, "service", "jobs");
 	stateFolder(jobsDir);
 	const file = (id) => path.join(jobsDir, `${id}.json`);
@@ -173,7 +178,7 @@ export function createService({ config, token, stateDir = config.stateDir, comma
 
 	async function handle(req, res) {
 		const url = new URL(req.url, "http://service");
-		if (req.method === "GET" && url.pathname === "/health") return send(res, 200, { ok: true, draining });
+		if (req.method === "GET" && url.pathname === "/health") return send(res, 200, { ok: true, draining, ...(providers.length > 1 ? { providers } : {}) });
 		if (!authorized(req)) return send(res, 401, { error: "the token is wrong" });
 		const version = Number(req.headers["x-protocol-version"] ?? PROTOCOL_VERSION);
 		if (version !== PROTOCOL_VERSION) return send(res, 426, { error: "this service serves protocol version 1" });
@@ -207,7 +212,7 @@ export function createService({ config, token, stateDir = config.stateDir, comma
 			} catch {
 				return send(res, 400, { error: "the body is not JSON" });
 			}
-			const bad = bodyError(body, svc.repos);
+			const bad = bodyError(body, svc.repos, providers);
 			if (bad) return send(res, bad.status, { error: bad.error, ...(bad.code ? { code: bad.code } : {}) });
 			if (read(body.jobId)) return send(res, 409, { seen: true, jobId: body.jobId, error: "this job id was seen before; the job is not run again" });
 			if (draining) return send(res, 503, { draining: true, error: "the service is stopping" }, { "retry-after": String(RETRY_AFTER_S) });

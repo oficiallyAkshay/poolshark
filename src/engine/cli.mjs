@@ -213,6 +213,8 @@ function routerDeps({ config, deps, io, env, keyWalk, fetch }) {
 		lockOpts: deps.lockOpts,
 		agentState: deps.agentState,
 		deadlineSignal: deps.deadlineSignal,
+		readCodexLogins: deps.readCodexLogins,
+		providerEvents: deps.providerEvents,
 		readPoolList: deps.readPoolList ?? (() => readPoolList({ config, exec, env })),
 	};
 }
@@ -472,7 +474,9 @@ export async function report(res, { config, args, io }) {
 	const rec = res.record;
 	const who = rec.key_item_id ? `key=${rec.key_item_id}` : `account=${rec.account}`;
 	const noLane = res.exitCode === EXIT.NO_LANE || Boolean(res.reasonCode);
-	if (!noLane) io.stderr(`[${n}] lane=${rec.lane} ${who} model=${rec.model ?? "default"} cost=${rec.total_cost_usd ?? "not reported"}\n`);
+	// A job that asked for Codex says so on its status line.
+	const asked = args.provider === "codex" ? ` provider=codex asked=${args.providerAsked}` : "";
+	if (!noLane) io.stderr(`[${n}] lane=${rec.lane} ${who} model=${rec.model ?? "default"} cost=${rec.total_cost_usd ?? "not reported"}${asked}\n`);
 	if (res.exitCode === EXIT.PENDING) io.stderr(`[${n}] still processing: collect with ${n} collect ${res.intentId}\n`);
 	else if (res.exitCode === EXIT.SETTLED) io.stderr(`[${n}] settled: ${scrub(res.reason)}. It may be billed; do not re-run\n`);
 	else if (noLane) io.stderr(noLaneLine(config, res.reasonCode ?? "accounts-full", res.reason));

@@ -23,7 +23,8 @@
   ],
   "scripts": {
     "test": "node --test \"test/**/*.test.mjs\"",
-    "acceptance:resets": "node --test test/acceptance/resets.test.mjs"
+    "acceptance:resets": "node --test test/acceptance/resets.test.mjs",
+    "test:acceptance-providers": "node --test test/acceptance/providers.acceptance.mjs"
   },
   "engines": {
     "node": ">=22"
