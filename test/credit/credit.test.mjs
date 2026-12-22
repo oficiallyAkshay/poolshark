@@ -160,6 +160,20 @@ test("tick reads spend once an hour and once just after a grant expires, and wri
 	assert.equal(expiredRead.read, true);
 });
 
+test("after a failed read, each tick inside the hour repeats the credit-not-read warning from the stored reading", async () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "credit-test-"));
+	const api = fakeAdmin({ failFor: "k" });
+	let now = NOW;
+	const base = { stateDir: dir, orgs: [org], readSecret: () => "k", fetch: api.fetch, now: () => now };
+	const first = await tick(base);
+	assert.equal(first.read, true);
+	assert.deepEqual(first.warnings.map((w) => w.kind), ["credit-not-read"]);
+	now += 15 * 60_000;
+	const second = await tick(base);
+	assert.equal(second.read, false);
+	assert.deepEqual(second.warnings, first.warnings);
+});
+
 /** An Individual org: the cost report refuses it, the analytics endpoint answers, and the token count gives the balance. */
 function fakeIndividual({ low = false, refreshed = "2026-12-19T14:59:00Z" } = {}) {
 	const calls = [];

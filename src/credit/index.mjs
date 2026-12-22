@@ -261,15 +261,19 @@ export async function creditLeft({ orgs, readSecret, fetch: fetchFn = fetch, now
 		rows.push(detail ? { ...row, detail } : row);
 	}
 	const warnings = rows.filter((r) => r.warning && !NOT_READ.has(r.state)).map((r) => ({ kind: /spend limit/.test(r.warning) ? "spend-limit" : "grant-expiry", detail: `${r.org}: ${r.warning}` }));
-	// A row with no reading is a warning too: a missing or revoked admin key must not leave tick silent.
-	for (const r of rows) if (NOT_READ.has(r.state)) warnings.push({ kind: "credit-not-read", detail: `${r.org}: credit not read (${r.state}${(r.detail ?? r.warning) ? `: ${String(r.detail ?? r.warning).slice(0, 200)}` : ""})` });
+	warnings.push(...notReadWarnings(rows));
 	return { at: iso(at), orgs: rows, keys: keyRows(rows), warnings, note: CANNOT_SEE };
 }
+
+/** A row with no reading is a warning too: a missing or revoked admin key must not leave tick silent. */
+const notReadWarnings = (rows) =>
+	(Array.isArray(rows) ? rows : []).filter((r) => NOT_READ.has(r?.state)).map((r) => ({ kind: "credit-not-read", detail: `${r.org}: credit not read (${r.state}${(r.detail ?? r.warning) ? `: ${String(r.detail ?? r.warning).slice(0, 200)}` : ""})` }));
 
 /**
  * `poolshark tick`, the credit part: reads spend when the last reading is `readEveryMs` old or a grant has expired since it,
  * so the expired figure is shown once. Writes <stateDir>/credit-left.json (mode 600) on a read. Returns
- * {read, readings, warnings}; with no read due, the last file's orgs and no new warnings are returned.
+ * {read, readings, warnings}; with no read due, the last file's orgs and its credit-not-read warnings are returned, so a
+ * failed read keeps warning on every tick until the next read.
  */
 export async function tick({ stateDir, now = Date.now, settings = DEFAULTS, ...deps }) {
 	const s = { ...DEFAULTS, ...settings };
@@ -282,7 +286,7 @@ export async function tick({ stateDir, now = Date.now, settings = DEFAULTS, ...d
 	const lastAt = last ? Date.parse(last.at) : NaN;
 	const expiredSince = Number.isFinite(lastAt) && deps.orgs.some((o) => grantsFor(o, at, s).some((g) => g.expiresAt > lastAt && g.expiresAt <= at));
 	const due = !Number.isFinite(lastAt) || at - lastAt >= s.readEveryMs || expiredSince;
-	if (!due) return { read: false, readings: last.orgs, warnings: [] };
+	if (!due) return { read: false, readings: last.orgs, warnings: notReadWarnings(last.orgs) };
 	const result = await creditLeft({ ...deps, now: () => at, settings: s });
 	writeState(file, `${JSON.stringify(result, null, 2)}\n`);
 	return { read: true, readings: result.orgs, warnings: result.warnings };
