@@ -25,6 +25,7 @@
     "test": "node --test \"test/**/*.test.mjs\"",
     "acceptance:resets": "node --test test/acceptance/resets.test.mjs",
     "acceptance:update": "node --test test/acceptance/update.acceptance.mjs",
+    "acceptance:machines": "node --test test/scripts/machines-guide.test.mjs && node scripts/acceptance-machines.mjs",
     "test:acceptance-providers": "node --test test/acceptance/providers.acceptance.mjs",
     "leak-scan": "node scripts/leak-scan.mjs && node scripts/leak-scan.mjs --package",
     "acceptance:private-setup": "node --test test/private-setup.test.mjs test/scripts/leak-scan.test.mjs"
