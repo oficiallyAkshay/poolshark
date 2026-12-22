@@ -185,6 +185,31 @@ test("lend returns a lease and report records the budget with no output; an unkn
 	assert.match(col.err, /unknown column: nope/);
 });
 
+test("C-FLG-2: a caller guard passed to run() as an engine provider refuses before any lane with exit 10", async () => {
+	const dir = setup({});
+	const env = { POOLSHARK_STATE_DIR: dir };
+	const asked = [];
+	const callerGuard = async (job) => (asked.push(job.caller), { refused: "this caller may not run here" });
+	const p = fakeProc(["run", "--kind", "judgment", "--caller", "run:job-7", "--", "look at it"], env);
+	assert.equal(await run(p, { env, engine: { callerGuard } }), 10);
+	assert.deepEqual(asked, ["run:job-7"]);
+	assert.match(p.err, /refused: this caller may not run here/);
+});
+
+test("C-LND-8: the contract's example config with its group file lends from linear-pages", async () => {
+	const contract = fs.readFileSync(new URL("../docs/contract.md", import.meta.url), "utf8");
+	const config = JSON.parse(/## 3\. The column config[\s\S]*?```\n([\s\S]*?)```/.exec(contract)[1]);
+	const pools = JSON.parse(/C-LND-8[\s\S]*?```\n([\s\S]*?)```/.exec(contract)[1]);
+	const dir = setup(config);
+	fs.writeFileSync(path.join(dir, "linear-pools.json"), JSON.stringify(pools));
+	const app = pools.groups["linear-pages"][0];
+	const env = { POOLSHARK_STATE_DIR: dir, [`LINEAR_${app}_CLIENT_ID`]: "id", [`LINEAR_${app}_CLIENT_SECRET`]: "sec", LINEAR_TOKEN_URL: "https://tokens.invalid/t" };
+	const fetch = async () => ({ ok: true, json: async () => ({ access_token: "tok-1", expires_in: 600 }) });
+	const p = fakeProc(["lend", "linear-pages"], env);
+	assert.equal(await run(p, { env, fetch }), 0, p.err);
+	assert.equal(JSON.parse(p.out).app, app.toLowerCase());
+});
+
 test("lend on a group whose name starts with github mints a GitHub App installation token, and never asks the Linear endpoint", async () => {
 	const { privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
 	const dir = setup({});

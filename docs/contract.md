@@ -70,7 +70,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 | `--json` | boolean | Machine output |
 
 - C-FLG-1. Both `--flag value` and `--flag=value` are accepted. `--lane` is refused (exit 2): the lane is chosen from the job.
-- C-FLG-2. The caller guard is a plug-in point, filled the same way a private adapter plugs in (C-ADP-5): an engine provider `callerGuard(job, { config, env, cwd, home })` that answers null, `{ refused: <why> }` or `{ board: true }`. A refused job exits 10 with `refused: <why>` before any lane, and a run line is still written; a `board` answer runs a judgment job with nothing to read as text, as a `run:<id>` caller does. The public package ships no guard: the board-session guard lives in the private layer.
+- C-FLG-2. The caller guard is a plug-in point, filled the same way a private adapter plugs in (C-ADP-5): an engine provider `callerGuard(job, { config, env, cwd, home })`. The route: import `run` from the package's `src/cli.mjs` and call `run(process, { engine: { callerGuard } })`; the `engine` object is merged over the wired providers. The guard answers null, `{ refused: <why> }` or `{ board: true }`. A refused job exits 10 with `refused: <why>` before any lane, and a run line is still written; a `board` answer runs a judgment job with nothing to read as text, as a `run:<id>` caller does. The public package ships no guard: the board-session guard lives in the private layer.
 - C-FLG-3. stderr carries one status line per run: `[poolshark] lane=<lane> key=<name>|account=<n> model=<m> cost=<usd|not reported>`, then a line for the end state (`job failed: ...`, `settled: ... It may be billed; do not re-run`, `lane=none reason=<code> <sentence> (<what each lane said>)`, `still processing: collect with poolshark collect <id>`).
 
 ### 2.3 Exit codes
@@ -122,7 +122,7 @@ One JSON file. Path: `--config <file>` (any command), else the environment value
     "linear-pages": { "tiers": [ {"kind":"lend","source":"linear-pages"} ] }
   },
   "kindColumns": { "mechanical": "claude-text", "judgment": "claude-text" },
-  "sources": { "claude-accounts": { "type": "claude-accounts" }, "console": { "type": "console-credit", "orgs": [ { "name": "org-a", "adminKey": "ADMIN_KEY_A", "planUsd": 200, "grantDay": 12, "keys": ["KEY_A1"] } ] }, "linear-pages": { "type": "app-group", "apps": [ { "name": "app-1", "secret": "LINEAR_APP_1" } ] } },
+  "sources": { "claude-accounts": { "type": "claude-accounts" }, "console": { "type": "console-credit", "orgs": [ { "name": "org-a", "adminKey": "ADMIN_KEY_A", "planUsd": 200, "grantDay": 12, "keys": ["KEY_A1"] } ] }, "linear-pages": { "type": "app-group" } },
   "secrets": { "adapter": "env" },
   "claims": { "enabled": true }
 }
@@ -157,7 +157,7 @@ One JSON file. Path: `--config <file>` (any command), else the environment value
 
 | Field | Shape |
 |---|---|
-| `credit_source` | `"live"` or `"skipped"` (the probe source) |
+| `credit_source` | `"vault"` (keys listed by the secrets adapter), `"handed"` (the list failed: keys from the environment only), `"disabled"` (the disable switch is set) or `"skipped"` (`--pool-only`) |
 | `credit` | array of `{id, answer, until, status, detail}`; `answer` is `answers`, `credit-too-low`, `usage-limit`, `rejected` or `no-answer`; `until` is a time or null |
 | `browser_key` | the same row, or null |
 | `pool` | array of account rows (number, masked address, 5-hour and weekly use, resets held), or null when unreadable |
@@ -234,6 +234,11 @@ File `<stateDir>/runs-<YYYY-MM>.jsonl` (UTC month), one line per job (a dry run 
 - C-LND-5. A worker app never serves a page: an app named in both a `linear-workers` group and a `linear-pages` group is dropped from the page group (today's rule). The group file is read again within a minute of an edit, with no deploy.
 - C-LND-6. The lend secret is the only place a secret reaches stdout, and only for `lend`. Every other stdout and stderr line is scrubbed of key values and credential shapes.
 - C-LND-7. A group whose name starts with `github` holds GitHub Apps: `lend` trades the app's key (`GITHUB_APP_<APP>_ID`, `GITHUB_APP_<APP>_PRIVATE_KEY`, and `GITHUB_APP_<APP>_INSTALLATION_ID` when set) for an installation token of at most one hour. Every other group holds Linear apps.
+- C-LND-8. `lend` and `report` read their groups from the group file: the `file` of the config's `app-group` source (an absolute path), else `<stateDir>/linear-pools.json`. The config `apps` list is read only by the load check (C-CFG-4); a group with no group file has no apps, so `lend` exits 2 with `unknown column`. The group file is one JSON object: `groups` maps a group name to a non-empty list of app names (`^[A-Za-z][A-Za-z0-9_]{0,39}$`, upper-cased); `default` is the group used when none is named (else the first); `workerGroups` lists the worker groups (C-LND-5); `by`, `reason` and `at` are notes. A Linear app `<APP>` reads the secrets `LINEAR_<APP>_CLIENT_ID` and `LINEAR_<APP>_CLIENT_SECRET`, and the token endpoint `LINEAR_TOKEN_URL`. With the config above, this file makes `poolshark lend linear-pages` lend:
+
+```
+{ "groups": { "linear-pages": ["APP_1"] }, "default": "linear-pages" }
+```
 
 ## 7. Adapter interfaces
 

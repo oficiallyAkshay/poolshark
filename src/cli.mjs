@@ -183,8 +183,8 @@ function creditText(file) {
 }
 
 /**
- * The process entry. `proc` defaults to the real process. deps (tests): env, home, fetch, now, exec (accounts program),
- * and `engine` (extra engine providers, merged over the wired ones).
+ * The process entry. `proc` defaults to the real process. deps (tests): env, home, fetch, now, exec (accounts program).
+ * `engine` is the plug-in point (contract C-FLG-2): extra engine providers, such as `callerGuard`, merged over the wired ones.
  */
 export async function run(proc = process, deps = {}) {
 	const env = deps.env ?? proc.env;
