@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 /**
  * src/cli.mjs: the `poolshark` command. It joins the parts: the engine (run, api, keys, status, collect, ...), the secret
- * adapters (env, the macOS keychain), the credit reader, the reset rules and the lend-a-key source.
+ * adapters (env, the macOS keychain, 1Password), the credit reader, the reset rules and the lend-a-key source.
  *
  * The settings come from one JSON file: `--config <file>` (before any command), else $POOLSHARK_CONFIG, else
  * <state dir>/config.json (the state dir is $POOLSHARK_STATE_DIR, else ~/.poolshark). A missing default file means all
  * defaults. Besides the engine's own settings the file may hold (docs/contract.md, section 3):
- *   secrets: { adapter: "env" | "keychain" | "env+keychain" }   default env+keychain
+ *   secrets: { adapter: "env+keychain" }                         adapter names joined by +, tried in order: env, keychain, 1password
+ *            onePassword: { mode, tokenEnv, connectUrl, opPath, cacheSeconds, refs: { "<NAME>": { vault, item, field } } }
+ *            needed when the list names 1password; it holds references, never a value (docs/1password.md)
  *   claims:  { mode: "auto" | "ask" | "off" }                    default auto; ask makes a request for each reset a rule wants and
  *               claims it only after `resets approve`; off turns the rules off. The older { enabled: true | false } is auto | off.
  *   sources: {
@@ -34,7 +36,8 @@ import { pruneIntents } from "./runners/batch.mjs";
 import { writeState } from "./engine/state-file.mjs";
 import { appendEvent as appendResetEvent, claimColumnDry, claimReset, listText, makeContext, readRows, requestsText, resetsRows, tick as resetsTick } from "./resets/index.mjs";
 import { answerRequest, listRequests } from "./resets/requests.mjs";
-import { chainSecrets, createEnvSecrets, createKeychainSecrets } from "./secret-adapters/index.mjs";
+import { chainSecrets, createEnvSecrets, createKeychainSecrets, createOnePasswordSecrets } from "./secret-adapters/index.mjs";
+import { ONE_PASSWORD, onePasswordFault } from "./secret-adapters/onepassword.mjs";
 import { LendError, mintLinearToken, runLend, runReport } from "./sources/lend.mjs";
 import { mintGithubAppToken } from "./sources/github-apps.mjs";
 import { createLinearGroups } from "./sources/linear-groups.mjs";
@@ -65,7 +68,12 @@ const SETTING_ONLY = ["sources", "secrets", "claims"];
 export const CLAIM_MODES = ["auto", "ask", "off"];
 // The address of the usage read and the claim: https, or plain http on this machine only (a stand-in for a test).
 const API_RE = /^(?:https:\/\/[^\s/]+|http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)$/;
-const ADAPTERS = { env: ["env"], keychain: ["keychain"], "env+keychain": ["env", "keychain"] };
+const ADAPTERS = ["env", "keychain", ONE_PASSWORD];
+/** The adapter names of a `secrets.adapter` value, in order, or null when it names an unknown adapter or one twice. */
+const adapterNames = (adapter) => {
+	const names = typeof adapter === "string" ? adapter.split("+") : [];
+	return names.length > 0 && names.every((n) => ADAPTERS.includes(n)) && new Set(names).size === names.length ? names : null;
+};
 
 const runProgram = (file) =>
 	new Promise((resolve, reject) => {
@@ -110,7 +118,12 @@ export function loadSetup(env, { home = os.homedir(), configFile = null } = {}) 
 	// The load check (C-CFG-4) runs here, so every command that reads the config stops on the first fault. It reads no secret value.
 	loadConfig(raw);
 	const adapter = extra.secrets?.adapter ?? "env+keychain";
-	if (!ADAPTERS[adapter]) throw new Error(`config secrets.adapter: ${JSON.stringify(adapter)} is not one of ${Object.keys(ADAPTERS).join(", ")}`);
+	if (!adapterNames(adapter)) throw new Error(`config secrets.adapter: ${JSON.stringify(adapter)} is not a list of ${ADAPTERS.join(", ")} joined by +`);
+	const onePassword = adapterNames(adapter).includes(ONE_PASSWORD) ? (extra.secrets.onePassword ?? null) : null;
+	if (adapterNames(adapter).includes(ONE_PASSWORD)) {
+		const fault = onePasswordFault(onePassword);
+		if (fault) throw new Error(`config ${fault[0]}: ${fault[1]}`);
+	}
 	const claims = extra.claims;
 	if (claims !== undefined) {
 		if (claims?.mode !== undefined && !CLAIM_MODES.includes(claims.mode)) throw new Error(`config claims.mode: ${JSON.stringify(claims.mode)} is not one of ${CLAIM_MODES.join(", ")}`);
@@ -123,19 +136,33 @@ export function loadSetup(env, { home = os.homedir(), configFile = null } = {}) 
 	const ofType = (type) => Object.values(sources).find((s) => s?.type === type) ?? null;
 	const api = ofType("claude-accounts")?.api;
 	if (api !== undefined && !(typeof api === "string" && API_RE.test(api))) throw new Error("config sources claude-accounts api: must be an https address with no path, or http on 127.0.0.1 or localhost");
-	return { raw, stateDir: raw.stateDir, adapter, claimsMode, claimsEnabled: claimsMode !== "off", accountsSource: ofType("claude-accounts"), creditSource: ofType("console-credit"), groupsSource: ofType("app-group") };
+	return { raw, stateDir: raw.stateDir, adapter, onePassword, claimsMode, claimsEnabled: claimsMode !== "off", accountsSource: ofType("claude-accounts"), creditSource: ofType("console-credit"), groupsSource: ofType("app-group") };
 }
 
-/** The secret adapters the setting names, chained: the first that holds a name wins. */
-export function makeSecrets(adapter, env) {
-	const all = { env: createEnvSecrets({ env }), keychain: createKeychainSecrets() };
-	return chainSecrets(ADAPTERS[adapter].map((n) => all[n]));
+/**
+ * The secret adapters the setting names, chained: the first that holds a name wins. `onePassword` is the checked settings block;
+ * `onFault(name, error)` hears each failed read (the chain then tries the next adapter).
+ */
+export function makeSecrets(adapter, env, { onePassword = null, fetch, exec, now, onFault } = {}) {
+	const make = {
+		env: () => createEnvSecrets({ env }),
+		keychain: () => createKeychainSecrets(),
+		[ONE_PASSWORD]: () => createOnePasswordSecrets({ settings: onePassword, env, ...(fetch ? { fetch } : {}), ...(exec ? { exec } : {}), ...(now ? { now } : {}) }),
+	};
+	return chainSecrets(adapterNames(adapter).map((n) => make[n]()), { onFault });
 }
 
-/** The key vault the engine walks: names are the environment names that match the key pattern; values come from the secret adapters. */
+/**
+ * The key vault the engine walks: names are the environment names that match the key pattern, plus the names an adapter lists by
+ * itself (the 1Password references); values come from the secret adapters. `source(name)` is the adapter that gave the value.
+ */
 export function makeVault(secrets, keyPattern, env) {
 	const re = new RegExp(keyPattern);
-	return { list: async () => Object.keys(env).filter((n) => re.test(n)).sort(), read: (name) => secrets.get(name) };
+	return {
+		list: async () => [...new Set([...Object.keys(env), ...(secrets.names?.() ?? [])])].filter((n) => re.test(n)).sort(),
+		read: (name) => secrets.get(name),
+		source: (name) => secrets.sourceOf?.(name) ?? null,
+	};
 }
 
 /** The logins for the reset rules: the output of the configured accounts program. Throws when it cannot be read. */
@@ -239,9 +266,18 @@ export async function run(proc = process, deps = {}) {
 		return fail(e.message, EXIT.USAGE);
 	}
 	const { raw, stateDir, claimsEnabled, claimsMode, accountsSource, creditSource, groupsSource } = setup;
-	const secrets = makeSecrets(setup.adapter, env);
 	const now = deps.now ?? Date.now;
 	const fetchFn = deps.fetch ?? globalThis.fetch;
+	// A failed secret read is one line on stderr and one warning event, once for each cause in this process. The line holds no value.
+	const told = new Set();
+	const onFault = (name, e) => {
+		const detail = e?.name === "SecretReadError" ? e.message : `${name} not read by a secret adapter`;
+		if (told.has(detail)) return;
+		told.add(detail);
+		proc.stderr.write(`[poolshark] ${detail}\n`);
+		appendResetEvent(raw.eventsDir, { at: new Date(now()).toISOString(), type: "warning", kind: "secret-not-read", detail: detail.slice(0, 200) });
+	};
+	const secrets = makeSecrets(setup.adapter, env, { onePassword: setup.onePassword, fetch: fetchFn, exec: deps.opExec, now, onFault });
 	const accountsOf = () => loadAccounts(accountsSource, deps.exec);
 	const ctx = hasResets(accountsSource) ? makeContext({ beta: accountsSource.beta, claudeVersion: accountsSource.claudeVersion, stateDir, eventsDir: raw.eventsDir, fetch: fetchFn, now, mode: claimsMode, ...(accountsSource.api ? { api: accountsSource.api } : {}) }) : null;
 

@@ -114,6 +114,9 @@ export function createKeyWalk({ config, vault, env = process.env, now = Date.now
 		if (v) seen.add(v);
 		return v;
 	};
+	// Where each key's value last came from: "env" for a handed value, else the vault's own word for it (a secret adapter's name).
+	const sources = new Map();
+	const from = (name, isHanded) => sources.set(name, isHanded ? "env" : (vault?.source?.(name) ?? "vault"));
 	const handed = (name) => plainValue(env[name]);
 	const disabled = () => Boolean(config.disableEnv && env[config.disableEnv]);
 
@@ -130,12 +133,14 @@ export function createKeyWalk({ config, vault, env = process.env, now = Date.now
 			const names = Object.keys(env)
 				.filter((n) => pattern.test(n) && handed(n) && keep(n))
 				.sort((a, b) => a.localeCompare(b));
+			for (const id of names) from(id, true);
 			return { source: "handed", reason: listed.reason, keys: names.map((id) => ({ id, value: note(handed(id)), handed: true })) };
 		}
 		const keys = [];
 		for (const id of listed.names.filter(keep)) {
 			const h = handed(id);
 			const value = note(h ?? (await vaultValue(id)));
+			if (value) from(id, Boolean(h));
 			if (value) keys.push({ id, value, handed: Boolean(h) });
 		}
 		return { source: "vault", keys };
@@ -168,7 +173,7 @@ export function createKeyWalk({ config, vault, env = process.env, now = Date.now
 		return note(handed(name) ?? (await vaultValue(name)));
 	}
 
-	return { creditKeys, nextTurn, listedNames, vaultValue: async (name) => note(await vaultValue(name)), named, handed, seenValues: () => [...seen] };
+	return { creditKeys, nextTurn, listedNames, vaultValue: async (name) => note(await vaultValue(name)), named, handed, seenValues: () => [...seen], sourceOf: (name) => sources.get(name) ?? null };
 }
 
 /**

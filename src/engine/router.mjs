@@ -283,7 +283,8 @@ export async function runJob(job, d) {
 	const { steps, skipped, poolList, remoteCode } = await gatherPlan(job, d);
 	// Why the job service took no job, when it is the cause: it names the reason of a run that ends with no lane.
 	let serviceCode = remoteCode;
-	const event = (fields) => (d.events ?? appendEvent)(config.eventsDir, { caller: job.caller, ...fields }, now());
+	// The event names where the key's value came from (a secret adapter's name), never the value.
+	const event = (fields) => (d.events ?? appendEvent)(config.eventsDir, { caller: job.caller, ...fields, ...(fields.key ? { keySource: d.keyWalk.sourceOf?.(fields.key) ?? null } : {}) }, now());
 	const lanes = { credit: runCreditStep, batch: runBatchStep, agent: runAgent, pool: runPoolStep, remote: runRemote, codex: runCodexStep, openai: runOpenAIStep, ...d.lanes };
 	const jobFull = { ...job, model, maxTokens: job.maxTokens ?? DEFAULT_MAX_TOKENS };
 	const attempts = [];
