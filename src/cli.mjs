@@ -116,7 +116,8 @@ export function loadSetup(env, { home = os.homedir(), configFile = null, setup =
 	try {
 		user = JSON.parse(fs.readFileSync(file, "utf8"));
 	} catch (e) {
-		if (e?.code !== "ENOENT" || named) throw new Error(`config file ${file} is not readable JSON`);
+		if (e?.code === "ENOENT" && named) throw new Error(`config file ${file} does not exist`);
+		if (e?.code !== "ENOENT") throw new Error(`config file ${file} is not readable JSON`);
 	}
 	if (user === null || typeof user !== "object" || Array.isArray(user)) throw new Error("config (root): must be an object");
 	const dir = user.stateDir ?? stateDir;

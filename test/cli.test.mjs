@@ -75,8 +75,9 @@ test("loadSetup: claims are on and the adapters are env then keychain by default
 test("a missing default config file is all defaults; a broken or missing named file is refused", () => {
 	const dir = setup();
 	assert.equal(loadSetup({ POOLSHARK_STATE_DIR: dir }).raw.name, "poolshark");
-	assert.throws(() => loadSetup({ POOLSHARK_STATE_DIR: dir }, { configFile: path.join(dir, "absent.json") }), /not readable JSON/);
-	assert.throws(() => loadSetup({ POOLSHARK_STATE_DIR: dir, POOLSHARK_CONFIG: path.join(dir, "absent.json") }), /not readable JSON/);
+	assert.throws(() => loadSetup({ POOLSHARK_STATE_DIR: dir }, { configFile: path.join(dir, "absent.json") }), /absent\.json does not exist/);
+	assert.throws(() => loadSetup({ POOLSHARK_STATE_DIR: dir, POOLSHARK_CONFIG: path.join(dir, "absent.json") }), /absent\.json does not exist/);
+	assert.throws(() => loadSetup({ POOLSHARK_STATE_DIR: dir }, { setup: dir }), /config file \S+config\.json does not exist/);
 	fs.writeFileSync(path.join(dir, "config.json"), "{nope");
 	assert.throws(() => loadSetup({ POOLSHARK_STATE_DIR: dir }), /not readable JSON/);
 	fs.writeFileSync(path.join(dir, "config.json"), "[]");
