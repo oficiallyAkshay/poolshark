@@ -160,7 +160,8 @@ async function main() {
 
 	// The second machine stops during a job: the job ends once, and never starts again.
 	run("server", "rm -f /tmp/claude-starts.log");
-	run("client", `poolshark run --job-id ${JOB_ID} --kind judgment -- "a slow job" > /tmp/job.out 2>&1; echo $? > /tmp/job.code`, { detach: true });
+	// The run is expected to fail (exit 1 or 5): under `set -e` its code is kept with `||`, else the shell stops before it is written.
+	run("client", `code=0; poolshark run --job-id ${JOB_ID} --kind judgment -- "a slow job" > /tmp/job.out 2>&1 || code=$?; echo $code > /tmp/job.code`, { detach: true });
 	await waitFor("the slow job to start on the server", () => run("server", "grep -c slow /tmp/claude-starts.log").out.trim() === "1", 30);
 	must(docker(["kill", NAMES.server]), "stop the server");
 	must(docker(["start", NAMES.server]), "start the server again");
