@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { appJwt, githubBudget, mintGithubAppToken } from "../../src/sources/github-apps.mjs";
+import { appJwt, githubBudget, mintGithubAppToken, pemOf } from "../../src/sources/github-apps.mjs";
 import { lend, report } from "../../src/sources/lend.mjs";
 import { createLinearGroups } from "../../src/sources/linear-groups.mjs";
 import { createEnvSecrets } from "../../src/secret-adapters/env.mjs";
@@ -85,4 +85,13 @@ test("a GitHub app group lends from the app with the most budget left, and skips
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+test("a key the macOS keychain printed as hex, or one with \\n for each line break, still signs", async () => {
+	assert.equal(pemOf(Buffer.from(PEM).toString("hex")), PEM.trim());
+	assert.equal(pemOf(PEM.trim().replaceAll("\n", "\\n")), PEM.trim());
+	assert.equal(pemOf(PEM), PEM.trim());
+	const { f } = fakeGithub();
+	const m = await mintGithubAppToken("POOL1", { secrets: env({ GITHUB_APP_POOL1_PRIVATE_KEY: Buffer.from(PEM).toString("hex") }), fetch: f, now: () => T });
+	assert.equal(m.token, "ghs_fake");
 });

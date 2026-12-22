@@ -26,13 +26,26 @@ export function appJwt(appId, pem, nowMs) {
 
 const HEADERS = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "poolshark" };
 
+/**
+ * The key as PEM text. The macOS keychain prints a value of many lines as hex, and an environment value often holds `\n` in
+ * place of each line break: both are read back to the PEM they hold. Any other value is returned as it is.
+ */
+export function pemOf(value) {
+	let v = String(value ?? "").trim();
+	if (/^(?:[0-9a-f]{2})+$/i.test(v)) {
+		const text = Buffer.from(v, "hex").toString("utf8");
+		if (text.startsWith("-----BEGIN")) v = text.trim();
+	}
+	return v.includes("\\n") ? v.replaceAll("\\n", "\n") : v;
+}
+
 export async function mintGithubAppToken(app, { secrets, fetch: f = globalThis.fetch, now = () => Date.now(), api = GITHUB_API }) {
 	const id = await secrets.get(`GITHUB_APP_${app}_ID`);
 	const pem = await secrets.get(`GITHUB_APP_${app}_PRIVATE_KEY`);
 	if (!id || !pem) throw new Error(`no app id and private key for ${app.toLowerCase()}`);
 	let jwt;
 	try {
-		jwt = appJwt(id, pem, now());
+		jwt = appJwt(id, pemOf(pem), now());
 	} catch {
 		throw new Error(`the private key of ${app.toLowerCase()} does not sign`);
 	}
