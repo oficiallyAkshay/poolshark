@@ -38,7 +38,6 @@ function setup() {
 		sleep: async () => {},
 		exec: async () => ({ code: 0, stdout: "[]", stderr: "" }),
 		readPoolList: async () => ({ activeAccountNumber: 1, accounts: [{ number: 1, usageStatus: "ok", usage: { fiveHour: { pct: 1 }, sevenDay: { pct: 1 } } }] }),
-		ancestry: () => [],
 		exists: ctx.exists,
 		home,
 	};

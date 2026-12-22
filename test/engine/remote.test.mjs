@@ -416,3 +416,24 @@ test("a caller set to local only never sends a job to the service", async () => 
 	await other.run(["run", "--kind", "judgment", "--caller", "nightlyx", "--dry-run", "--json", "--", "p"]);
 	assert.equal(JSON.parse(other.out.stdout).steps[0].lane, "remote", "only the name itself or <name>:... is local only");
 });
+
+test("a stop aborts a pending POST /run, and every other request to the service carries the stop signal too", async () => {
+	const { runRemote, jobAction, remoteRepoRefusal } = await import("../../src/engine/remote.mjs");
+	const stop = new AbortController();
+	const seen = [];
+	// The service never answers: each request ends only when its signal aborts.
+	const fetch = (url, init) => {
+		seen.push({ path: new URL(url).pathname, signal: init.signal });
+		return new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true }));
+	};
+	const d = { config: devConfig(), keyWalk: { named: async () => "service-token" }, fetch, signal: stop.signal, sleep: async () => {} };
+	const pending = [runRemote({ job: { kind: "judgment", prompt: "p", jobId: JOB }, d }), jobAction(d, { url: "http://service:8000", token: "t" }, JOB, "cancel"), remoteRepoRefusal({ repo: "r" }, d)];
+	await new Promise((r) => setImmediate(r));
+	assert.deepEqual(seen.map((s) => s.path).sort(), [`/jobs/${JOB}/cancel`, "/repos", "/run"]);
+	stop.abort(new Error("SIGTERM"));
+	for (const s of seen) assert.equal(s.signal.aborted, true, `the stop aborts ${s.path} at once, not after the poll timeout`);
+	const [run, action, repos] = await Promise.all(pending);
+	assert.equal(run.jobId, JOB, "a stopped POST /run may have left: the job is settled, read it with collect");
+	assert.match(action.error, /unreachable/);
+	assert.equal(repos, null);
+});

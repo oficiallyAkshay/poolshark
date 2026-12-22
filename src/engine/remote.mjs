@@ -102,6 +102,8 @@ export async function remoteFor(d) {
 }
 
 const headers = (remote, json = false) => ({ authorization: `Bearer ${remote.token}`, "x-protocol-version": String(PROTOCOL_VERSION), ...(json ? { "content-type": "application/json" } : {}) });
+/** A request's signal: the poll timeout, ended at once by the caller's stop (SIGTERM) when there is one. */
+const requestSignal = (d) => (d.signal ? AbortSignal.any([d.signal, AbortSignal.timeout(POLL_TIMEOUT_MS)]) : AbortSignal.timeout(POLL_TIMEOUT_MS));
 const short = (e) => String(e?.cause?.code ?? e?.code ?? e?.name ?? "network error");
 
 /** A service answer (a /run reply, or a finished job's stored one) as a lane verdict. */
@@ -134,8 +136,7 @@ export async function pollJob(d, remote, jobId, deadline, { onRunning } = {}) {
 		if (d.signal?.aborted) return stopped;
 		let res = null;
 		try {
-			const timeout = AbortSignal.timeout(POLL_TIMEOUT_MS);
-			res = await d.fetch(`${remote.url}/jobs/${jobId}`, { headers: headers(remote), signal: d.signal ? AbortSignal.any([timeout, d.signal]) : timeout });
+			res = await d.fetch(`${remote.url}/jobs/${jobId}`, { headers: headers(remote), signal: requestSignal(d) });
 		} catch {
 			// Unreachable for now: the job keeps running there, so ask again.
 		}
@@ -201,7 +202,7 @@ export async function runRemote({ job, d }) {
 	if (job.repo) Object.assign(body, { repo: job.repo, branch: job.branch, ...(job.permissionMode ? { permissionMode: job.permissionMode } : {}) });
 	const post = async () => {
 		try {
-			const res = await d.fetch(`${remote.url}/run`, { method: "POST", headers: headers(remote, true), body: JSON.stringify(body), signal: AbortSignal.timeout(POLL_TIMEOUT_MS) });
+			const res = await d.fetch(`${remote.url}/run`, { method: "POST", headers: headers(remote, true), body: JSON.stringify(body), signal: requestSignal(d) });
 			return { res, json: await res.json().catch(() => null) };
 		} catch (e) {
 			if (preSocketError(e)) return { early: { outcome: "unavailable", detail: `the job service is unreachable (${short(e)})` }, refused: short(e) === "ECONNREFUSED" };
@@ -248,7 +249,7 @@ export async function runRemote({ job, d }) {
 /** POST to a job's action (`cancel`). `{ status, json }`, or `{ error }` when unreachable. */
 export async function jobAction(d, remote, jobId, action, body) {
 	try {
-		const res = await d.fetch(`${remote.url}/jobs/${jobId}/${action}`, { method: "POST", headers: headers(remote, Boolean(body)), ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(POLL_TIMEOUT_MS) });
+		const res = await d.fetch(`${remote.url}/jobs/${jobId}/${action}`, { method: "POST", headers: headers(remote, Boolean(body)), ...(body ? { body: JSON.stringify(body) } : {}), signal: requestSignal(d) });
 		return { status: res.status, json: await res.json().catch(() => null) };
 	} catch (e) {
 		return { error: `the job service is unreachable (${short(e)})` };
@@ -275,7 +276,7 @@ export async function remoteRepoRefusal(job, d) {
 	const remote = await remoteFor(d);
 	if (!remote) return null;
 	try {
-		const res = await d.fetch(`${remote.url}/repos`, { headers: headers(remote), signal: AbortSignal.timeout(POLL_TIMEOUT_MS) });
+		const res = await d.fetch(`${remote.url}/repos`, { headers: headers(remote), signal: requestSignal(d) });
 		const repos = res.status === 200 ? (await res.json().catch(() => null))?.repos : null;
 		if (!Array.isArray(repos) || !repos.every((r) => typeof r === "string") || repos.includes(job.repo)) return null;
 		return `the job service rejected the job: repo must be one of ${repos.join(", ")}`;

@@ -266,9 +266,6 @@ export function loadConfig(raw) {
 		probeModel: optional(raw, "probeModel", model, "must be a model id", null),
 		// The environment name that carries the job service's settings file (message hook, push guard) to a pool child.
 		settingsChannelEnv: optional(raw, "settingsChannelEnv", envName, "must be an environment name", null),
-		// The environment name the worker sets on every session it starts: a call with it in its own environment or in that of
-		// any process above it is held as a board session, whatever its --caller says (caller-guard.mjs). null = no such fact.
-		workerSessionEnv: optional(raw, "workerSessionEnv", envName, "must be an environment name", null),
 		// Callers that never send a job to the job service: a name matches itself and every `<name>:<anything>`.
 		localOnlyCallers: Object.freeze([...optional(raw, "localOnlyCallers", (v) => Array.isArray(v) && v.every((c) => typeof c === "string" && CALLER_NAME_RE.test(c)), "must be a list of caller names", [])]),
 		service: checkService(raw),

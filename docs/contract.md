@@ -34,7 +34,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 | `self-test` | Checks code and environment; `--json`, `--agent`, `--role production\|dev` | rows, or one last-line JSON with `code` and `environment` lists |
 | `serve` | Runs the job service from the config `service` block until a stop signal (section 2.4) | none; one stderr line when it listens |
 
-- C-CMD-1. `wait`, `cancel` and detached `collect` talk to a job service. They refuse with exit 2 when no service is configured.
+- C-CMD-1. `wait`, `cancel` and detached `collect` talk to a job service. They refuse with exit 2 when no service is configured. The job service (`serve`, section 2.4) and its client ship in the public package. Every request the client sends ends at once on a stop signal, or after its 30-second timeout.
 - C-CMD-2. There is no `decide`, `message`, `seed` or `credit-running` command, and no `decision` kind: `docs/duties.md` gives each reason. A one-word answer is a plain `run` that asks for one word.
 - C-CMD-3. An unknown command or argument exits 2 with the help text on stderr. A command with no name exits 2.
 - C-CMD-4. `status` accepts only `--json` and `--pool-only`. `keys` accepts only `--json`. `api` accepts no argument.
@@ -69,7 +69,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 | `--json` | boolean | Machine output |
 
 - C-FLG-1. Both `--flag value` and `--flag=value` are accepted. `--lane` is refused (exit 2): the lane is chosen from the job.
-- C-FLG-2. A caller named `run:<id>` (a board session) is refused with exit 10 and `refused: <why>` before any lane, if it passes `--permission-mode`, `--allowed-tools`, `--cwd`, `--add-dir`, `--repo` or a kind that grants tools. A run line is still written. The same holds for any call that has the config `workerSessionEnv` variable set in its own environment or an ancestor's.
+- C-FLG-2. The caller guard is a plug-in point, filled the same way a private adapter plugs in (C-ADP-5): an engine provider `callerGuard(job, { config, env, cwd, home })` that answers null, `{ refused: <why> }` or `{ board: true }`. A refused job exits 10 with `refused: <why>` before any lane, and a run line is still written; a `board` answer runs a judgment job with nothing to read as text, as a `run:<id>` caller does. The public package ships no guard: the board-session guard lives in the private layer.
 - C-FLG-3. stderr carries one status line per run: `[poolshark] lane=<lane> key=<name>|account=<n> model=<m> cost=<usd|not reported>`, then a line for the end state (`job failed: ...`, `settled: ... It may be billed; do not re-run`, `lane=none reason=...`, `still processing: collect with poolshark collect <id>`).
 
 ### 2.3 Exit codes

@@ -179,3 +179,19 @@ test("seed and credit-running are unknown commands: exit 2 with the help text", 
 		assert.match(out.stderr, /usage:/);
 	}
 });
+
+test("C-FLG-2: the caller guard is a plug-in; the public package ships none, and a plugged guard refuses with exit 10 and a run line", async () => {
+	const config = testConfig();
+	const argv = ["run", "--kind", "judgment", "--caller", "run:job-7", "--cwd", "/tmp", "--", "look at it"];
+	const asked = [];
+	const callerGuard = async (job, ctx) => (asked.push({ caller: job.caller, cwd: job.cwd, hasConfig: ctx.config === config }), { refused: "a board session cannot pass --cwd" });
+	const out = capture();
+	assert.equal(await main(argv, { config, deps: deps({ callerGuard }), io: out.io }), EXIT.REFUSED);
+	assert.deepEqual(asked, [{ caller: "run:job-7", cwd: "/tmp", hasConfig: true }]);
+	assert.equal(out.stderr, "[lanes] refused: a board session cannot pass --cwd\n");
+	const runs = fs.readdirSync(config.stateDir).filter((f) => f.startsWith("runs")).map((f) => fs.readFileSync(path.join(config.stateDir, f), "utf8")).join("");
+	assert.equal(JSON.parse(runs.trim().split("\n").at(-1)).exit_code, EXIT.REFUSED, "a refused job still writes a run line");
+	const free = capture();
+	assert.equal(await main([...argv.slice(0, 7), "--dry-run", "--json", "--", "look at it"], { config: testConfig(), deps: deps({ readPoolList: async () => null }), io: free.io }) === EXIT.REFUSED, false, "with no guard plugged in, nothing refuses the caller");
+	assert.doesNotMatch(free.stderr, /refused/);
+});
