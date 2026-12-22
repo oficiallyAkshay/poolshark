@@ -23,6 +23,7 @@
 # needs npm 11.5.1 or later. After the publish it reads dist.integrity of the published version
 # from the registry; a mismatch or a missing version fails the run.
 # The build job refuses unless package.json version equals the tag without its leading v.
+# The check job refuses, before any test runs, when the registry already holds the package version.
 name: release
 
 on:
@@ -58,6 +59,13 @@ jobs:
           esac
           [ "${#DISPATCHED}" -eq 40 ] || { echo "refused: commit must be 40 lowercase hex characters"; exit 1; }
           [ "$DISPATCHED" = "$GITHUB_SHA" ] || { echo "refused: the workflow runs on another commit than the one dispatched"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Refuse when the registry already holds this version
+        run: |
+          name=$(node -p 'require("./package.json").name')
+          v=$(node -p 'require("./package.json").version')
+          held=$(npm view "$name@$v" version 2>/dev/null || true)
+          [ -z "$held" ] || { echo "refused: the registry already holds $name@$v; raise the version in package.json first"; exit 1; }
 
   build:
     needs: check
