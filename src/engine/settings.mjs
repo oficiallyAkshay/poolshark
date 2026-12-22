@@ -166,7 +166,7 @@ function checkSources(raw) {
 				seen.add(o.name);
 				if (!envName(o.adminKey)) throw new ConfigError(`${of}.adminKey`, "must be a key name");
 				if (o.keys !== undefined && !envNames(o.keys)) throw new ConfigError(`${of}.keys`, "must be a list of key names");
-				if (!positive(o.planUsd)) throw new ConfigError(`${of}.planUsd`, "must be a number above 0");
+				if (!(positive(o.planUsd) || o.planUsd === 0)) throw new ConfigError(`${of}.planUsd`, "must be a number of 0 or more");
 				if (!Number.isInteger(o.grantDay) || o.grantDay < 1 || o.grantDay > 31) throw new ConfigError(`${of}.grantDay`, "must be a whole number from 1 to 31");
 			});
 		}

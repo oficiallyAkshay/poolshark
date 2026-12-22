@@ -50,7 +50,8 @@ test("the config load check refuses each fault with one line naming the field (C
 	const credit = (o) => ({ sources: { c: { type: "console-credit", orgs: [o] } } });
 	badConfig(credit({ ...org, adminKey: "bad key" }), "sources.c.orgs[0].adminKey");
 	badConfig(credit({ ...org, keys: ["bad key"] }), "sources.c.orgs[0].keys");
-	badConfig(credit({ ...org, planUsd: 0 }), "sources.c.orgs[0].planUsd");
+	badConfig(credit({ ...org, planUsd: -1 }), "sources.c.orgs[0].planUsd");
+	assert.doesNotThrow(() => loadConfig(rawConfig(tmpDir(), credit({ ...org, planUsd: 0 }))), "an org with no paid plan loads");
 	badConfig(credit({ ...org, grantDay: 32 }), "sources.c.orgs[0].grantDay");
 	badConfig(credit({ ...org, grantDay: 1.5 }), "sources.c.orgs[0].grantDay");
 	badConfig({ sources: { c: { type: "console-credit", orgs: [org, { ...org, adminKey: "ADMIN_P" }] } } }, "sources.c.orgs[1]");

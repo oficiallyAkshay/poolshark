@@ -260,6 +260,23 @@ test("tick reads the credit through the secrets, writes credit-left.json and las
 	assert.match(asText.out, /org-a:/);
 });
 
+test("an org with a plan amount of 0 beside a paid org: tick, credit and status still run and both orgs are listed", async () => {
+	const orgs = [{ name: "org-free", adminKey: "ADMIN_F", planUsd: 0, grantDay: 1, keys: ["ANTHROPIC_API_KEY_F"] }, { name: "org-paid", adminKey: "ADMIN_P", planUsd: 200, grantDay: 1, keys: ["ANTHROPIC_API_KEY_P"] }];
+	const dir = setup({ sources: { console: { type: "console-credit", orgs } } });
+	const env = { POOLSHARK_STATE_DIR: dir, ADMIN_F: "admin-f", ADMIN_P: "admin-p" };
+	const fetch = async () => ({ ok: true, status: 200, json: async () => ({ data: [], has_more: false }), text: async () => "{}" });
+	const tick = fakeProc(["tick", "--json"], env);
+	assert.equal(await run(tick, { env, fetch, now: () => NOW }), 0, tick.err);
+	assert.deepEqual(JSON.parse(tick.out).readings.map((r) => [r.org, r.plan_usd, r.left_usd, r.state]), [["org-free", 0, 0, "spent"], ["org-paid", 200, 200, "ok"]]);
+	const asText = fakeProc(["credit"], env);
+	assert.equal(await run(asText, { env, fetch }), 0, asText.err);
+	assert.match(asText.out, /org-free:/);
+	assert.match(asText.out, /org-paid:/);
+	const status = fakeProc(["status", "--json"], env);
+	assert.equal(await run(status, { env, fetch, exec, now: () => NOW }), 0, status.err);
+	assert.deepEqual(JSON.parse(status.out).credit_orgs.map((o) => o.org), ["org-free", "org-paid"]);
+});
+
 test("credit with no reading yet exits 0 and says so, as text and as JSON (C-EXIT-1)", async () => {
 	const proc = fakeProc(["credit"], {});
 	assert.equal(await run(proc, { env: { POOLSHARK_STATE_DIR: setup() } }), 0);
