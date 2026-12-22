@@ -31,11 +31,20 @@ Look elsewhere when:
 - You need a proxy for other people's requests or for a chat app.
 - You want a gateway that sets budgets for API keys alone.
 
-Install the poolshark package from npm, and it runs as one command on your own machine, with its state kept there.
+## Install and run
+
+poolshark needs Node 22 or later. It runs as one command on your own machine, with its state kept there.
+
+```sh
+npm install -g poolshark
+poolshark run --kind judgment -- "Summarize the open pull requests in one paragraph"
+```
+
+`run` sends the job to the first tier of its column that has room and prints the answer. `poolshark help` lists every command, and [docs/contract.md](docs/contract.md) states what each one does.
 
 ## Set it up
 
-poolshark reads one JSON file: `--config <file>`, else `$POOLSHARK_CONFIG`, else `~/.poolshark/config.json`. Without a file, every setting is its default. This example turns on credit, logins and resets. Replace each value with your own.
+poolshark reads one JSON file: `--config <file>`, else `$POOLSHARK_CONFIG`, else `config.json` in the state folder. The state folder is `$POOLSHARK_STATE_DIR` when it is set, else `~/.poolshark`. Without a file, every setting is its default. This example turns on credit, logins and resets. Replace each value with your own.
 
 ```json
 {
@@ -67,6 +76,7 @@ poolshark reads one JSON file: `--config <file>`, else `$POOLSHARK_CONFIG`, else
 - `claims.enabled: false` turns off automatic reset claims.
 - `sources` holds one entry for each service. `console-credit` needs `planUsd` and `grantDay` for each org. `adminKey` and `keys` are names of secrets, never values.
 - `columns` sets the order of tiers for a column. `kindColumns` maps a job kind to a column.
+- `cswapPath` is the absolute path of cswap, a separate account-switch tool that runs `claude` as another of your logins. poolshark ships none; without it, the logins tier is skipped.
 - `beta` is the `anthropic-beta` header value and `claudeVersion` is the version number that your Claude Code reports. Both go with every usage read and claim.
 - `accountsCommand` is the absolute path of a program that you write. poolshark ships none. It takes no arguments and prints one JSON array, one object for each login, with the access token that the login holds now:
 
@@ -92,4 +102,28 @@ poolshark needs your own API keys and Claude logins, read through the environmen
 
 By default, reset claims are on. The usage read and the reset claim both send Claude Code's own User-Agent, because the usage read answers only to it. This can conflict with the provider's terms, and that risk is yours. Only your own accounts are in scope: use poolshark on accounts you own, never on someone else's. Switch automatic claims off in the config to stop them.
 
-By default, credit left per org comes from your plan amount and grant day in the config, because no API lists grants, so a figure can differ from the Console. Spend needs a team org, and an Individual org shows spend as not read. The 5-hour reset is shown and never claimed. Resets and spend stay current only while the tick command runs, so run it every 15 minutes from cron or launchd. Cron takes one schedule line, and launchd takes one job with a 15-minute interval. Status warns after an hour without a tick, and the exact lines are in CONTRIBUTING.
+By default, credit left per org comes from your plan amount and grant day in the config, because no API lists grants, so a figure can differ from the Console. Spend needs a team org, and an Individual org shows spend as not read. The 5-hour reset is shown and never claimed. Resets and spend stay current only while the tick command runs.
+
+## Run the tick
+
+`poolshark tick` reads credit spend, warns before a grant or reset expires and claims a reset that is about to end. Run it every 15 minutes: status warns after an hour without a tick. Use the full path of the command (`command -v poolshark` prints it), because cron and launchd start with a short `PATH`.
+
+Cron, one line in `crontab -e`:
+
+```
+*/15 * * * * /full/path/to/poolshark tick
+```
+
+launchd, one job in `~/Library/LaunchAgents/poolshark.tick.plist`, then `launchctl load ~/Library/LaunchAgents/poolshark.tick.plist`:
+
+```
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>poolshark.tick</string>
+  <key>ProgramArguments</key><array><string>/full/path/to/poolshark</string><string>tick</string></array>
+  <key>StartInterval</key><integer>900</integer>
+</dict>
+</plist>
+```

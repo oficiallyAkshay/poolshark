@@ -22,7 +22,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 | `run` | Routes one job through its column and runs it | the answer; with `--json`, one pretty JSON run record plus `result` and `reason` |
 | `api` | One versioned envelope on stdin to the fixed origin (section 5) | one JSON header line, then the reply body unchanged |
 | `status` | Reads state; never claims, never spends | text, or the status JSON with `--json` (section 4) |
-| `tick` | Evaluates reset rule 2, the grant readings and the expiry warnings; run every 15 minutes | one JSON line `{at, claimed:[...], warnings:[...], readings:[...]}` with `--json`, else text |
+| `tick [--json] [--dry-run]` | Evaluates reset rule 2, the grant readings and the expiry warnings; run every 15 minutes. `--dry-run` claims nothing and writes no event, also when claims are off | one JSON line `{at, claimed:[...], warnings:[...], readings:[...]}` with `--json`, plus `planned:[{account, grant, rule}]` (the resets it would claim) with `--dry-run`; else text |
 | `lend <column>` | Lend-a-key: returns one lease (section 6) | one JSON line |
 | `report <lease>` | Sends the budget a caller read (section 6) | none; exit code only |
 | `resets` | `list [--json]`; `claim <account> [--grant <id>] [--json]` (by hand) | text or JSON |
@@ -109,7 +109,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 
 ## 3. The column config
 
-One JSON file. Path: `--config <file>` (any command), else the environment value `POOLSHARK_CONFIG`, else `~/.poolshark/config.json`. The file holds the module config object (every field of `src/engine/settings.mjs`, kept as is: `name`, `stateDir`, `eventsDir`, `macId`, `keyPattern`, `defaultModel`, `kinds`, `localOnlyCallers`, `service`, `agentReadyKinds`, `batchableKinds`, `laneKeys`, `keyExpiry`, `envAllow`, `claudePath`, `cswapPath`, `claudeVersionFloor`, `sdkPath`, `dailyAgentUsd`, `reviewLoop` and the rest) plus the four blocks below.
+One JSON file. Path: `--config <file>` (any command), else the environment value `POOLSHARK_CONFIG`, else `config.json` in the state folder (`POOLSHARK_STATE_DIR` when set, else `~/.poolshark`). The file holds the module config object (every field of `src/engine/settings.mjs`, kept as is: `name`, `stateDir`, `eventsDir`, `macId`, `keyPattern`, `defaultModel`, `kinds`, `localOnlyCallers`, `service`, `agentReadyKinds`, `batchableKinds`, `laneKeys`, `keyExpiry`, `envAllow`, `claudePath`, `cswapPath`, `claudeVersionFloor`, `sdkPath`, `dailyAgentUsd`, `reviewLoop` and the rest) plus the four blocks below.
 
 ```
 {
@@ -172,7 +172,6 @@ One JSON file. Path: `--config <file>` (any command), else the environment value
 
 - C-STA-1. Addresses are masked everywhere (status, events, run lines).
 - C-STA-2. `status` reports what `tick` would do and never claims or spends.
-- C-STA-3. `~/.poolshark/status.json` keeps the fields `head`, `nextRunAt`, `eventsDir` and `claudeBin` that an install script reads (C-PAR-10).
 
 ### 4.3 Credit left (`poolshark credit --json` and `credit_orgs`)
 
@@ -290,7 +289,7 @@ Each row keeps the plan's row order. Every test file in the table passes on pool
 
 Callers that must keep working unchanged:
 
-- C-PAR-10. The `poolshark` command and its `~/.local/bin/poolshark` link (a shim, so every scheduled job and script keeps its command line); the `api` envelope version 1; `~/.poolshark/status.json` (`head`, `nextRunAt`, `eventsDir`, `claudeBin`); the job service's seen-id records in `<stateDir>/service/jobs/`; `~/.poolshark/credit-left.json`; `~/.poolshark/linear-pools.json`; the run and event files and their paths.
+- C-PAR-10. The `poolshark` command and its `~/.local/bin/poolshark` link (a shim, so every scheduled job and script keeps its command line); the `api` envelope version 1; the job service's seen-id records in `<stateDir>/service/jobs/`; `~/.poolshark/credit-left.json`; `~/.poolshark/linear-pools.json`; the run and event files and their paths.
 
 ## 10. What this contract does not cover
 
