@@ -239,8 +239,10 @@ function checkKindColumns(raw, columns, codex, openai) {
 }
 
 /**
- * The job service this machine serves (`serve`), or null: `{ port, host, tokenField, maxConcurrent, repos }`. `repos` maps a
- * repository name to the absolute path of a clone on this machine; a repository job names one of them.
+ * The job service this machine serves (`serve`), or null: `{ port, host, tokenField, maxConcurrent, maxLoad, minFreeMemMb, repos }`.
+ * `repos` maps a repository name to the absolute path of a clone on this machine; a repository job names one of them.
+ * `maxLoad` (the 1-minute load average for each processor) and `minFreeMemMb` (free memory) are the machine's limits: a new
+ * job is refused while the machine is over one of them. Null means no limit.
  */
 function checkService(raw) {
 	const svc = optional(raw, "service", (v) => v === null || isObject(v), "must be an object", null);
@@ -249,13 +251,30 @@ function checkService(raw) {
 	if (!envName(svc.tokenField)) throw new ConfigError("service.tokenField", "must be a key name");
 	if (svc.host !== undefined && !(typeof svc.host === "string" && svc.host.length > 0)) throw new ConfigError("service.host", "must be a host name or address");
 	if (svc.maxConcurrent !== undefined && !wholePositive(svc.maxConcurrent)) throw new ConfigError("service.maxConcurrent", "must be a whole number above 0");
+	for (const limit of ["maxLoad", "minFreeMemMb"]) if (svc[limit] !== undefined && !(Number.isFinite(svc[limit]) && svc[limit] > 0)) throw new ConfigError(`service.${limit}`, "must be a number above 0");
 	const repos = svc.repos ?? {};
 	if (!isObject(repos)) throw new ConfigError("service.repos", "must map repository names to clone paths");
 	for (const [name, dir] of Object.entries(repos)) {
 		if (!SERVICE_REPO_RE.test(name)) throw new ConfigError(`service.repos.${name}`, "is not a repository name");
 		if (!absolute(dir)) throw new ConfigError(`service.repos.${name}`, "must be an absolute path");
 	}
-	return Object.freeze({ port: svc.port, host: svc.host ?? "127.0.0.1", tokenField: svc.tokenField, maxConcurrent: svc.maxConcurrent ?? 2, repos: Object.freeze({ ...repos }) });
+	return Object.freeze({ port: svc.port, host: svc.host ?? "127.0.0.1", tokenField: svc.tokenField, maxConcurrent: svc.maxConcurrent ?? 2, maxLoad: svc.maxLoad ?? null, minFreeMemMb: svc.minFreeMemMb ?? null, repos: Object.freeze({ ...repos }) });
+}
+
+const serviceUrl = (v) => typeof v === "string" && /^https?:\/\//.test(v);
+
+/**
+ * The job services this machine sends jobs to, or null: `{ url, urls, tokenField }`. The config names one (`url`) or several
+ * (`urls`, tried in order: the first with room takes the job); `url` is the first of them. One token serves them all.
+ */
+function checkRemote(raw) {
+	const remote = optional(raw, "remote", (v) => v === null || (isObject(v) && envName(v.tokenField)), "needs url and tokenField", null);
+	if (!remote) return null;
+	if (remote.urls !== undefined && !(Array.isArray(remote.urls) && remote.urls.length > 0 && remote.urls.every(serviceUrl))) throw new ConfigError("remote.urls", "must be a list of http or https addresses");
+	if (remote.urls === undefined && !serviceUrl(remote.url)) throw new ConfigError("remote", "needs url and tokenField");
+	if (remote.urls !== undefined && remote.url !== undefined) throw new ConfigError("remote", "takes url or urls, not both");
+	const urls = [...new Set((remote.urls ?? [remote.url]).map((u) => u.replace(/\/+$/, "")))];
+	return Object.freeze({ url: urls[0], urls: Object.freeze(urls), tokenField: remote.tokenField });
 }
 
 /** True when this caller never sends a job to the job service: its name, or its name before a `:`, is on `localOnlyCallers`. */
@@ -300,7 +319,7 @@ export function loadConfig(raw) {
 		if (!envNames(laneKeys[lane])) throw new ConfigError(`laneKeys.${lane}`, "must be a list of key names");
 	}
 	const role = optional(raw, "role", (v) => v === "production" || v === "dev", "must be production or dev", "production");
-	const remote = optional(raw, "remote", (v) => v === null || (isObject(v) && /^https?:\/\//.test(v.url ?? "") && envName(v.tokenField)), "needs url and tokenField", null);
+	const remote = checkRemote(raw);
 	return Object.freeze({
 		name,
 		help: optional(raw, "help", (v) => typeof v === "string" && v.length > 0, "must be text", null),
@@ -324,6 +343,8 @@ export function loadConfig(raw) {
 		codex,
 		// The OpenAI keys of the `openai-keys` source (null when the config has none): key names only, never a value.
 		openai,
+		// The pool is this machine's own Claude login (a machine with one login and no account-switch tool, such as a container).
+		ownLogin: optional(raw, "ownLogin", (v) => typeof v === "boolean", "must be true or false", false),
 		claudeVersionFloor: optional(raw, "claudeVersionFloor", (v) => typeof v === "string" && VERSION_RE.test(v), "must look like 2.1.0", null),
 		sdkPath: optional(raw, "sdkPath", absolute, "must be an absolute path", null),
 		defaultModel: need(raw, "defaultModel", model, "must be a model id"),

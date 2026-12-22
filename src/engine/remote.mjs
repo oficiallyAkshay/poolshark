@@ -95,12 +95,30 @@ export async function serviceHealth(url, fetch, signal) {
 	}
 }
 
-/** The service and its token: `{ url, token }`, or null when the token cannot be read. */
+/** The service machines and their token: `{ url, urls, token }` (`url` is the first of `urls`), or null when the token cannot be read. */
 export async function remoteFor(d) {
 	const r = d.config.remote;
 	if (!r) return null;
 	const token = await d.keyWalk.named(r.tokenField);
-	return token ? { url: r.url.replace(/\/+$/, ""), token } : null;
+	const urls = (r.urls ?? [r.url]).map((u) => u.replace(/\/+$/, ""));
+	return token ? { url: urls[0], urls, token } : null;
+}
+
+/**
+ * The service machine that holds a job (several are listed): the first that knows the id. With one machine, that one. A
+ * machine that does not answer is skipped; when none knows the id, the first is returned and its own answer tells why.
+ */
+export async function locateJob(d, remote, jobId) {
+	if (remote.urls.length < 2) return remote;
+	for (const url of remote.urls) {
+		try {
+			const res = await d.fetch(`${url}/jobs/${jobId}`, { headers: headers(remote), signal: requestSignal(d) });
+			if (res.status !== 404) return { ...remote, url };
+		} catch {
+			// Not reachable: the job may be there, but this machine cannot say.
+		}
+	}
+	return remote;
 }
 
 const headers = (remote, json = false) => ({ authorization: `Bearer ${remote.token}`, "x-protocol-version": String(PROTOCOL_VERSION), ...(json ? { "content-type": "application/json" } : {}) });
@@ -124,7 +142,7 @@ export function remoteVerdict(status, json) {
 	const said = typeof json?.error === "string" ? `: ${json.error.slice(0, 200)}` : "";
 	if (status === 426) return { outcome: "unavailable", code: "unreachable", detail: OUTDATED };
 	if (status === 401) return { outcome: "unavailable", code: "no-token", detail: "the job service refused the token" };
-	if (status === 429) return { outcome: "unavailable", code: "accounts-full", detail: "the job service is at capacity" };
+	if (status === 429) return { outcome: "unavailable", code: "accounts-full", detail: json?.code === "machine-busy" ? `the job service machine is busy${said}` : "the job service is at capacity" };
 	if (repoNotListed(status, json)) return { outcome: "error", code: "repo-not-listed", detail: `the job service rejected the job${said}` };
 	if ([400, 408, 413, 422].includes(status)) return { outcome: "error", detail: `the job service rejected the job${said}` };
 	if (status !== 200 || json === null || typeof json !== "object") return { outcome: "unavailable", code: "unreachable", detail: `the job service answered ${status}${said}` };
@@ -146,11 +164,18 @@ export async function pollJob(d, remote, jobId, deadline, { onRunning } = {}) {
 	let state = null;
 	let toldRunning = false;
 	let toldUnread = false;
+	let toldSteps = 0;
+	// The service's steps for this job, each told once as it comes: the caller reads how the job goes.
+	const tell = (json) => {
+		const steps = Array.isArray(json?.steps) ? json.steps : [];
+		for (const s of steps.slice(toldSteps)) if (typeof s?.step === "string") d.stderr?.(`[${d.config.name}] job ${jobId}: ${s.step.slice(0, 200)}\n`);
+		toldSteps = Math.max(toldSteps, steps.length);
+	};
 	for (;;) {
 		if (d.signal?.aborted) return stopped;
 		let res = null;
 		try {
-			res = await d.fetch(`${remote.url}/jobs/${jobId}`, { headers: headers(remote), signal: requestSignal(d) });
+			res = await d.fetch(`${remote.url}/jobs/${jobId}?steps=1`, { headers: headers(remote), signal: requestSignal(d) });
 		} catch {
 			// Unreachable for now: the job keeps running there, so ask again.
 		}
@@ -159,12 +184,15 @@ export async function pollJob(d, remote, jobId, deadline, { onRunning } = {}) {
 		if (res && res.status !== 202) {
 			const json = await res.json().catch(() => null);
 			if (res.status === 401 || res.status === 426) return { ...remoteVerdict(res.status, json), outcome: "error", jobId };
+			if (json?.jobId === jobId) tell(json);
 			if (json?.jobId === jobId) return { ...remoteVerdict(res.status, json), ...(res.status !== 200 ? { outcome: "error" } : {}), jobId, finished: true, messages: Array.isArray(json.messages) ? json.messages : [], answer: { status: res.status, json } };
 		}
 		if (res?.status === 202) {
 			let said = null;
 			try {
-				said = (await res.json())?.status;
+				const json = await res.json();
+				said = json?.status;
+				tell(json);
 			} catch (err) {
 				if (!toldUnread) d.stderr?.(`[${d.config.name}] the state of job ${jobId} could not be read: ${err.message}\n`);
 				toldUnread = true;
@@ -204,12 +232,25 @@ function abortableSleep(signal) {
  * the service's: never another lane. An id the service has seen (409) is never sent again.
  */
 export async function runRemote({ job, d }) {
-	const remote = await remoteFor(d);
-	if (!remote) return { outcome: "unavailable", code: "no-token", detail: "the job service token could not be read" };
+	const base = await remoteFor(d);
+	if (!base) return { outcome: "unavailable", code: "no-token", detail: "the job service token could not be read" };
+	const jobId = job.jobId ?? newJobId();
+	// Several service machines: each is tried in turn while it did not take the job. Only the last one is waited on.
+	const failed = [];
+	for (const [i, url] of base.urls.entries()) {
+		const last = i === base.urls.length - 1;
+		const v = await submitTo({ job, d, remote: { ...base, url }, jobId, patient: last });
+		if (v.outcome !== "unavailable" || last) return failed.length && v.outcome === "unavailable" ? { ...v, detail: `${v.detail} (${failed.length} other service machine${failed.length > 1 ? "s" : ""} did not take it: ${failed.join("; ")})` } : v;
+		failed.push(v.detail);
+	}
+	return { outcome: "unavailable", code: "unreachable", detail: "no job service machine is listed" };
+}
+
+/** The submit and poll against one service machine. `outcome: "unavailable"` means that machine did not take the job. */
+async function submitTo({ job, d, remote, jobId, patient }) {
 	const sleep = d.sleep ?? abortableSleep(d.signal);
 	// The service took no job yet, so a stop during a wait sends nothing more.
 	const notSent = { outcome: "unavailable", detail: "stopped before the job was sent again" };
-	const jobId = job.jobId ?? newJobId();
 	const body = { protocol: PROTOCOL_VERSION, jobId, kind: job.kind, prompt: job.system ? `${job.system}\n\n${job.prompt}` : job.prompt, detach: true };
 	if (job.model) body.model = job.model;
 	if (job.timeoutMs !== undefined) body.timeoutMin = Math.ceil(job.timeoutMs / 60_000);
@@ -226,7 +267,7 @@ export async function runRemote({ job, d }) {
 		}
 	};
 	let { early, res, json, refused } = await post();
-	for (let retry = 1; refused && retry <= RESTART_RETRIES; retry++) {
+	for (let retry = 1; patient && refused && retry <= RESTART_RETRIES; retry++) {
 		await sleep(RESTART_RETRY_S * 1000);
 		if (d.signal?.aborted) return notSent;
 		({ early, res, json, refused } = await post());
@@ -234,14 +275,14 @@ export async function runRemote({ job, d }) {
 	if (early) return early;
 	if (res.status === 503 && json?.draining === true) {
 		const waitS = Number.parseInt(res.headers.get("retry-after") ?? "", 10);
-		if (!(waitS >= 1 && waitS <= DRAIN_MAX_WAIT_S)) return { outcome: "unavailable", code: "draining", detail: "the job service is restarting" };
+		if (!patient || !(waitS >= 1 && waitS <= DRAIN_MAX_WAIT_S)) return { outcome: "unavailable", code: "draining", detail: "the job service is restarting" };
 		await sleep(waitS * 1000);
 		if (d.signal?.aborted) return notSent;
 		({ early, res, json } = await post());
 		if (early) return early;
 		if (res.status === 503) return { outcome: "unavailable", code: "draining", detail: "the job service is still restarting" };
 	}
-	for (let retry = 1; res.status === 429 && retry <= CAPACITY_RETRIES; retry++) {
+	for (let retry = 1; patient && res.status === 429 && retry <= CAPACITY_RETRIES; retry++) {
 		await sleep(Math.min(Math.max(Number.parseInt(res.headers.get("retry-after") ?? "", 10) || 30, 1), 60) * 1000);
 		if (d.signal?.aborted) return notSent;
 		({ early, res, json } = await post());

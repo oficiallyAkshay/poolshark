@@ -120,7 +120,7 @@ export async function gatherPlan(job, d, { dropSpent = false } = {}) {
 	if (remote && !remoteBlock && localOnly(d.config, job.caller)) remoteBlock = `caller ${job.caller} runs only on this machine`;
 	// Ready, not only reachable: a draining service takes no job.
 	let remoteCode = null;
-	if (remote && !remoteBlock && !job.creditOnly && (await serviceHealth(d.config.remote.url, d.fetch, d.signal)).draining) {
+	if (remote && !remoteBlock && !job.creditOnly && (await allDraining(d.config.remote.urls ?? [d.config.remote.url], d))) {
 		remoteBlock = "the job service is restarting";
 		remoteCode = "draining";
 	}
@@ -152,6 +152,12 @@ async function gatherCodexPlan(job, d) {
 	if (job.repo && !remote) remoteCode = "unreachable";
 	const codexLogins = job.repo ? null : await (d.readCodexLogins ?? (() => readCodexLogins(config, (d.now ?? Date.now)())))();
 	return { ...planLanes({ config, job, codexLogins, remote, remoteBlock }), poolList: null, remoteCode };
+}
+
+/** True when every service machine listed is up and draining: then no machine takes a job. One that is down or ready keeps the remote step. */
+async function allDraining(urls, d) {
+	const all = await Promise.all(urls.map((u) => serviceHealth(u, d.fetch, d.signal)));
+	return all.every((h) => h.draining);
 }
 
 /** How many of the newest pool jobs the per-job use is the mean of. */

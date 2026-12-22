@@ -3,9 +3,12 @@
  * this machine runs it with its own `run` command, so the job takes this machine's lanes.
  *
  * Routes (every one but /health needs the bearer token and protocol version 1):
- *   GET  /health                 { ok, draining }, plus { providers: ["claude", "codex"] } when this machine runs Codex jobs
+ *   GET  /health                 { ok, draining }, plus { providers: ["claude", "codex"] } when this machine runs Codex jobs;
+ *                                503 { ok: false, draining, failed: [why] } when git or claude does not start or the state
+ *                                folder cannot be written
  *   POST /run                    { jobId, kind, prompt, model?, timeoutMin?, caller?, repo?, branch?, permissionMode?, provider? } -> 202 { jobId, status }
- *   GET  /jobs/<id>              202 { jobId, status } while queued or running, then the stored { status, body }
+ *   GET  /jobs/<id>              202 { jobId, status } while queued or running, then the stored { status, body };
+ *                                with `?steps=1` both carry `steps`, the job's steps so far: [{ at, step }]
  *   POST /jobs/<id>/cancel       { state: "cancelled" | "already-done" }
  *   GET  /repos                  { repos: [names] }
  *   GET  /room                   { accounts, free }: the pool accounts this machine reads, and how many have room (null unread)
@@ -31,6 +34,8 @@ export const MAX_BODY_BYTES = 2 * 1024 * 1024;
 export const RETRY_AFTER_S = 30;
 const DEFAULT_TIMEOUT_MIN = 15;
 const KILL_EXTRA_MS = 30_000;
+const HEALTH_TTL_MS = 15_000;
+const HEALTH_TIMEOUT_MS = 10_000;
 const BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/;
 const MODE_RE = /^[A-Za-z][A-Za-z-]*$/;
 const CALLER_RE = /^[A-Za-z0-9._:/-]{1,80}$/;
@@ -79,11 +84,45 @@ export function runArgs(body, worktree) {
 	return args;
 }
 
+/** This machine's load: the 1-minute load average for each processor, and its free memory in megabytes. */
+export const machineLoad = () => ({ load: os.loadavg()[0] / os.availableParallelism(), freeMemMb: os.freemem() / (1024 * 1024) });
+
+/** Why this machine is over a limit of the `service` block (`maxLoad`, `minFreeMemMb`), in words, or null. */
+export function overLimit(svc, m) {
+	if (svc.maxLoad !== null && svc.maxLoad !== undefined && m.load > svc.maxLoad) return `the machine is over its load limit (${m.load.toFixed(2)} for each processor, limit ${svc.maxLoad})`;
+	if (svc.minFreeMemMb !== null && svc.minFreeMemMb !== undefined && m.freeMemMb < svc.minFreeMemMb) return `the machine is under its free memory limit (${Math.round(m.freeMemMb)} MB free, limit ${svc.minFreeMemMb} MB)`;
+	return null;
+}
+
+/**
+ * What a job needs from this machine: git starts, claude starts, and the state folder can be written. Returns the list of
+ * what failed, in words (empty when all is well). Nothing here reads a secret.
+ */
+export async function machineHealth({ config, stateDir = config.stateDir, env = process.env, exec = defaultExec }) {
+	const failed = [];
+	const starts = async (program, name) => {
+		const r = await exec(program, ["--version"], { env, timeoutMs: HEALTH_TIMEOUT_MS }).catch(() => null);
+		if (r?.code !== 0) failed.push(`${name} does not start`);
+	};
+	await starts("git", "git");
+	await starts(config.claudePath ?? "claude", "claude");
+	const probe = path.join(stateDir, "service", `.health-${process.pid}`);
+	try {
+		stateFolder(path.dirname(probe));
+		fs.writeFileSync(probe, "ok\n");
+		fs.rmSync(probe, { force: true });
+	} catch {
+		failed.push("the state folder cannot be written");
+	}
+	return failed;
+}
+
 /**
  * The service. `deps`: config (with `service`), token, stateDir, command ([program, ...args] that starts this package's
- * command), env, exec, now. Returns { server, handle, drain, idle, jobs }.
+ * command), env, exec, now, health (an async function that lists what a job would lack here; none means healthy) and
+ * machine (this machine's load). Returns { server, handle, drain, idle, jobs }.
  */
-export function createService({ config, token, stateDir = config.stateDir, command, env = process.env, exec = defaultExec, now = Date.now, readPoolList = async () => null }) {
+export function createService({ config, token, stateDir = config.stateDir, command, env = process.env, exec = defaultExec, now = Date.now, readPoolList = async () => null, health = null, machine = machineLoad }) {
 	const svc = config.service;
 	const providers = config.codex && config.codexPath ? ["claude", "codex"] : ["claude"];
 	const jobsDir = path.join(stateDir, "service", "jobs");
@@ -104,6 +143,22 @@ export function createService({ config, token, stateDir = config.stateDir, comma
 		if (rec && rec.state !== "done") write(id, { ...rec, state: "done", status: 200, body: { jobId: id, exitCode: 1, reason: "the job service restarted while this job ran; it was not started again" } });
 	}
 	const live = new Map(); // jobId -> { state, abort }
+	/** One more step of a job, kept in its record: what the caller reads with `?steps=1`. */
+	const step = (id, text) => {
+		const rec = read(id);
+		if (rec) write(id, { ...rec, steps: [...(rec.steps ?? []), { at: new Date(now()).toISOString(), step: text }] });
+	};
+	// The health answer is kept for a short time, so a caller that asks often starts no program each time.
+	let healthAt = null;
+	let healthFailed = [];
+	const unhealthy = async () => {
+		if (!health) return [];
+		if (healthAt === null || now() - healthAt >= HEALTH_TTL_MS) {
+			healthFailed = await health().catch((e) => [`the health check failed: ${String(e?.message ?? e).slice(0, 100)}`]);
+			healthAt = now();
+		}
+		return healthFailed;
+	};
 	let draining = false;
 	let onIdle = null;
 	const want = Buffer.from(String(token));
@@ -115,6 +170,7 @@ export function createService({ config, token, stateDir = config.stateDir, comma
 
 	async function prepare(body, id) {
 		const clone = svc.repos[body.repo];
+		step(id, `fetching branch ${body.branch} of ${body.repo}`);
 		const fetched = await git(["-C", clone, "-c", "core.hooksPath=/dev/null", "fetch", "origin", body.branch]);
 		if (fetched.code !== 0) return { error: `branch ${body.branch} could not be fetched from ${body.repo}` };
 		const dir = path.join(os.tmpdir(), `poolshark-job-${id}`);
@@ -123,6 +179,7 @@ export function createService({ config, token, stateDir = config.stateDir, comma
 		const hooks = path.join(stateDir, "service", "hooks", id);
 		stateFolder(hooks);
 		fs.writeFileSync(path.join(hooks, "pre-push"), prePushHook(body.branch), { mode: 0o700 });
+		step(id, "the checkout is ready");
 		const brief = `Push branch: ${body.branch}. This is the only branch you may push; push with \`git push origin HEAD:${body.branch}\`.\nWork path: ${dir}. Do all work there.\n\n`;
 		return { dir, hooks, brief, cleanup: () => git(["-C", clone, "worktree", "remove", "--force", dir]).then(() => fs.rmSync(hooks, { recursive: true, force: true })) };
 	}
@@ -141,6 +198,7 @@ export function createService({ config, token, stateDir = config.stateDir, comma
 			if (ac.signal.aborted) throw Object.assign(new Error("cancelled"), { plain: true });
 			live.get(id).state = "running";
 			write(id, { ...read(id), state: "running" });
+			step(id, "running");
 			const childEnv = work ? { ...env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.hooksPath", GIT_CONFIG_VALUE_0: work.hooks } : env;
 			const r = await exec(command[0], [...command.slice(1), ...runArgs(body, work?.dir)], { env: childEnv, input: `${work?.brief ?? ""}${body.prompt}`, timeoutMs: (body.timeoutMin ?? DEFAULT_TIMEOUT_MIN) * 60_000 + KILL_EXTRA_MS, signal: ac.signal });
 			let rec = null;
@@ -153,6 +211,7 @@ export function createService({ config, token, stateDir = config.stateDir, comma
 		} finally {
 			await work?.cleanup?.().catch(() => {});
 		}
+		step(id, done.exitCode === 0 ? "done" : `ended: ${String(done.reason ?? `exit ${done.exitCode}`).slice(0, 200)}`);
 		write(id, { ...read(id), state: "done", status: 200, body: done, endedAt: new Date(now()).toISOString() });
 		live.delete(id);
 		if (live.size === 0) onIdle?.();
@@ -178,7 +237,10 @@ export function createService({ config, token, stateDir = config.stateDir, comma
 
 	async function handle(req, res) {
 		const url = new URL(req.url, "http://service");
-		if (req.method === "GET" && url.pathname === "/health") return send(res, 200, { ok: true, draining, ...(providers.length > 1 ? { providers } : {}) });
+		if (req.method === "GET" && url.pathname === "/health") {
+			const failed = await unhealthy();
+			return failed.length ? send(res, 503, { ok: false, draining, failed }) : send(res, 200, { ok: true, draining, ...(providers.length > 1 ? { providers } : {}) });
+		}
 		if (!authorized(req)) return send(res, 401, { error: "the token is wrong" });
 		const version = Number(req.headers["x-protocol-version"] ?? PROTOCOL_VERSION);
 		if (version !== PROTOCOL_VERSION) return send(res, 426, { error: "this service serves protocol version 1" });
@@ -192,8 +254,9 @@ export function createService({ config, token, stateDir = config.stateDir, comma
 		if (m && req.method === "GET" && !m[2]) {
 			const rec = read(m[1]);
 			if (!rec) return send(res, 404, { error: "no such job" });
-			if (rec.state !== "done") return send(res, 202, { jobId: m[1], status: live.get(m[1])?.state ?? rec.state });
-			return send(res, rec.status, rec.body);
+			const steps = url.searchParams.get("steps") === "1" ? { steps: rec.steps ?? [] } : {};
+			if (rec.state !== "done") return send(res, 202, { jobId: m[1], status: live.get(m[1])?.state ?? rec.state, ...steps });
+			return send(res, rec.status, { ...rec.body, ...steps });
 		}
 		if (m && req.method === "POST" && m[2]) {
 			const rec = read(m[1]);
@@ -217,9 +280,13 @@ export function createService({ config, token, stateDir = config.stateDir, comma
 			if (read(body.jobId)) return send(res, 409, { seen: true, jobId: body.jobId, error: "this job id was seen before; the job is not run again" });
 			if (draining) return send(res, 503, { draining: true, error: "the service is stopping" }, { "retry-after": String(RETRY_AFTER_S) });
 			if (live.size >= svc.maxConcurrent) return send(res, 429, { error: "the service is at capacity" }, { "retry-after": String(RETRY_AFTER_S) });
+			// A machine over its own limit takes no new job; the jobs it runs go on. The job is not seen, so it may be sent again.
+			const busy = overLimit(svc, machine());
+			if (busy) return send(res, 429, { code: "machine-busy", error: busy }, { "retry-after": String(RETRY_AFTER_S) });
 			try {
 				// The exclusive create is the one place an id becomes seen: a second request with it gets 409 here.
-				writeState(file(body.jobId), `${JSON.stringify({ jobId: body.jobId, state: "queued", at: new Date(now()).toISOString() })}\n`, { exclusive: true });
+				const at = new Date(now()).toISOString();
+				writeState(file(body.jobId), `${JSON.stringify({ jobId: body.jobId, state: "queued", at, steps: [{ at, step: "queued" }] })}\n`, { exclusive: true });
 			} catch {
 				return send(res, 409, { seen: true, jobId: body.jobId, error: "this job id was seen before; the job is not run again" });
 			}
@@ -241,7 +308,7 @@ export function createService({ config, token, stateDir = config.stateDir, comma
 }
 
 /** `serve`: listen until the signal aborts, then drain and close. Resolves with the exit code. */
-export async function serve({ config, token, command, signal, stderr, env, exec, readPoolList }) {
+export async function serve({ config, token, command, signal, stderr, env, exec, readPoolList, health = () => machineHealth({ config, env, exec }) }) {
 	if (!config.service) {
 		stderr(`[${config.name}] serve needs a "service" block in the config (port and tokenField)\n`);
 		return 2;
@@ -250,7 +317,7 @@ export async function serve({ config, token, command, signal, stderr, env, exec,
 		stderr(`[${config.name}] the service token ${config.service.tokenField} could not be read\n`);
 		return 1;
 	}
-	const s = createService({ config, token, command, env, exec, readPoolList });
+	const s = createService({ config, token, command, env, exec, readPoolList, health });
 	await new Promise((resolve, reject) => {
 		s.server.once("error", reject);
 		s.server.listen(config.service.port, config.service.host, resolve);
