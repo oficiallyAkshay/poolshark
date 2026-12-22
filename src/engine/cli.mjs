@@ -20,7 +20,7 @@ import { autoTextOnly, isTextJob } from "./planner.mjs";
 import { batchRoom } from "./room.mjs";
 import { appendRun, buildRecord, DEFAULT_MODE, gatherPlan, isRunCaller, jobModel, poolUsePerJob, resultFailure, runJob } from "./router.mjs";
 import { cancelRepoJob, prepareRepoJob, pushRepoJob } from "./repo-job.mjs";
-import { checkRepoBranch, JOB_ID_RE, jobAction, otherBranchPushRefusal, pollJob, REMOTE_MAX_TIMEOUT_MINUTES, remoteFor, remoteRepoRefusal } from "./remote.mjs";
+import { checkRepoBranch, JOB_ID_RE, jobAction, locateJob, otherBranchPushRefusal, pollJob, REMOTE_MAX_TIMEOUT_MINUTES, remoteFor, remoteRepoRefusal } from "./remote.mjs";
 import { EXIT, helpText, loadConfig, NO_LANE_REASONS } from "./settings.mjs";
 import { selfTest, selfTestLine } from "./selftest.mjs";
 import { serve } from "../service/index.mjs";
@@ -64,6 +64,8 @@ export function readStdin(stream, { optional = false, waitMs = STDIN_OPTIONAL_WA
 
 /** The account list as the account-switch tool prints it, read with a key-free environment; null when unreadable. */
 export async function readPoolList({ config, exec, env }) {
+	// A machine with its own login (a container) has one account; the login's own limit answers if it is full.
+	if (config.ownLogin) return { activeAccountNumber: 1, accounts: [{ number: 1, active: true, usageStatus: "ok", usageAgeSeconds: 0, usage: { fiveHour: { pct: 0 }, sevenDay: { pct: 0 } } }] };
 	if (!config.cswapPath) return null;
 	const r = await exec(config.cswapPath, ["list", "--json"], { env: childEnv(config, env), timeoutMs: POOL_LIST_TIMEOUT_MS });
 	if (r.code !== 0) return null;
@@ -381,7 +383,7 @@ function collectRecord({ lane, account, v, exitCode, deps }) {
 async function serviceOrUsage(jobId, ctx) {
 	const remote = ctx.config.remote ? await remoteFor({ config: ctx.config, keyWalk: ctx.keyWalk }) : null;
 	if (!remote) return { code: ctx.usage(`job ${jobId} is on the job service, which this machine is not set up to reach`) };
-	return { remote };
+	return { remote: await locateJob({ fetch: ctx.fetch, signal: ctx.deps.signal }, remote, jobId) };
 }
 
 /** `collect <job-id>`: read a detached job from the job service. */
