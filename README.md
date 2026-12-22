@@ -61,7 +61,7 @@ A first job, such as `poolshark run --kind judgment -- "<prompt>"`, then ends wi
 
 Pool Shark installs its own fixes and features by itself (`updates: "auto"`, the default): `tick` checks npm, and `poolshark update` does it now. To opt out, set `"updates": "off"` in the settings file, or name a version (`"updates": "1.4.2"`) to stay on it. A major version is never installed by itself: `status` shows a notice. `poolshark update --back` goes back to the version before. A copy run from a git checkout or a read-only folder is never changed.
 
-To remove it, run `poolshark gh remove` if you put the gh wrapper in place, then `npm uninstall poolshark`. The state folder stays until you delete it.
+To remove it, run `poolshark gh remove` if you put the gh wrapper in place, then uninstall the package with npm. The state folder stays until you delete it.
 
 `run` sends the job to the first tier of its column that has room and prints the answer. `poolshark help` lists every command, and [docs/contract.md](docs/contract.md) states what each one does.
 
