@@ -62,6 +62,30 @@ test("keys --json prints {until} or null", async () => {
 	assert.equal(await main(["keys", "--all"], { config, deps: deps(), io: bad.io }), EXIT.USAGE);
 });
 
+test("keys with no credit key says so and names how keys are found; --json prints a keys count of 0", async () => {
+	const config = testConfig();
+	const none = (over = {}) => deps({ vault: fakeVault({ names: [], values: { [BROWSER]: "br" } }), fetch: fakeFetch(() => json(200, {})), ...over });
+	const words = capture();
+	assert.equal(await main(["keys"], { config, deps: none(), io: words.io }), EXIT.OK);
+	assert.equal(words.stdout, `no credit key found: credit keys are environment names that match ${config.keyPattern.source}\n`);
+	const out = capture();
+	assert.equal(await main(["keys", "--json"], { config, deps: none(), io: out.io }), EXIT.OK);
+	assert.deepEqual(JSON.parse(out.stdout), { keys: 0 });
+});
+
+test("a usage error on a known command prints the error and only that command's usage line", async () => {
+	const config = testConfig({ help: "usage: lanes run --kind <kind>\n       lanes keys [--json]\n       lanes collect <id> | wait <id>\n       lanes help\nexit codes: 0 done" });
+	const bad = capture();
+	assert.equal(await main(["keys", "--all"], { config, deps: deps(), io: bad.io }), EXIT.USAGE);
+	assert.equal(bad.stderr, "[lanes] unknown argument --all\nusage: lanes keys [--json]\n");
+	const wait = capture();
+	assert.equal(await main(["wait"], { config, deps: deps(), io: wait.io }), EXIT.USAGE);
+	assert.equal(wait.stderr, "[lanes] wait needs a job id (12 hex characters)\nusage: lanes collect <id> | wait <id>\n");
+	const odd = capture();
+	assert.equal(await main(["fly"], { config, deps: deps(), io: odd.io }), EXIT.USAGE);
+	assert.match(odd.stderr, /exit codes: 0 done/);
+});
+
 function fakeProc({ argv, stdin = "", env = {} }) {
 	const proc = new EventEmitter();
 	proc.argv = ["node", "bin", ...argv];

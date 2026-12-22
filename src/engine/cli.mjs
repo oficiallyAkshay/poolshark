@@ -102,8 +102,9 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 	// Every stderr line is scrubbed of the key values this call walked and of any credential shape.
 	const io = { ...rawIo, stderr: (text) => rawIo.stderr(redactLine(text, keyWalk.seenValues?.() ?? [])) };
 	const fetch = deps.fetch ?? globalThis.fetch;
+	// A usage error on a known command shows that command's usage line; with no known command, the whole help.
 	const usage = (why) => {
-		io.stderr(`[${config.name}] ${why}\n${helpText(config)}\n`);
+		io.stderr(`[${config.name}] ${why}\n${usageLine(config, command) ?? helpText(config)}\n`);
 		return EXIT.USAGE;
 	};
 	if (command === undefined) return usage("a command is needed");
@@ -120,7 +121,12 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 	if (command === "keys") {
 		const stray = rest.find((a) => a !== "--json");
 		if (stray !== undefined) return usage(`unknown argument ${stray}`);
-		const answer = allSpent(await probeAll({ config, keyWalk, fetch, now: deps.now }));
+		const probed = await probeAll({ config, keyWalk, fetch, now: deps.now });
+		if (probed.keys.length === 0) {
+			await io.stdout(rest.includes("--json") ? `${JSON.stringify({ keys: 0 })}\n` : `no credit key found: credit keys are environment names that match ${config.keyPattern.source}\n`);
+			return EXIT.OK;
+		}
+		const answer = allSpent(probed);
 		await io.stdout(rest.includes("--json") ? `${JSON.stringify(answer)}\n` : `${answer === null ? "not every key is spent" : `every key is spent${answer.until ? ` until ${answer.until}` : ""}`}\n`);
 		return EXIT.OK;
 	}
@@ -155,6 +161,15 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 	}
 	if (command === "collect") return collectCommand(rest, { config, deps, io, keyWalk, fetch, usage });
 	return usage(`unknown command ${command}`);
+}
+
+/** The help line for one command, with "usage: " in front; null when no line names it. */
+export function usageLine(config, command) {
+	if (!command || command.startsWith("-")) return null;
+	const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	const re = new RegExp(`(?:${esc(config.name)}(?: \\[[^\\]]*\\])*|\\|) ${esc(command)}(?: |$)`);
+	const line = helpText(config).split("\n").find((l) => re.test(l));
+	return line ? `usage: ${line.replace(/^(usage:)?\s*/, "")}` : null;
 }
 
 /** The edges the router and status share. */
