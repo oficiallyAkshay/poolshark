@@ -105,7 +105,12 @@ export async function remoteFor(d) {
 const headers = (remote, json = false) => ({ authorization: `Bearer ${remote.token}`, "x-protocol-version": String(PROTOCOL_VERSION), ...(json ? { "content-type": "application/json" } : {}) });
 /** A request's signal: the poll timeout, ended at once by the caller's stop (SIGTERM) when there is one. */
 const requestSignal = (d) => (d.signal ? AbortSignal.any([d.signal, AbortSignal.timeout(POLL_TIMEOUT_MS)]) : AbortSignal.timeout(POLL_TIMEOUT_MS));
-const short = (e) => String(e?.cause?.code ?? e?.code ?? e?.name ?? "network error");
+/** A request error in one word: the system code (ECONNREFUSED), else the error's name; a stop is "stopped". A DOMException's numeric code is never shown. */
+const short = (e) => {
+	if (e?.name === "AbortError") return "stopped";
+	const code = e?.cause?.code ?? e?.code;
+	return String(typeof code === "string" ? code : (e?.name ?? "network error"));
+};
 
 /** True for the service's refusal of a repository it does not hold (an older service names it only in its words). */
 const repoNotListed = (status, json) => status === 422 && (json?.code === "repo-not-listed" || /^repo must be one of /.test(String(json?.error ?? "")));
