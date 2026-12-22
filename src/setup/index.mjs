@@ -1,5 +1,5 @@
 /**
- * src/setup/index.mjs: a private setup, loaded from a folder the user names (docs/contract.md, section 3.2).
+ * src/setup/index.mjs: a private setup, loaded from a folder the user names (docs/contract.md, section 3.5).
  *
  * The folder is `--setup <dir>` (before any command), else $POOLSHARK_SETUP. It holds the settings file `config.json`
  * (sources, columns, the secrets adapter and every other setting) and the plug-in modules that file names:

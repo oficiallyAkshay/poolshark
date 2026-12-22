@@ -139,6 +139,33 @@ poolshark run --kind mechanical --provider openai -- "Give this change a one-lin
 - Each OpenAI job writes one event line with `"type": "provider"`, the provider, the key's name and how the job asked.
 - Codex jobs stay on your Codex logins. Add `"codexJobs": true` to the source to let a Codex job run on these keys after every login: the `codex` program then gets one key as `CODEX_API_KEY`.
 
+## A private setup
+
+Your accounts, hosts, guard and rules can live in a folder of your own, outside this package. Name the folder with `--setup <dir>` before the command, or with `$POOLSHARK_SETUP`. No file of poolshark changes.
+
+```
+my-setup/
+  config.json     the settings file above, plus a "plugins" block
+  vault.mjs       export const secrets = { get(name), list() }
+  logins.mjs      export const accounts = async () => [ ...logins ]
+  guard.mjs       export const callerGuard = (job, context) => null
+  hooks.mjs       export const hooks = { request, warning, failedJob }
+```
+
+```json
+{ "plugins": { "secrets": "vault.mjs", "accounts": "logins.mjs", "callerGuard": "guard.mjs", "hooks": "hooks.mjs" } }
+```
+
+- `config.json` holds `sources`, `columns`, `kindColumns`, `secrets` and every other setting. `--config` or `$POOLSHARK_CONFIG` still names another file.
+- `secrets` is read before the environment and the keychain. `list()` adds key names that no environment value holds.
+- `accounts` returns the logins list, in place of `accountsCommand`.
+- `callerGuard` answers `null`, `{ refused: "<why>" }` (exit 10, before any lane) or `{ board: true }`.
+- `hooks` gets one event object for a request (`run`), a warning (`tick`) and a failed job. No event holds the prompt. A hook that throws, or takes more than 5 seconds, is named on stderr and stops nothing.
+- A plug-in with a fault is named, as `plug-in <point> (<file>): <why>`, and stops only what needs it: a `secrets` fault every command that reads a secret, a `callerGuard` fault `run` and `serve`, an `accounts` fault only the reset rules.
+- poolshark never runs a plug-in from a folder or a file that another user can write to, or from outside the setup folder. Make them yours alone: `chmod -R go-w my-setup`.
+
+`test/fixtures/private-setup` is a made-up setup that uses every point.
+
 ## Two machines
 
 One machine can run jobs for another. On the machine that serves, add `"service": { "port": 8000, "tokenField": "POOLSHARK_SERVICE_TOKEN" }` and run `poolshark serve`. On the other, set `"role": "dev"` and `"remote": { "url": "http://serving-host:8000", "tokenField": "POOLSHARK_SERVICE_TOKEN" }`. Each job carries an id that the caller makes (`run --job-id`, else one is made), and the service never runs an id twice. A job runs on the calling machine only when the service never took it. Callers named in `localOnlyCallers` always run on their own machine. `docs/duties.md` lists each duty a caller can count on. With no `remote` block, `run --repo --branch` and `cancel` work as a job runner on this machine: [docs/job-runner.md](docs/job-runner.md) gives the contract and a settings example. A job that asked for Codex goes to the service only when the service's own config holds Codex logins; it runs there on Codex. The service and its client ship in the package; a stopped `run` ends its open request to the service at once.
@@ -152,6 +179,8 @@ When no lane takes a job, the `lane=none` line names the cause with one code: `u
 ## Security and limits
 
 poolshark needs your own API keys and Claude logins, read through the environment, the macOS keychain or 1Password, and sends each only to the service it belongs to. A Codex login stays in its own folder: poolshark hands the folder to the `codex` program and never reads the login file. An OpenAI key goes only to `api.openai.com`, and only for a job that asked for it.
+
+This repository holds no private text. `scripts/leak-scan.mjs` runs on every pull request, on the tracked files and on the packed file, and fails on a home path, a private host name, a private network or mail address, and a key. Add your own words with `POOLSHARK_PRIVATE_WORDS` (a comma list); that list stays with you.
 
 - ❌ proxies requests for other people
 - ❌ signs in to a Console page

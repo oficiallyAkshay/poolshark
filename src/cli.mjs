@@ -22,7 +22,7 @@
  *
  * A private setup lives in its own folder: `--setup <dir>` (before any command), else $POOLSHARK_SETUP. Its `config.json`
  * is the settings file, and that file's `plugins` block names the modules that fill the plug-in points (secrets, accounts,
- * callerGuard, hooks; src/setup/index.mjs, docs/contract.md section 3.2).
+ * callerGuard, hooks; src/setup/index.mjs, docs/contract.md section 3.5).
  *
  * Commands here: tick, credit, resets, lend, report, gh. Every other command is the engine's.
  * Importing this file runs nothing (the engine self-test imports every source file); only running it as the command does.
@@ -82,8 +82,8 @@ const adapterNames = (adapter) => {
 };
 // What a plug-in fault stops: the secrets plug-in every command that reads a secret, the caller guard every command that runs a job.
 const NO_SECRETS = new Set(["credit", "resets", "gh"]);
-const GUARDED = new Set(["run", "api", "serve"]);
-const HOOKED = new Set(["run", "api", "serve", "tick"]);
+const GUARDED = new Set(["run", "serve"]);
+const HOOKED = new Set(["run", "tick"]);
 
 const runProgram = (file) =>
 	new Promise((resolve, reject) => {
