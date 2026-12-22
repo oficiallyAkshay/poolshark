@@ -244,6 +244,25 @@ test("credit with no reading yet exits 0 and says so, as text and as JSON (C-EXI
 	assert.deepEqual(JSON.parse(asJson.out), { at: null, orgs: [], note: "no credit reading yet" });
 });
 
+test("tick deletes an old done or unreadable batch intent; a dry run and status keep them", async () => {
+	const dir = setup({});
+	const env = { POOLSHARK_STATE_DIR: dir };
+	const intents = path.join(dir, "batch-intents");
+	fs.mkdirSync(intents, { recursive: true });
+	const aged = (Date.now() - 25 * HOUR) / 1000;
+	for (const [name, text] of [["mac-a-done.json", JSON.stringify({ id: "mac-a-done", state: "done" })], ["mac-a-empty.json", ""], ["mac-a-open.json", JSON.stringify({ id: "mac-a-open", state: "open" })]]) {
+		fs.writeFileSync(path.join(intents, name), text);
+		fs.utimesSync(path.join(intents, name), aged, aged);
+	}
+	const all = fs.readdirSync(intents).sort();
+	assert.equal(await run(fakeProc(["status", "--json", "--pool-only"], env), { env }), 0);
+	assert.deepEqual(fs.readdirSync(intents).sort(), all, "status deletes nothing");
+	assert.equal(await run(fakeProc(["tick", "--dry-run"], env), { env }), 0);
+	assert.deepEqual(fs.readdirSync(intents).sort(), all, "a dry run deletes nothing");
+	assert.equal(await run(fakeProc(["tick"], env), { env }), 0);
+	assert.deepEqual(fs.readdirSync(intents), ["mac-a-open.json"]);
+});
+
 test("tick exits 0 with a failing accounts program, names the fault in warnings, writes last-tick.json and a warning event (C-EXIT-1, C-EVT-4)", async () => {
 	const dir = setup({ sources: { a: accountsSource } });
 	const env = { POOLSHARK_STATE_DIR: dir };

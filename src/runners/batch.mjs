@@ -11,7 +11,8 @@
  * names. While a candidate is in progress it stays pending; an ended candidate whose result has our custom_id is
  * adopted only when it succeeded; an errored, canceled or expired one (not billed) is resubmitted once after the
  * window. With no candidate it resubmits only once the window's end has passed. A list error keeps it pending.
- * A finished result is kept under the intent id for 24 hours, so the caller's next run reads it without a send. A done or failed intent older than that is deleted by the next listIntents.
+ * A finished result is kept under the intent id for 24 hours, so the caller's next run reads it without a send. `tick` calls
+ * pruneIntents, which deletes a done or failed intent, or a file that does not parse, last written more than that ago.
  * Intents older than 48 hours (past batch expiry) are settled by `collect`: their result, or a failed mark with a reason.
  */
 import { createHash } from "node:crypto";
@@ -50,8 +51,8 @@ const writeIntent = async (config, intent) => writeState(intentFile(config, inte
 
 const dropIntent = (config, id) => fs.unlink(intentFile(config, id)).catch(() => {});
 
-/** Every intent on this Mac. A done or failed intent last written more than DONE_KEEP_MS ago is deleted, not listed. */
-export async function listIntents(config, now = Date.now()) {
+/** Every intent on this Mac that parses. Reads only; pruneIntents deletes. */
+export async function listIntents(config) {
 	let names = [];
 	try {
 		names = await fs.readdir(intentsDir(config));
@@ -60,19 +61,34 @@ export async function listIntents(config, now = Date.now()) {
 	}
 	const out = [];
 	for (const n of names.filter((f) => f.endsWith(".json"))) {
-		const id = n.slice(0, -5);
-		const i = await readIntent(config, id);
-		if (!i) continue;
-		if (i.state === "done" || i.state === "failed") {
-			const written = await fs.stat(intentFile(config, id)).then((st) => st.mtimeMs, () => now);
-			if (now - written > DONE_KEEP_MS) {
-				await dropIntent(config, id);
-				continue;
-			}
-		}
-		out.push(i);
+		const i = await readIntent(config, n.slice(0, -5));
+		if (i) out.push(i);
 	}
 	return out;
+}
+
+/**
+ * Delete each intent file last written more than DONE_KEEP_MS ago that is done, failed, or does not parse (a malformed or
+ * empty file). An open intent is kept: collect settles it. Returns the number deleted.
+ */
+export async function pruneIntents(config, now = Date.now()) {
+	let names = [];
+	try {
+		names = await fs.readdir(intentsDir(config));
+	} catch {
+		return 0;
+	}
+	let dropped = 0;
+	for (const n of names.filter((f) => f.endsWith(".json"))) {
+		const id = n.slice(0, -5);
+		const written = await fs.stat(intentFile(config, id)).then((st) => st.mtimeMs, () => now);
+		if (now - written <= DONE_KEEP_MS) continue;
+		const i = await readIntent(config, id);
+		if (i && typeof i === "object" && i.state !== "done" && i.state !== "failed") continue;
+		await dropIntent(config, id);
+		dropped++;
+	}
+	return dropped;
 }
 
 /** The context the batch calls share. */
