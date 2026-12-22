@@ -21,8 +21,8 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 |---|---|---|
 | `run` | Routes one job through its column and runs it | the answer; with `--json`, one pretty JSON run record plus `result` and `reason` |
 | `api` | One versioned envelope on stdin to the fixed origin (section 5) | one JSON header line, then the reply body unchanged |
-| `status` | Reads state; never claims, never spends | text, or the status JSON with `--json` (section 4) |
-| `tick [--json] [--dry-run]` | Evaluates reset rule 2, the grant readings and the expiry warnings; run every 15 minutes. `--dry-run` claims nothing and writes no event, also when claims are off | one JSON line `{at, claimed:[...], warnings:[...], readings:[...]}` with `--json`, plus `planned:[{account, grant, rule}]` (the resets it would claim) with `--dry-run`; else text |
+| `status` | Reads state; never claims, never spends, never deletes | text, or the status JSON with `--json` (section 4) |
+| `tick [--json] [--dry-run]` | Evaluates reset rule 2, the grant readings and the expiry warnings, and deletes each batch intent file last written over 24 hours ago that is done, failed or does not parse; run every 15 minutes. `--dry-run` claims nothing, deletes nothing and writes no event, also when claims are off | one JSON line `{at, claimed:[...], warnings:[...], readings:[...]}` with `--json`, plus `planned:[{account, grant, rule}]` (the resets it would claim) with `--dry-run`; else text |
 | `lend <column>` | Lend-a-key: returns one lease (section 6) | one JSON line |
 | `report <lease>` | Sends the budget a caller read (section 6) | none; exit code only |
 | `resets` | `list [--json]`; `claim <account> [--grant <id>] [--json]` (by hand) | text or JSON |

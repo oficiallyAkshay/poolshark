@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { batchHash, collectIntent, collectOldBatch, DONE_KEEP_MS, intentId, listIntents, readIntent, runBatch, SETTLE_AFTER_MS, WINDOW_MS } from "../../src/runners/batch.mjs";
+import { batchHash, collectIntent, collectOldBatch, DONE_KEEP_MS, intentId, listIntents, pruneIntents, readIntent, runBatch, SETTLE_AFTER_MS, WINDOW_MS } from "../../src/runners/batch.mjs";
 import { createKeyWalk } from "../../src/engine/keys.mjs";
 import { runJob } from "../../src/engine/router.mjs";
 import { EXIT } from "../../src/engine/settings.mjs";
@@ -357,14 +357,14 @@ test("a run waits for its batch up to the batch timeout, and no intents folder l
 	assert.ok(s.api.fetch.calls.filter((c) => /batches\/msgbatch_1$/.test(c.url)).length >= 2);
 });
 
-test("listIntents deletes a done or failed intent older than DONE_KEEP_MS and keeps the rest", async () => {
+test("pruneIntents deletes a done, failed, malformed or empty intent file older than DONE_KEEP_MS; listIntents deletes nothing", async () => {
 	const { config } = setup();
 	const dir = path.join(config.stateDir, "batch-intents");
 	fs.mkdirSync(dir, { recursive: true });
 	const old = (Date.now() - DONE_KEEP_MS - 60_000) / 1000;
-	const put = (id, state, aged) => {
+	const put = (id, state, aged, text = JSON.stringify({ v: 1, id, state, at: T0, doneAt: T0 })) => {
 		const file = path.join(dir, `${id}.json`);
-		fs.writeFileSync(file, JSON.stringify({ v: 1, id, state, at: T0, doneAt: T0 }));
+		fs.writeFileSync(file, text);
 		if (aged) fs.utimesSync(file, old, old);
 	};
 	put("mac-one-old-done", "done", true);
@@ -372,7 +372,14 @@ test("listIntents deletes a done or failed intent older than DONE_KEEP_MS and ke
 	put("mac-one-old-open", "open", true);
 	put("mac-one-new-done", "done", false);
 	put("mac-one-new-failed", "failed", false);
-	const kept = (await listIntents(config)).map((i) => i.id).sort();
-	assert.deepEqual(kept, ["mac-one-new-done", "mac-one-new-failed", "mac-one-old-open"]);
-	assert.deepEqual(fs.readdirSync(dir).sort(), ["mac-one-new-done.json", "mac-one-new-failed.json", "mac-one-old-open.json"]);
+	put("mac-one-old-broken", null, true, "{not json");
+	put("mac-one-old-empty", null, true, "");
+	put("mac-one-new-broken", null, false, "{not json");
+	const all = fs.readdirSync(dir).sort();
+	assert.equal((await listIntents(config)).length, 5, "the unreadable files are not listed");
+	assert.deepEqual(fs.readdirSync(dir).sort(), all, "listing deletes nothing");
+	assert.equal(await pruneIntents(config), 4);
+	assert.deepEqual(fs.readdirSync(dir).sort(), ["mac-one-new-broken.json", "mac-one-new-done.json", "mac-one-new-failed.json", "mac-one-old-open.json"]);
+	const { config: empty } = setup();
+	assert.equal(await pruneIntents(empty), 0, "no intents folder prunes nothing");
 });

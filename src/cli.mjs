@@ -28,6 +28,7 @@ import { entry, usageLine, wantsHelp } from "./engine/cli.mjs";
 import { EXIT, loadConfig } from "./engine/settings.mjs";
 import { tick as creditTick } from "./credit/index.mjs";
 import { readBusy, readRefusals } from "./engine/marks.mjs";
+import { pruneIntents } from "./runners/batch.mjs";
 import { writeState } from "./engine/state-file.mjs";
 import { appendEvent as appendResetEvent, claimColumnDry, claimReset, listText, makeContext, readRows, resetsRows, tick as resetsTick } from "./resets/index.mjs";
 import { chainSecrets, createEnvSecrets, createKeychainSecrets } from "./secret-adapters/index.mjs";
@@ -277,6 +278,8 @@ export async function run(proc = process, deps = {}) {
 					result.warnings.push(...r.warnings);
 				}
 			}
+			// A dry run deletes nothing: old batch intents go on the next real tick.
+			if (!dryRun) await pruneIntents(raw, now());
 			// A warning is also an event line (C-EVT-4); a dry run writes no event.
 			if (!dryRun) for (const w of result.warnings) appendResetEvent(raw.eventsDir, { at: result.at, type: "warning", kind: w.kind, detail: w.detail });
 			writeState(path.join(stateDir, "last-tick.json"), `${JSON.stringify({ at: result.at })}\n`);
