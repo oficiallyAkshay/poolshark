@@ -59,18 +59,22 @@ function world({ pct = 1 } = {}) {
 		return path.join(root, name);
 	};
 	const claudePath = write("claude", AGENT);
+	// A git that holds each clone until the test lets it go (FAKE_HOLD set), so a test can act while the clone runs.
+	const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+	fs.mkdirSync(path.join(root, "bin"));
+	write("bin/git", `#!/bin/sh\ncase " $* " in *" clone "*) if [ -n "$FAKE_HOLD" ]; then : > "$FAKE_HOLD.started"; while [ ! -f "$FAKE_HOLD.go" ]; do sleep 0.05; done; fi;; esac\nexec "${realGit}" "$@"\n`);
 	const cswapPath = write("cswap", `#!/bin/sh\necho '${pool(pct)}'\n`);
 	const state = path.join(root, "state");
 	fs.writeFileSync(path.join(root, "config.json"), JSON.stringify({ secrets: { adapter: "env" }, claudePath, cswapPath, stateDir: state }));
 	const home = path.join(root, "home");
 	fs.mkdirSync(home);
-	const env = (agent) => ({ PATH: process.env.PATH, HOME: home, TMPDIR: root, POOLSHARK_CONFIG: path.join(root, "config.json"), FAKE_AGENT: agent, FAKE_LOG: path.join(root, "log"), FAKE_PIDS: path.join(root, "pids"), ...ident });
+	const env = (agent, extra = {}) => ({ PATH: `${path.join(root, "bin")}:${process.env.PATH}`, ...extra, HOME: home, TMPDIR: root, POOLSHARK_CONFIG: path.join(root, "config.json"), FAKE_AGENT: agent, FAKE_LOG: path.join(root, "log"), FAKE_PIDS: path.join(root, "pids"), ...ident });
 	return { root, origin, clone, state, env, said: () => (fs.existsSync(path.join(root, "log")) ? fs.readFileSync(path.join(root, "log"), "utf8") : "") };
 }
 
 /** Start the command; `done` resolves with { code, out, err }. */
-function start(w, args, { agent = "ok", cwd = w.clone, input = "do the work" } = {}) {
-	const child = spawn(process.execPath, [CLI, ...args], { cwd, env: w.env(agent), stdio: ["pipe", "pipe", "pipe"] });
+function start(w, args, { agent = "ok", cwd = w.clone, input = "do the work", extra } = {}) {
+	const child = spawn(process.execPath, [CLI, ...args], { cwd, env: w.env(agent, extra), stdio: ["pipe", "pipe", "pipe"] });
 	let out = "";
 	let err = "";
 	child.stdout.on("data", (d) => (out += d));
@@ -169,4 +173,19 @@ test("cancel: a running job's id ends its process group, and cancel exits 0", as
 	assert.ok(await until(() => !alive(agent) && !alive(grandchild)), "the agent and its child are gone");
 	const again = await start(w, ["cancel", id]).done;
 	assert.equal(again.code, 2, "a job that is gone is not on this machine any more, and no job service is set");
+});
+
+test("cancel while the clone runs: the job line comes before the clone, and the cancelled job runs no agent", async () => {
+	const w = world();
+	const hold = path.join(w.root, "hold");
+	const job = start(w, jobArgs(), { extra: { FAKE_HOLD: hold } });
+	assert.ok(await until(() => ID_LINE.test(job.err())), `the job line is printed while the clone is held: ${job.err()}`);
+	assert.ok(await until(() => fs.existsSync(`${hold}.started`)), "the clone has started");
+	const c = await start(w, ["cancel", ID_LINE.exec(job.err())[1]]).done;
+	assert.equal(c.code, 0, c.err);
+	fs.writeFileSync(`${hold}.go`, "");
+	const r = await job.done;
+	assert.notEqual(r.code, 0, "the cancelled job does not end as done");
+	assert.doesNotMatch(w.said(), /cwd /, "no agent ran");
+	assert.equal(git(w.origin, "rev-parse", BRANCH), git(w.clone, "rev-parse", "HEAD"), "the branch did not move");
 });

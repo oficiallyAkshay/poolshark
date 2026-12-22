@@ -284,10 +284,10 @@ async function runCommand(rest, { config, deps, io, env, keyWalk, fetch, usage }
  * lane with room, as a folder job. Commits it did not push are pushed to its branch after an ok run.
  */
 async function localRepoJob(job, d, { config, args, io, cwd, usage }) {
-	const work = await prepareRepoJob(job, d, { cwd });
+	const announce = (id) => io.stderr(`[${config.name}] job ${id} is running on this machine in a fresh checkout of ${job.branch}\n`);
+	const work = await prepareRepoJob(job, d, { cwd, announce });
 	if (work.usage) return usage(work.usage);
 	try {
-		io.stderr(`[${config.name}] job ${work.id} is running on this machine in a fresh checkout of ${job.branch}\n`);
 		const { repo, branch, jobId, ...rest } = job;
 		const res = await runJob({ ...rest, cwd: work.dir, prompt: `${work.brief}${job.prompt}` }, { ...d, env: work.env });
 		if (res.exitCode === EXIT.OK) {
