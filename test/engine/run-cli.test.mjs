@@ -190,7 +190,7 @@ test("each exit code has its own stderr line", async () => {
 	const spent = fakeFetch(() => apiError(402, "billing_error", "credit balance is too low"));
 	const noLane = setup({ fetch: spent, poolList: null });
 	assert.equal(await noLane.run(["run", "--kind", "mechanical", "--json", "--", "p"]), EXIT.NO_LANE);
-	assert.equal(noLane.out.stderr, "[lanes] lane=none reason=accounts-full every account and key is at its limit (pool: account list unavailable; credit credit: unavailable (credit: every key is spent))\n");
+	assert.equal(noLane.out.stderr, "[lanes] lane=none reason=accounts-full no account, login or key here can take this job (pool: account list unavailable; credit credit: unavailable (credit: every key is spent))\n");
 	assert.equal(JSON.parse(noLane.out.stdout).result, null);
 	const failed = setup({ exec: async () => ({ code: 1, stdout: "", stderr: "broke" }) });
 	assert.equal(await failed.run(["run", "--kind", "judgment", "--", "p"]), EXIT.FAILED);

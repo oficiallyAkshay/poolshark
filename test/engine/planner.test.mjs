@@ -106,7 +106,8 @@ test("a full active login runs the job on another account with room", () => {
 	const full = pool(1, acct(1, 99, 50), acct(2, 10, 60), acct(3, 0, 5));
 	assert.deepEqual(plan({ kind: "judgment" }, { poolList: full }).steps, [{ lane: "pool", account: 3, switch: true }]);
 	assert.equal(plan({ kind: "judgment" }, { poolList: pool(1, acct(1, 99, 99)) }).skipped.at(-1), "pool: no account has room");
-	assert.equal(plan({ kind: "judgment" }, { poolList: null }).skipped.at(-1), "pool: account list unavailable");
+	assert.equal(plan({ kind: "judgment" }, { poolList: null, config: { ...config, cswapPath: "/bin/cswap" } }).skipped.at(-1), "pool: account list unavailable");
+	assert.equal(plan({ kind: "judgment" }, { poolList: null }).skipped.at(-1), "pool: no logins are set up: the config names no cswapPath", "a clean machine says nothing is set up, not that a limit is reached");
 });
 
 test("the room rule", () => {

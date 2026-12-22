@@ -120,7 +120,7 @@ export function planLanes({ config, job, keys, batchKeys, agentKeys, agentState,
 		if (kind === "credit-keys") creditTier({ config, job, keys, batchKeys, agentKeys, agentState, steps, skipped });
 		else if (kind === "lend") skipped.push(`column ${column} lends keys: use poolshark lend ${column}`);
 		else if (job.creditOnly) continue;
-		else if (kind === "pool") poolDry = poolTier({ job, poolList, remote, remoteBlock, steps, skipped });
+		else if (kind === "pool") poolDry = poolTier({ config, job, poolList, remote, remoteBlock, steps, skipped });
 		// The reset tier acts only when the pool was read and had no room; it claims one reset, then the router retries the pool.
 		else if (poolDry && resetReady) steps.push({ lane: "reset", account: "claim" });
 	}
@@ -182,8 +182,12 @@ function creditTier({ config, job, keys, batchKeys, agentKeys, agentState, steps
 	}
 }
 
+/** A machine with no account-switch tool and no login of its own has no logins to read. */
+export const NO_LOGINS = "no logins are set up: the config names no cswapPath";
+export const noLogins = (config) => !config?.cswapPath && !config?.ownLogin;
+
 /** The pool tier: the remote or pool step. Returns true when the pool was read and no account has room. */
-function poolTier({ job, poolList, remote, remoteBlock, steps, skipped }) {
+function poolTier({ config, job, poolList, remote, remoteBlock, steps, skipped }) {
 	if (remote) {
 		if (remoteBlock) skipped.unshift(`remote: ${remoteBlock}`);
 		else steps.push({ lane: "remote", account: "service" });
@@ -193,7 +197,7 @@ function poolTier({ job, poolList, remote, remoteBlock, steps, skipped }) {
 		return false;
 	}
 	if (!poolList) {
-		skipped.push("pool: account list unavailable");
+		skipped.push(noLogins(config) ? `pool: ${NO_LOGINS}` : "pool: account list unavailable");
 		return false;
 	}
 	const pick = pickPoolAccount(poolList);

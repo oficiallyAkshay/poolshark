@@ -11,6 +11,7 @@
  * only: the three service checks pass as not needed. A failed check names its cause with a code of NO_LANE_REASONS.
  */
 import { PROTOCOL_VERSION, serviceHealth } from "./remote.mjs";
+import { NO_LOGINS, noLogins } from "./planner.mjs";
 import { roomOf } from "./room.mjs";
 import { NO_LANE_REASONS } from "./settings.mjs";
 
@@ -65,7 +66,8 @@ export async function doctor(d, { repo } = {}) {
 	if (!target) {
 		const none = "no job service is set up; jobs run on this machine";
 		checks.push(pass("service", none), pass("token", none), repo ? fail("repos", "repo-not-listed", `no job service holds repository ${repo}`) : pass("repos", none));
-		checks.push(accountsRow(await d.readPoolList().catch(() => null), "on this machine"));
+		const list = await d.readPoolList().catch(() => null);
+		checks.push(!list && noLogins(d.config) ? fail("accounts", "accounts-full", NO_LOGINS) : accountsRow(list, "on this machine"));
 		return { ok: checks.every((c) => c.ok), checks };
 	}
 	const health = await serviceHealth(target.url, d.fetch, d.signal);
