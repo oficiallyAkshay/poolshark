@@ -65,16 +65,30 @@ function ownWords(prompt) {
 	return lines.join("\n").replace(QUOTED_RE, (span) => (GIT_PUSH_RE.test(span) ? "" : span));
 }
 
+/** The text with every `$(...)` command substitution taken out, the innermost first. */
+function withoutSubstitutions(text) {
+	let out = text;
+	for (let before = null; before !== out; ) {
+		before = out;
+		out = out.replace(/\$\([^()]*\)/g, "");
+	}
+	return out;
+}
+
+/** The branches a repository job may push: its own, and `pictures/<branch>`, where a caller's agent pushes its screenshots. */
+export const jobBranches = (branch) => [branch, `pictures/${branch}`];
+
 /**
- * A --repo job may push only to its own branch: a brief with a `git push` command to anywhere else is refused before it
- * runs. Only commands are read, never prose or quoted text; the push guard still stops any other push during the job.
+ * A --repo job may push only to its own branches (jobBranches): a brief with a `git push` command to anywhere else is
+ * refused before it runs. Only commands are read, never prose or quoted text; the push guard still stops any other push
+ * during the job. A source made by a command substitution (`"$(git commit-tree ...)":refs/heads/<dest>`) is skipped.
  */
 export function otherBranchPushRefusal(prompt, branch) {
 	for (const m of ownWords(prompt).matchAll(/\bgit\s+push\b([^\n`;&|]*)/g)) {
-		const args = m[1].split(/\s+/).filter((t) => t && !t.startsWith("-"));
+		const args = withoutSubstitutions(m[1]).split(/\s+/).filter((t) => t && !t.startsWith("-"));
 		for (const spec of args.slice(1)) {
-			const dest = spec.replace(/^\+/, "").split(":").pop().replace(/^refs\/heads\//, "").replace(/^["'<]|["'>.,]$/g, "");
-			if (dest && dest !== "HEAD" && dest !== branch) return `the brief asks to push to branch ${dest}, but this job may push only to ${branch}; name that one branch and nothing else`;
+			const dest = spec.replace(/^\+/, "").split(":").pop().replace(/^["'<]+|["'>.,]+$/g, "").replace(/^refs\/heads\//, "");
+			if (dest && dest !== "HEAD" && !jobBranches(branch).includes(dest)) return `the brief asks to push to branch ${dest}, but this job may push only to ${branch}; name that one branch and nothing else`;
 		}
 	}
 	return null;

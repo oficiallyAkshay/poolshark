@@ -18,6 +18,7 @@ import { allSpent, probeAll } from "./probe.mjs";
 import { autoTextOnly, isTextJob } from "./planner.mjs";
 import { batchRoom } from "./room.mjs";
 import { appendRun, buildRecord, DEFAULT_MODE, gatherPlan, isRunCaller, jobModel, poolUsePerJob, resultFailure, runJob } from "./router.mjs";
+import { cancelRepoJob, prepareRepoJob, pushRepoJob } from "./repo-job.mjs";
 import { checkRepoBranch, JOB_ID_RE, jobAction, otherBranchPushRefusal, pollJob, REMOTE_MAX_TIMEOUT_MINUTES, remoteFor, remoteRepoRefusal } from "./remote.mjs";
 import { EXIT, helpText, loadConfig } from "./settings.mjs";
 import { selfTest, selfTestLine } from "./selftest.mjs";
@@ -274,7 +275,29 @@ async function runCommand(rest, { config, deps, io, env, keyWalk, fetch, usage }
 		}
 		return steps.length > 0 ? EXIT.OK : job.creditOnly ? EXIT.FAILED : EXIT.NO_LANE;
 	}
+	if (job.repo && !config.remote) return localRepoJob(job, d, { config, args, io, cwd: path.resolve(job.cwd ?? deps.cwd ?? process.cwd()), usage });
 	return report(await runJob(job, d), { config, args, io });
+}
+
+/**
+ * A repository job with no job service: it runs on this machine in a fresh clone of its branch (repo-job.mjs), on the
+ * lane with room, as a folder job. Commits it did not push are pushed to its branch after an ok run.
+ */
+async function localRepoJob(job, d, { config, args, io, cwd, usage }) {
+	const work = await prepareRepoJob(job, d, { cwd });
+	if (work.usage) return usage(work.usage);
+	try {
+		io.stderr(`[${config.name}] job ${work.id} is running on this machine in a fresh checkout of ${job.branch}\n`);
+		const { repo, branch, jobId, ...rest } = job;
+		const res = await runJob({ ...rest, cwd: work.dir, prompt: `${work.brief}${job.prompt}` }, { ...d, env: work.env });
+		if (res.exitCode === EXIT.OK) {
+			const fault = await pushRepoJob(job, work, d);
+			if (fault) return report({ ...res, exitCode: EXIT.FAILED, reason: fault }, { config, args, io });
+		}
+		return report(res, { config, args, io });
+	} finally {
+		work.cleanup();
+	}
 }
 
 /** `collect <intent-id|batch-id> [--batch-timeout <d>] [--json]`: read a pending batch; exit 4 while it is still running. */
@@ -375,6 +398,14 @@ async function jobCommand(command, rest, ctx) {
 		else return usage(`unknown argument ${rest[i]}`);
 	}
 	if (!jobId) return usage(`${command} needs a job id (12 hex characters)`);
+	if (command === "cancel") {
+		// A job this machine runs itself (a repository job with no job service) is stopped here.
+		const here = await cancelRepoJob(config, jobId);
+		if (here) {
+			await io.stdout(json ? `${JSON.stringify({ job_id: jobId, state: here.state })}\n` : here.state === "cancelled" ? `job ${jobId} cancelled: its process group was stopped; its branch was left as it is\n` : `job ${jobId} was already done; nothing to cancel\n`);
+			return EXIT.OK;
+		}
+	}
 	const say = async (state, line, detail = null) => io.stdout(json ? `${JSON.stringify({ job_id: jobId, state, detail })}\n` : line);
 	const { remote, code } = await serviceOrUsage(jobId, ctx);
 	if (!remote) return code;
