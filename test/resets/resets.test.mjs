@@ -62,9 +62,11 @@ test("rule 2 holds for a weekly reset that ends within 24 hours, and a held or p
 	assert.equal(evaluate({ weekly: { pct: 10, resetsAt: at(60 * H) }, grants: [{ ...soon, paused: true }] }, NOW).rule2, null);
 });
 
-test("rule 2 is due at the last check: one tick before the end, or before the weekly reset when that comes first", () => {
+test("rule 2 is due two ticks before the end, so one late tick loses no reset, or before the weekly reset when that comes first", () => {
 	const row = { weekly: { resetsAt: at(60 * H) } };
-	assert.equal(rule2Due(row, grant({ ends_at: at(20 * 60_000) }), NOW), false);
+	assert.equal(rule2Due(row, grant({ ends_at: at(31 * 60_000) }), NOW), false, "more than two ticks away");
+	assert.equal(rule2Due(row, grant({ ends_at: at(30 * 60_000) }), NOW), true, "exactly two ticks away");
+	assert.equal(rule2Due(row, grant({ ends_at: at(16 * 60_000) }), NOW), true, "one tick plus a minute away");
 	assert.equal(rule2Due(row, grant({ ends_at: at(14 * 60_000) }), NOW), true);
 	const early = { weekly: { resetsAt: at(10 * 60_000) } };
 	assert.equal(rule2Due(early, grant({ ends_at: at(5 * H) }), NOW), true);
