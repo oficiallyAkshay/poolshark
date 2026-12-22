@@ -131,7 +131,7 @@ test('the leak scan stops private shapes and passes clean text', () => {
   const host = `box${'.ts'}.net`;
   const home = `/${'Users'}/someone/work`;
   const key = `sk-${'a'.repeat(30)}`;
-  for (const bad of [ip, host, home, key, 'me@corp.test', `-----BEGIN ${'RSA PRIVATE'} KEY-----`]) {
+  for (const bad of [ip, host, home, key, ['me', 'corp.test'].join('@'), `-----BEGIN ${'RSA PRIVATE'} KEY-----`]) {
     assert.ok(scanText(`see ${bad} here`).length > 0, bad);
   }
   assert.deepEqual(scanText('Plain text, a@example.com and 1.2.3 are fine.'), []);
