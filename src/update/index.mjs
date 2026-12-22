@@ -164,7 +164,9 @@ export async function runUpdate({ home, root, own, setting = "auto", mode = "ins
 	const dir = path.join(versionsDir(home), v);
 	fs.rmSync(dir, { recursive: true, force: true });
 	stateFolder(dir);
-	const install = await exec(npm, ["install", "--prefix", dir, "--no-save", "--ignore-scripts", "--no-audit", "--no-fund", `${PACKAGE}@${v}`], { env: childEnv });
+	// npm audit signatures checks only what the folder's package.json names, so the install saves the package there.
+	fs.writeFileSync(path.join(dir, "package.json"), '{ "private": true }\n');
+	const install = await exec(npm, ["install", "--prefix", dir, "--ignore-scripts", "--no-audit", "--no-fund", `${PACKAGE}@${v}`], { env: childEnv });
 	if (install.code !== 0) return fail(`npm install failed: ${(install.stderr || "").trim().split("\n").at(-1)?.slice(0, 200)}`);
 	let lock;
 	try {
