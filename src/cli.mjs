@@ -181,14 +181,18 @@ export function makeSecrets(adapter, env, { onePassword = null, fetch, exec, now
  * itself (the 1Password references) and the names a setup's own adapter lists (`listed`); values come from the secret adapters.
  * `source(name)` is the adapter that gave the value.
  */
-export function makeVault(secrets, keyPattern, env, listed = null) {
+export function makeVault(secrets, keyPattern, env, listed = null, id = null) {
 	const re = new RegExp(keyPattern);
 	return {
+		id,
 		list: async () => [...new Set([...Object.keys(env), ...(secrets.names?.() ?? []), ...(listed ? await listed() : [])])].filter((n) => typeof n === "string" && re.test(n)).sort(),
 		read: (name) => secrets.get(name),
 		source: (name) => secrets.sourceOf?.(name) ?? null,
 	};
 }
+
+/** The vault's setup as one string (its adapters, a setup's own secrets, the 1Password reference names), so a names file kept under another setup is listed again. */
+export const vaultId = (setup, own) => [setup.adapter, own ? "own" : "", ...Object.keys(setup.onePassword?.refs ?? {}).sort()].join(":");
 
 /** The logins for the reset rules: a setup's `accounts` plug-in (`own`), else the output of the configured accounts program. Throws when they cannot be read. */
 export async function loadAccounts(source, exec = runProgram, own = null) {
@@ -337,7 +341,7 @@ export async function run(proc = process, deps = {}) {
 		const readResets = ctx ? async () => resetsRows(await readRows(ctx, await accountsOf())) : undefined;
 		const selfCommand = [process.execPath, self, ...(dir ? ["--setup", dir] : []), ...(configFile ? ["--config", configFile] : [])];
 		const updateNotice = () => noticeText(versionsHome(env, deps.home));
-		const providers = { updateNotice, vault: makeVault(secrets, raw.keyPattern, env, ownSecrets?.list ? () => ownSecrets.list() : null), secrets, env, now, readResets, selfCommand, doctorRows: () => [wrapperRow(findGh(env.PATH))], hook, ...(ownGuard ? { callerGuard: ownGuard } : {}), ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
+		const providers = { updateNotice, vault: makeVault(secrets, raw.keyPattern, env, ownSecrets?.list ? () => ownSecrets.list() : null, vaultId(setup, ownSecrets)), secrets, env, now, readResets, selfCommand, doctorRows: () => [wrapperRow(findGh(env.PATH))], hook, ...(ownGuard ? { callerGuard: ownGuard } : {}), ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
 		proc.argv = [...proc.argv.slice(0, 2), ...argv];
 		return entry(raw, providers, proc);
 	}
