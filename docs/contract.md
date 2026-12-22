@@ -142,7 +142,7 @@ One JSON file. Path: `--config <file>` (any command), else the environment value
 ### 3.2 Reset rules
 
 - C-RST-1. Rule 1 (column dry): when every pool and credit tier of the column has no room, claim one reset on the pool account whose weekly use is at least 95% and whose weekly reset is furthest away and more than 24 hours off, using only a reset that refills the weekly limit; then retry the pool tier. A column with no credit tier claims when its pool tier is dry.
-- C-RST-2. Rule 2 (before it is lost): a usable reset that ends within 24 hours is claimed on its account with no column dry, at the last check before it ends or just before the account's weekly reset, whichever is first. Only `tick` evaluates it.
+- C-RST-2. Rule 2 (before it is lost): a usable reset that ends within 24 hours is claimed on its account with no column dry, when that end, or the account's weekly reset if it comes first, is no more than two ticks (30 minutes) away, so one late tick loses no reset. Only `tick` evaluates it.
 - C-RST-3. The 5-hour reset (`juniper_tide`) is read and shown, never claimed, in version one.
 - C-RST-4. One claim lock per account; the request id is written before the send; a claim is never repeated after a reply that may have spent the reset; no claim without a fresh reading; a refused claim is reported, never retried blind. A claim never lands on an account a running job uses, unless that account is the one out of room.
 - C-RST-5. The usage read and the claim send Claude Code's own `User-Agent`.
@@ -166,7 +166,7 @@ One JSON file. Path: `--config <file>` (any command), else the environment value
 | `agent` | `{not_covered_since, spent_today_usd, self_tested_claude}` |
 | `rows` | optional: the contents of `<stateDir>/status-rows.json`, passed through |
 | `next_run_at`, `head`, `last_tick_at` | `head` is the tick time (same as `last_tick_at`); `next_run_at` is the soonest `next_grant_at` of `credit_orgs`, or null; `last_tick_at` older than 1 hour adds the warning `tick has not run since <time>`, and no tick yet adds `tick has never run` |
-| `credit_orgs` | array, one per org, section 4.3 |
+| `credit_orgs` | array, one per org, section 4.3; an org in state `not read` or `spend not read` adds the warning `credit not read: <org>` (`tick` gives it as a `credit-not-read` warning) |
 | `resets` | array of `{account, grant, kind, ends_at, usable}` |
 | `warnings` | array of strings; empty when none |
 
