@@ -46,4 +46,4 @@ poolshark takes the place of an earlier private router. This list names every du
 | Duty | State |
 |---|---|
 | A tick every 15 minutes: credit readings, expiry warnings and reset claims (`poolshark tick`) | Has it |
-| An install tick that updated the router from its repository and restarted the service | Dropped, because poolshark never updates itself: a person installs a new version from npm, and the restart drains (above). |
+| An install tick that updated the router from its repository and restarted the service | Filled from npm: `tick` and `poolshark update` install the newest allowed version after its checks, and the job service drains and starts again on it (C-UPD-1 to C-UPD-7). |
