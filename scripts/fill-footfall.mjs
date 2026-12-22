@@ -6,7 +6,10 @@
  *
  *   node scripts/fill-footfall.mjs <numbers.json> <page.html> [--today YYYY-MM-DD]
  *
- * Exit code: 0, also when nothing could be filled; 2 for a usage error.
+ * Each kept key is named on a GitHub Actions warning line, so a deploy that ships typed counts says so.
+ *
+ * Exit code: 0, also when nothing could be filled; 1 when the page has a data-ff marker the fill did not
+ * read (its count differs from filled plus kept); 2 for a usage error.
  */
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -29,7 +32,8 @@ export function fillFootfall(html, numbers, today) {
 		filled.push(key);
 		return open + toHtml(m.display) + close;
 	});
-	return { html: out, filled, kept };
+	const markers = (html.match(/data-ff=/g) || []).length;
+	return { html: out, filled, kept, markers };
 }
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {
@@ -47,4 +51,9 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(file
 	const r = fillFootfall(fs.readFileSync(pagePath, "utf8"), numbers, day ?? new Date().toISOString().slice(0, 10));
 	fs.writeFileSync(pagePath, r.html);
 	console.log(`Filled: ${r.filled.join(", ") || "none"}. Kept typed: ${r.kept.join(", ") || "none"}.`);
+	if (r.kept.length) console.log(`::warning title=Typed hero counts::The page keeps its typed value for ${r.kept.join(", ")}.`);
+	if (r.markers !== r.filled.length + r.kept.length) {
+		console.error(`::error title=Unread hero count::The page has ${r.markers} data-ff markers, but the fill read ${r.filled.length + r.kept.length}.`);
+		process.exit(1);
+	}
 }

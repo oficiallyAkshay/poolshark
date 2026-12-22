@@ -48,13 +48,16 @@
 
   // The drawing is laid out for its real width in pixels (viewBox width = drawn width),
   // so no text is ever scaled down. Under WIDE_MIN the parts stack; a card too narrow
-  // for its name and expiry on one line puts the expiry on a second line.
-  var WIDE_MIN = 820, TALL_BELOW = 340;
+  // for its name and expiry on one line puts the expiry on a second line. A chip too narrow
+  // for its dot and label shows the label alone, centred; a ticket too narrow for its whole
+  // text before the tear line shows the short text. MIN_W is the drawn width at a 320 px window.
+  var WIDE_MIN = 820, TALL_BELOW = 340, MIN_W = 254, CHIP_DOT_MIN = 98, TICKET_FULL_MIN = 236;
+  var TICKET = ['reset · ends Sun 12:00', 'ends Sun 12:00'];
   function geometry(width) {
-    var W = Math.max(280, Math.round(width)), g;
+    var W = Math.max(MIN_W, Math.round(width)), g;
     if (W < WIDE_MIN) {
       var cardW = W - 44, tall = cardW < TALL_BELOW, cardH = tall ? 120 : 100;
-      var gap = Math.min(124, W / 3), cw = Math.min(104, gap - 10);
+      var gap = Math.min(124, Math.round(W / 3)), cw = Math.min(104, gap - 6);
       var cx = [W / 2 - gap, W / 2, W / 2 + gap], mid = W / 2;
       var cardY = [172, 172 + cardH + 12, 172 + 2 * (cardH + 12)];
       var trayY = cardY[2] + cardH + 16;
@@ -89,6 +92,9 @@
       g.waitSwitch = 3;
       g.divert = [[bus, 176], [bus, g.trayY], [g.cardX, g.trayY]];
     }
+    g.chipDot = g.chip(0).w >= CHIP_DOT_MIN;
+    g.ticketW = Math.min(240, g.cardW - 32);
+    g.ticket = TICKET[g.ticketW >= TICKET_FULL_MIN ? 0 : 1];
     return g;
   }
 
@@ -220,8 +226,8 @@
       for (var k = 0; k < 3; k++) {
         var c = G.chip(k), ag = mk('g', {}, gN);
         mk('rect', { x: c.x, y: c.y, width: c.w, height: c.h, rx: 10, 'class': 'rt-card' }, ag);
-        mk('circle', { cx: c.x + 20, cy: c.y + c.h / 2, r: 4, fill: COL.ink }, ag);
-        txt(ag, 'rt-chip', c.x + 34, c.y + c.h / 2 + 5, 'agent ' + (k + 1));
+        if (G.chipDot) mk('circle', { cx: c.x + 16, cy: c.y + c.h / 2, r: 4, fill: COL.ink }, ag);
+        txt(ag, 'rt-chip', G.chipDot ? c.x + 28 : c.x + c.w / 2, c.y + c.h / 2 + 5, 'agent ' + (k + 1), G.chipDot ? '' : 'middle');
       }
       if (!one) {
         var n = G.node, ng = mk('g', {}, gN);
@@ -248,12 +254,12 @@
           mk('rect', { x: x + 20, y: y + R.bar, width: o.mw, height: 10, rx: 5, 'class': 'rt-track' }, cg);
           o.fill = mk('rect', { x: x + 20, y: y + R.bar, width: o.mw, height: 10, rx: 5, fill: col }, cg);
         } else {
-          var tg = mk('g', { 'class': 'tk-held' }, cg), tx = x + 20, ty = y + R.bar - 6, tw = Math.min(240, w - 40), th = 26;
+          var tg = mk('g', { 'class': 'tk-held' }, cg), tx = x + 20, ty = y + R.bar - 6, tw = G.ticketW, th = 26;
           mk('rect', { x: tx, y: ty, width: tw, height: th, rx: 6, 'class': 'tk-r' }, tg);
           mk('line', { x1: tx + tw - 40, x2: tx + tw - 40, y1: ty + 3, y2: ty + th - 3, 'class': 'tk-s' }, tg);
           mk('circle', { cx: tx, cy: ty + th / 2, r: 4.5, fill: '#fff' }, tg);
           mk('circle', { cx: tx + tw, cy: ty + th / 2, r: 4.5, fill: '#fff' }, tg);
-          txt(tg, 'tk-t', tx + 14, ty + 17.5, 'reset · ends Sun 12:00');
+          txt(tg, 'tk-t', tx + 14, ty + 17.5, G.ticket);
           o.tkIcon = mk('path', { 'class': 'tk-i', d: '' }, tg);
           o.tk = tg; o.tx = tx; o.ty = ty; o.tw = tw; o.th = th;
         }
