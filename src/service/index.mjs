@@ -108,8 +108,7 @@ export async function machineHealth({ config, stateDir = config.stateDir, env = 
 	await starts(config.claudePath ?? "claude", "claude");
 	const probe = path.join(stateDir, "service", `.health-${process.pid}`);
 	try {
-		stateFolder(path.dirname(probe));
-		fs.writeFileSync(probe, "ok\n");
+		writeState(probe, "ok\n");
 		fs.rmSync(probe, { force: true });
 	} catch {
 		failed.push("the state folder cannot be written");
