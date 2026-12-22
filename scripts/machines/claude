@@ -1,0 +1,15 @@
+#!/usr/bin/env node
+// A stand-in for the claude program: it answers `--version`, and for a job it reads the prompt, logs one line and answers.
+// A prompt that holds the word slow takes 8 seconds, so a test can stop the machine while the job runs.
+import fs from "node:fs";
+if (process.argv.includes("--version")) {
+	console.log("2.1.0 (stand-in)");
+	process.exit(0);
+}
+let input = "";
+process.stdin.on("data", (c) => (input += c));
+process.stdin.on("end", () => {
+	fs.appendFileSync("/tmp/claude-starts.log", `${/\bslow\b/.test(input) ? "slow" : "job"}\n`);
+	const answer = () => process.stdout.write(JSON.stringify([{ type: "system", subtype: "init", model: "stand-in" }, { type: "result", result: "answer from the stand-in", is_error: false, modelUsage: { "stand-in": {} } }]));
+	setTimeout(answer, /\bslow\b/.test(input) ? 8000 : 0);
+});
