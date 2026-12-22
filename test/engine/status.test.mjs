@@ -48,14 +48,14 @@ test("status reports the last tick, the credit per org and the resets, and warns
 	const tickAt = (ms) => fs.writeFileSync(path.join(s.config.stateDir, "last-tick.json"), JSON.stringify({ at: new Date(NOW - ms).toISOString() }));
 	tickAt(10 * 60_000);
 	let st = await statusWith({ readResets: async () => rows });
-	assert.deepEqual([st.last_tick_at, st.head, st.next_run_at, st.credit_orgs, st.resets, st.warnings], ["2026-11-16T09:50:00.000Z", "2026-11-16T09:50:00.000Z", "2026-11-25", orgs, rows, []]);
+	assert.deepEqual([st.last_tick_at, st.head, st.next_run_at, st.credit_orgs, st.resets, st.warnings], ["2026-11-16T09:50:00.000Z", "2026-11-16T09:50:00.000Z", "2026-11-25", orgs, rows, ["credit not read: org-c"]]);
 	tickAt(61 * 60_000);
 	st = await statusWith({
 		readResets: async () => {
 			throw new Error("usage read refused");
 		},
 	});
-	assert.deepEqual(st.warnings, ["tick has not run since 2026-11-16T08:59:00.000Z", "resets not read: usage read refused"]);
+	assert.deepEqual(st.warnings, ["tick has not run since 2026-11-16T08:59:00.000Z", "credit not read: org-c", "resets not read: usage read refused"]);
 	assert.deepEqual(st.resets, []);
 });
 

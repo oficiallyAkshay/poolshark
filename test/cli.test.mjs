@@ -373,3 +373,43 @@ test("the engine's own commands still run with the reset lane wired: status prin
 	assert.equal(await run(proc, { env, now: () => NOW }), 0);
 	assert.ok(JSON.parse(proc.out));
 });
+
+test("--help, -h and help on tick, credit, resets, lend and report print the help, exit 0 and run nothing", async () => {
+	for (const command of ["tick", "credit", "resets", "lend", "report"]) {
+		for (const flag of ["--help", "-h"]) {
+			const dir = setup({ sources: { a: accountsSource } });
+			const env = { POOLSHARK_STATE_DIR: dir };
+			const proc = fakeProc([command, flag], env);
+			const fetch = async () => assert.fail(`${command} ${flag} called the network`);
+			assert.equal(await run(proc, { env, fetch, exec, now: () => NOW }), 0, `${command} ${flag}: ${proc.err}`);
+			assert.equal(proc.out, `${HELP}\n`, `${command} ${flag}`);
+			assert.deepEqual(fs.readdirSync(dir), ["config.json"], `${command} ${flag} wrote nothing`);
+		}
+	}
+});
+
+test("help lists every command of contract section 2.1", () => {
+	const contract = fs.readFileSync(new URL("../docs/contract.md", import.meta.url), "utf8");
+	const table = /### 2\.1 Commands\n([\s\S]*?)\n\n/.exec(contract)[1];
+	const names = [...table.matchAll(/^\| `([a-z-]+)/gm)].map((m) => m[1]);
+	assert.ok(names.length >= 14, `the table has ${names.length} commands`);
+	for (const name of names) assert.match(HELP, new RegExp(`poolshark (\\[--config <file>\\] )?(.*\\| )?${name}\\b`), name);
+});
+
+test("a tick with a revoked admin key warns credit-not-read, exits 0, and status lists the warning", async () => {
+	const dir = setup({ sources: { console: { type: "console-credit", orgs: [{ name: "org-a", adminKey: "ADMIN_A", planUsd: 200, grantDay: 1, keys: ["ANTHROPIC_API_KEY_A"] }] } } });
+	const env = { POOLSHARK_STATE_DIR: dir, ADMIN_A: "revoked-value" };
+	const fetch = async () => ({ ok: false, status: 401, json: async () => ({ error: { message: "invalid x-api-key" } }), text: async () => JSON.stringify({ error: { message: "invalid x-api-key" } }) });
+	const proc = fakeProc(["tick", "--json"], env);
+	assert.equal(await run(proc, { env, fetch, now: () => NOW }), 0, proc.err);
+	const res = JSON.parse(proc.out);
+	assert.equal(res.readings[0].state, "not read");
+	assert.deepEqual(res.warnings.map((w) => w.kind), ["credit-not-read"]);
+	assert.match(res.warnings[0].detail, /^org-a: /);
+	const text = fakeProc(["tick"], { POOLSHARK_STATE_DIR: setup(JSON.parse(fs.readFileSync(path.join(dir, "config.json"), "utf8"))), ADMIN_A: "revoked-value" });
+	await run(text, { env: text.env, fetch, now: () => NOW });
+	assert.match(text.out, /warning: org-a: credit not read/);
+	const status = fakeProc(["status", "--json", "--pool-only"], env);
+	assert.equal(await run(status, { env, now: () => NOW }), 0);
+	assert.deepEqual(JSON.parse(status.out).warnings, ["credit not read: org-a"]);
+});

@@ -158,6 +158,9 @@ export async function readSpend(fetchFn, adminKey, fromMs, toMs) {
 	throw new Error("cost report paging did not end");
 }
 
+/** The row states that hold no reading; each one is a credit-not-read warning. */
+const NOT_READ = new Set(["not read", "spend not read"]);
+
 /**
  * Credit left for every org in `orgs`. deps: readSecret(name) -> value, fetch, now() ms, refusals ({keyName: text}), settings.
  * A source that cannot be read becomes a state on its row, never a throw. Returns {at, orgs, keys, warnings, note}.
@@ -187,6 +190,8 @@ export async function creditLeft({ orgs, readSecret, fetch: fetchFn = fetch, now
 		rows.push(detail ? { ...row, detail } : row);
 	}
 	const warnings = rows.filter((r) => r.warning).map((r) => ({ kind: /spend limit/.test(r.warning) ? "spend-limit" : "grant-expiry", detail: `${r.org}: ${r.warning}` }));
+	// A row with no reading is a warning too: a missing or revoked admin key must not leave tick silent.
+	for (const r of rows) if (NOT_READ.has(r.state)) warnings.push({ kind: "credit-not-read", detail: `${r.org}: credit not read (${r.state}${r.detail ? `: ${String(r.detail).slice(0, 200)}` : ""})` });
 	return { at: iso(at), orgs: rows, keys: keyRows(rows), warnings, note: CANNOT_SEE };
 }
 

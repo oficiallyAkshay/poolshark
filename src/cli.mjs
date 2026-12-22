@@ -183,7 +183,9 @@ export async function run(proc = process, deps = {}) {
 	const accountsOf = () => loadAccounts(accountsSource, deps.exec);
 	const ctx = hasResets(accountsSource) ? makeContext({ beta: accountsSource.beta, claudeVersion: accountsSource.claudeVersion, stateDir, eventsDir: raw.eventsDir, fetch: fetchFn, now }) : null;
 
-	if (!OWN.has(argv[0])) {
+	// Help works on every command (contract section 2): it is checked before this file's own commands run anything.
+	const beforePrompt = argv.indexOf("--") < 0 ? argv : argv.slice(0, argv.indexOf("--"));
+	if (!OWN.has(argv[0]) || beforePrompt.some((a) => a === "--help" || a === "-h")) {
 		const readResets = ctx ? async () => resetsRows(await readRows(ctx, await accountsOf())) : undefined;
 		const selfCommand = [process.execPath, self, ...(configFile ? ["--config", configFile] : [])];
 		const providers = { vault: makeVault(secrets, raw.keyPattern, env), env, now, readResets, selfCommand, ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
