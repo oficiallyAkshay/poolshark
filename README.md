@@ -88,7 +88,9 @@ poolshark reads one JSON file: `--config <file>`, else `$POOLSHARK_CONFIG`, else
 
 ## Two machines
 
-One machine can run jobs for another. On the machine that serves, add `"service": { "port": 8000, "tokenField": "POOLSHARK_SERVICE_TOKEN" }` and run `poolshark serve`. On the other, set `"role": "dev"` and `"remote": { "url": "http://serving-host:8000", "tokenField": "POOLSHARK_SERVICE_TOKEN" }`. Each job carries an id that the caller makes (`run --job-id`, else one is made), and the service never runs an id twice. A job runs on the calling machine only when the service never took it. Callers named in `localOnlyCallers` always run on their own machine. `docs/duties.md` lists each duty a caller can count on. The service and its client ship in the package; a stopped `run` ends its open request to the service at once.
+One machine can run jobs for another. On the machine that serves, add `"service": { "port": 8000, "tokenField": "POOLSHARK_SERVICE_TOKEN" }` and run `poolshark serve`. On the other, set `"role": "dev"` and `"remote": { "url": "http://serving-host:8000", "tokenField": "POOLSHARK_SERVICE_TOKEN" }`. Each job carries an id that the caller makes (`run --job-id`, else one is made), and the service never runs an id twice. A job runs on the calling machine only when the service never took it. Callers named in `localOnlyCallers` always run on their own machine. `docs/duties.md` lists each duty a caller can count on. With no `remote` block, `run --repo --branch` and `cancel` work as a job runner on this machine: [docs/job-runner.md](docs/job-runner.md) gives the contract and a settings example. The service and its client ship in the package; a stopped `run` ends its open request to the service at once.
+
+When no lane takes a job, the `lane=none` line names the cause with one code: `unreachable`, `no-token`, `repo-not-listed`, `accounts-full` or `draining`. `poolshark doctor` makes the same four checks without a job (the service answers, its token is present, its repository list, free accounts), prints one line each and changes nothing. It exits 0 only when all four pass.
 
 ## Security and limits
 

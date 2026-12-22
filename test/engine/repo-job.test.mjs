@@ -1,0 +1,191 @@
+// The job-runner shape on a machine with no job service: `poolshark run --kind judgment --repo <name> --branch <branch>
+// --timeout <minutes> --permission-mode <mode> --caller <id>` with the prompt on stdin, and `poolshark cancel <id>`.
+// Each test runs the real command with a fake agent, a fake account list and a local bare repository.
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const CLI = fileURLToPath(new URL("../../src/cli.mjs", import.meta.url));
+const BRANCH = "of/T-1";
+const ID_LINE = /job ([0-9a-f]{12}) is running/;
+const ident = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "someone@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "someone@example.com" };
+// The tests' own git runs without any hook the calling process set through the environment (GIT_CONFIG_*).
+const bare = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_CONFIG_")));
+const git = (cwd, ...a) => execFileSync("git", ["-c", "commit.gpgsign=false", ...a], { cwd, encoding: "utf8", env: { ...bare, ...ident } }).trim();
+
+// The fake agent: a claude stand-in. FAKE_AGENT ok commits a file (no push of its own) and tries to push main and another
+// branch; fail exits 1; hang writes its pid and its child's pid, then never answers.
+const AGENT = `#!/usr/bin/env node
+const { execFileSync, spawn } = require("node:child_process");
+const fs = require("node:fs");
+const prompt = fs.readFileSync(0, "utf8");
+const log = (l) => fs.appendFileSync(process.env.FAKE_LOG, l + "\\n");
+const mode = process.env.FAKE_AGENT;
+if (mode === "fail") { process.stderr.write("the model call failed\\n"); process.exit(1); }
+if (mode === "hang") {
+  const child = spawn("sleep", ["300"], { stdio: "ignore" });
+  fs.writeFileSync(process.env.FAKE_PIDS, process.pid + " " + child.pid);
+  setInterval(() => {}, 1000);
+} else {
+  const g = (...a) => execFileSync("git", a, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  log("cwd " + process.cwd());
+  fs.writeFileSync("made-here.txt", "made by the job\\n");
+  g("add", "made-here.txt");
+  g("-c", "commit.gpgsign=false", "commit", "-q", "-m", "work of the job");
+  for (const other of ["main", "other"]) try { g("push", "-q", "origin", "HEAD:" + other); log(other + " pushed"); } catch { log(other + " refused"); }
+  const events = [{ type: "system", subtype: "init", model: "model-test" }, { type: "result", result: "the job answer", is_error: false, modelUsage: { "model-test": {} } }];
+  process.stdout.write(JSON.stringify(events));
+}
+`;
+
+const pool = (pct) => JSON.stringify({ activeAccountNumber: 1, accounts: [{ number: 1, usageStatus: "ok", usageAgeSeconds: 0, usage: { fiveHour: { pct }, sevenDay: { pct } } }] });
+
+function world({ pct = 1 } = {}) {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "repo-job-"));
+	const origin = path.join(root, "app.git");
+	const clone = path.join(root, "clone");
+	git(root, "init", "-q", "--bare", "-b", "main", origin);
+	git(root, "clone", "-q", origin, clone);
+	fs.writeFileSync(path.join(clone, "a.txt"), "a\n");
+	git(clone, "add", ".");
+	git(clone, "commit", "-q", "-m", "first");
+	git(clone, "push", "-q", "origin", "HEAD:main", `HEAD:${BRANCH}`);
+	const write = (name, text) => {
+		fs.writeFileSync(path.join(root, name), text, { mode: 0o755 });
+		return path.join(root, name);
+	};
+	const claudePath = write("claude", AGENT);
+	// A git that holds each clone until the test lets it go (FAKE_HOLD set), so a test can act while the clone runs.
+	const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+	fs.mkdirSync(path.join(root, "bin"));
+	write("bin/git", `#!/bin/sh\ncase " $* " in *" clone "*) if [ -n "$FAKE_HOLD" ]; then : > "$FAKE_HOLD.started"; while [ ! -f "$FAKE_HOLD.go" ]; do sleep 0.05; done; fi;; esac\nexec "${realGit}" "$@"\n`);
+	const cswapPath = write("cswap", `#!/bin/sh\necho '${pool(pct)}'\n`);
+	const state = path.join(root, "state");
+	fs.writeFileSync(path.join(root, "config.json"), JSON.stringify({ secrets: { adapter: "env" }, claudePath, cswapPath, stateDir: state }));
+	const home = path.join(root, "home");
+	fs.mkdirSync(home);
+	const env = (agent, extra = {}) => ({ PATH: `${path.join(root, "bin")}:${process.env.PATH}`, ...extra, HOME: home, TMPDIR: root, POOLSHARK_CONFIG: path.join(root, "config.json"), FAKE_AGENT: agent, FAKE_LOG: path.join(root, "log"), FAKE_PIDS: path.join(root, "pids"), ...ident });
+	return { root, origin, clone, state, env, said: () => (fs.existsSync(path.join(root, "log")) ? fs.readFileSync(path.join(root, "log"), "utf8") : "") };
+}
+
+/** Start the command; `done` resolves with { code, out, err }. */
+function start(w, args, { agent = "ok", cwd = w.clone, input = "do the work", extra } = {}) {
+	const child = spawn(process.execPath, [CLI, ...args], { cwd, env: w.env(agent, extra), stdio: ["pipe", "pipe", "pipe"] });
+	let out = "";
+	let err = "";
+	child.stdout.on("data", (d) => (out += d));
+	child.stderr.on("data", (d) => (err += d));
+	child.stdin.end(input);
+	const done = new Promise((resolve) => child.on("close", (code) => resolve({ code, out, err })));
+	return { child, done, err: () => err };
+}
+
+const jobArgs = (branch = BRANCH) => ["run", "--kind", "judgment", "--repo", "app", ...(branch ? ["--branch", branch] : []), "--timeout", "5", "--permission-mode", "bypassPermissions", "--caller", "of:T-1"];
+const alive = (pid) => {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+};
+const until = async (ok, ms = 10_000) => {
+	const end = Date.now() + ms;
+	while (!ok() && Date.now() < end) await new Promise((r) => setTimeout(r, 25));
+	return ok();
+};
+
+test("run: the answer on stdout, exit 0, and the branch pushed from a fresh checkout that is removed after", async () => {
+	const w = world();
+	const r = await start(w, jobArgs()).done;
+	assert.equal(r.code, 0, r.err);
+	assert.equal(r.out, "the job answer\n");
+	const id = ID_LINE.exec(r.err)?.[1];
+	assert.ok(id, `a stderr line names the job: ${r.err}`);
+	assert.equal(git(w.origin, "show", `${BRANCH}:made-here.txt`), "made by the job", "the job's commit is on its branch");
+	assert.equal(git(w.origin, "rev-parse", "main"), git(w.clone, "rev-parse", "main"), "main did not move");
+	assert.match(w.said(), /main refused\nother refused/, "a push to any other branch is refused during the job");
+	assert.equal(git(w.origin, "branch", "--list", "other"), "", "no other branch was made");
+	const ran = /cwd (\S+)/.exec(w.said())[1];
+	assert.notEqual(fs.realpathSync(path.dirname(ran)), fs.realpathSync(w.clone), "the agent ran in a fresh checkout, not the caller's folder");
+	assert.equal(fs.existsSync(ran), false, "the checkout is removed");
+	assert.equal(fs.existsSync(path.join(w.state, "jobs", `${id}.json`)), false, "the job record is removed");
+});
+
+test("run on the default branch: a read-only job, every push refused and nothing pushed after it", async () => {
+	const w = world();
+	const before = git(w.origin, "rev-parse", "main");
+	const r = await start(w, jobArgs("main")).done;
+	assert.equal(r.code, 0, r.err);
+	assert.equal(r.out, "the job answer\n");
+	assert.match(w.said(), /main refused\nother refused/);
+	assert.equal(git(w.origin, "rev-parse", "main"), before, "main did not move, though the job made a commit");
+});
+
+test("no room: every account full exits 3 with a reason line on stderr", async () => {
+	const w = world({ pct: 100 });
+	const r = await start(w, jobArgs()).done;
+	assert.equal(r.code, 3, r.err);
+	assert.match(r.err, /lane=none reason=.*no account has room/);
+	assert.equal(r.out, "");
+	assert.equal(git(w.origin, "rev-parse", BRANCH), git(w.clone, "rev-parse", "HEAD"), "the branch did not move");
+});
+
+test("bad call: no --branch, a folder of another repository, or a branch not pushed exits 2 with a usage line", async () => {
+	const w = world();
+	const none = await start(w, jobArgs(null)).done;
+	assert.equal(none.code, 2);
+	assert.match(none.err, /--repo and --branch go together\nusage: poolshark .*run --kind/);
+	const other = await start(w, ["run", "--kind", "judgment", "--repo", "other", "--branch", BRANCH]).done;
+	assert.equal(other.code, 2);
+	assert.match(other.err, /this folder is a clone of app, not other\nusage: /);
+	const unpushed = await start(w, jobArgs("of/not-pushed")).done;
+	assert.equal(unpushed.code, 2);
+	assert.match(unpushed.err, /branch of\/not-pushed could not be fetched from app; push it first\nusage: /);
+	assert.doesNotMatch(unpushed.err, /app\.git/, "the remote address is never echoed");
+	assert.equal(w.said(), "", "no job started");
+});
+
+test("failed job: an agent that exits 1 exits 1", async () => {
+	const w = world();
+	const r = await start(w, jobArgs(), { agent: "fail" }).done;
+	assert.equal(r.code, 1, r.err);
+	assert.match(r.err, /job failed: the model call failed/);
+	assert.equal(git(w.origin, "rev-parse", BRANCH), git(w.clone, "rev-parse", "HEAD"));
+});
+
+test("cancel: a running job's id ends its process group, and cancel exits 0", async () => {
+	const w = world();
+	const job = start(w, jobArgs(), { agent: "hang" });
+	assert.ok(await until(() => ID_LINE.test(job.err()) && fs.existsSync(path.join(w.root, "pids"))), job.err());
+	const id = ID_LINE.exec(job.err())[1];
+	const [agent, grandchild] = fs.readFileSync(path.join(w.root, "pids"), "utf8").split(" ").map(Number);
+	assert.ok(alive(agent) && alive(grandchild));
+	const c = await start(w, ["cancel", id]).done;
+	assert.equal(c.code, 0, c.err);
+	assert.match(c.out, new RegExp(`job ${id} cancelled`));
+	const r = await job.done;
+	assert.notEqual(r.code, 0, "the stopped run does not end as done");
+	assert.ok(await until(() => !alive(agent) && !alive(grandchild)), "the agent and its child are gone");
+	const again = await start(w, ["cancel", id]).done;
+	assert.equal(again.code, 2, "a job that is gone is not on this machine any more, and no job service is set");
+});
+
+test("cancel while the clone runs: the job line comes before the clone, and the cancelled job runs no agent", async () => {
+	const w = world();
+	const hold = path.join(w.root, "hold");
+	const job = start(w, jobArgs(), { extra: { FAKE_HOLD: hold } });
+	assert.ok(await until(() => ID_LINE.test(job.err())), `the job line is printed while the clone is held: ${job.err()}`);
+	assert.ok(await until(() => fs.existsSync(`${hold}.started`)), "the clone has started");
+	const c = await start(w, ["cancel", ID_LINE.exec(job.err())[1]]).done;
+	assert.equal(c.code, 0, c.err);
+	fs.writeFileSync(`${hold}.go`, "");
+	const r = await job.done;
+	assert.notEqual(r.code, 0, "the cancelled job does not end as done");
+	assert.doesNotMatch(w.said(), /cwd /, "no agent ran");
+	assert.equal(git(w.origin, "rev-parse", BRANCH), git(w.clone, "rev-parse", "HEAD"), "the branch did not move");
+});

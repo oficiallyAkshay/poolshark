@@ -2,7 +2,7 @@
  * src/engine/cli.mjs: the command line. The command's name and help text come from the config object;
  * this file names neither. The wrapping bin calls entry(rawConfig, providers).
  *
- * Commands in this file: help, api, keys, run, collect, status, wait, cancel, serve, self-test. Exit codes are EXIT in settings.mjs.
+ * Commands in this file: help, api, keys, run, collect, status, wait, cancel, serve, self-test, doctor. Exit codes are EXIT in settings.mjs.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -13,13 +13,15 @@ import { exec as defaultExec } from "./exec.mjs";
 import { createKeyWalk, redactLine, scrubKeys } from "./keys.mjs";
 import { collectIntent, collectOldBatch, INTENT_ID_RE } from "../runners/batch.mjs";
 import { childEnv } from "../runners/pool.mjs";
+import { doctor, doctorLines } from "./doctor.mjs";
 import { appendEvent } from "./events.mjs";
 import { allSpent, probeAll } from "./probe.mjs";
 import { autoTextOnly, isTextJob } from "./planner.mjs";
 import { batchRoom } from "./room.mjs";
 import { appendRun, buildRecord, DEFAULT_MODE, gatherPlan, isRunCaller, jobModel, poolUsePerJob, resultFailure, runJob } from "./router.mjs";
+import { cancelRepoJob, prepareRepoJob, pushRepoJob } from "./repo-job.mjs";
 import { checkRepoBranch, JOB_ID_RE, jobAction, otherBranchPushRefusal, pollJob, REMOTE_MAX_TIMEOUT_MINUTES, remoteFor, remoteRepoRefusal } from "./remote.mjs";
-import { EXIT, helpText, loadConfig } from "./settings.mjs";
+import { EXIT, helpText, loadConfig, NO_LANE_REASONS } from "./settings.mjs";
 import { selfTest, selfTestLine } from "./selftest.mjs";
 import { serve } from "../service/index.mjs";
 import { collectStatus, renderStatus } from "./status.mjs";
@@ -136,7 +138,20 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 	if (command === "serve") {
 		if (rest.length > 0) return usage("serve takes no arguments; its settings are the config's service block");
 		const token = config.service ? await keyWalk.named(config.service.tokenField) : null;
-		return serve({ config, token, command: deps.selfCommand ?? [process.execPath, process.argv[1]], signal: deps.signal, stderr: io.stderr, env, exec: deps.exec });
+		return serve({ config, token, command: deps.selfCommand ?? [process.execPath, process.argv[1]], signal: deps.signal, stderr: io.stderr, env, exec: deps.exec, readPoolList: routerDeps(ctx).readPoolList });
+	}
+	if (command === "doctor") {
+		let repo;
+		for (let i = 0; i < rest.length; i++) {
+			const [flag, inline] = rest[i].includes("=") ? [rest[i].slice(0, rest[i].indexOf("=")), rest[i].slice(rest[i].indexOf("=") + 1)] : [rest[i], undefined];
+			if (flag === "--repo") {
+				repo = inline ?? rest[++i];
+				if (!repo || repo.startsWith("-")) return usage("--repo needs a repository name");
+			} else if (flag !== "--json") return usage(`unknown argument ${rest[i]}`);
+		}
+		const r = await doctor(routerDeps(ctx), { repo });
+		await io.stdout(rest.includes("--json") ? `${JSON.stringify(r)}\n` : `${doctorLines(r)}\n`);
+		return r.ok ? EXIT.OK : EXIT.NO_LANE;
 	}
 	if (command === "self-test") {
 		let role;
@@ -258,7 +273,7 @@ async function runCommand(rest, { config, deps, io, env, keyWalk, fetch, usage }
 	if (args.dryRun) {
 		const refusal = await remoteRepoRefusal(job, d);
 		if (refusal) {
-			io.stderr(`[${config.name}] job failed: ${refusal}\n`);
+			io.stderr(noLaneLine(config, "repo-not-listed", refusal));
 			return EXIT.FAILED;
 		}
 		const { steps, skipped, poolList } = await gatherPlan(job, d, { dropSpent: true });
@@ -274,7 +289,29 @@ async function runCommand(rest, { config, deps, io, env, keyWalk, fetch, usage }
 		}
 		return steps.length > 0 ? EXIT.OK : job.creditOnly ? EXIT.FAILED : EXIT.NO_LANE;
 	}
+	if (job.repo && !config.remote) return localRepoJob(job, d, { config, args, io, cwd: path.resolve(job.cwd ?? deps.cwd ?? process.cwd()), usage });
 	return report(await runJob(job, d), { config, args, io });
+}
+
+/**
+ * A repository job with no job service: it runs on this machine in a fresh clone of its branch (repo-job.mjs), on the
+ * lane with room, as a folder job. Commits it did not push are pushed to its branch after an ok run.
+ */
+async function localRepoJob(job, d, { config, args, io, cwd, usage }) {
+	const announce = (id) => io.stderr(`[${config.name}] job ${id} is running on this machine in a fresh checkout of ${job.branch}\n`);
+	const work = await prepareRepoJob(job, d, { cwd, announce });
+	if (work.usage) return usage(work.usage);
+	try {
+		const { repo, branch, jobId, ...rest } = job;
+		const res = await runJob({ ...rest, cwd: work.dir, prompt: `${work.brief}${job.prompt}` }, { ...d, env: work.env });
+		if (res.exitCode === EXIT.OK) {
+			const fault = await pushRepoJob(job, work, d);
+			if (fault) return report({ ...res, exitCode: EXIT.FAILED, reason: fault }, { config, args, io });
+		}
+		return report(res, { config, args, io });
+	} finally {
+		work.cleanup();
+	}
 }
 
 /** `collect <intent-id|batch-id> [--batch-timeout <d>] [--json]`: read a pending batch; exit 4 while it is still running. */
@@ -375,6 +412,14 @@ async function jobCommand(command, rest, ctx) {
 		else return usage(`unknown argument ${rest[i]}`);
 	}
 	if (!jobId) return usage(`${command} needs a job id (12 hex characters)`);
+	if (command === "cancel") {
+		// A job this machine runs itself (a repository job with no job service) is stopped here.
+		const here = await cancelRepoJob(config, jobId);
+		if (here) {
+			await io.stdout(json ? `${JSON.stringify({ job_id: jobId, state: here.state })}\n` : here.state === "cancelled" ? `job ${jobId} cancelled: its process group was stopped; its branch was left as it is\n` : `job ${jobId} was already done; nothing to cancel\n`);
+			return EXIT.OK;
+		}
+	}
 	const say = async (state, line, detail = null) => io.stdout(json ? `${JSON.stringify({ job_id: jobId, state, detail })}\n` : line);
 	const { remote, code } = await serviceOrUsage(jobId, ctx);
 	if (!remote) return code;
@@ -406,16 +451,24 @@ async function jobCommand(command, rest, ctx) {
 	return EXIT.FAILED;
 }
 
+const scrub = (t) => scrubKeys(String(t ?? ""), []).replace(/\s+/g, " ").slice(0, 500);
+
+/** The one line of a job no lane took: `lane=none reason=<code> <sentence> (<what each lane said>)`. */
+export function noLaneLine(config, code, detail) {
+	const said = detail ? ` (${scrub(detail)})` : "";
+	return `[${config.name}] lane=none reason=${code} ${NO_LANE_REASONS[code]}${said}\n`;
+}
+
 /** Print one run's outcome: the answer (or the JSON record) on stdout, one status line on stderr. */
 export async function report(res, { config, args, io }) {
 	const n = config.name;
 	const rec = res.record;
-	const scrub = (t) => scrubKeys(String(t ?? ""), []).replace(/\s+/g, " ").slice(0, 500);
 	const who = rec.key_item_id ? `key=${rec.key_item_id}` : `account=${rec.account}`;
-	if (res.exitCode !== EXIT.NO_LANE) io.stderr(`[${n}] lane=${rec.lane} ${who} model=${rec.model ?? "default"} cost=${rec.total_cost_usd ?? "not reported"}\n`);
+	const noLane = res.exitCode === EXIT.NO_LANE || Boolean(res.reasonCode);
+	if (!noLane) io.stderr(`[${n}] lane=${rec.lane} ${who} model=${rec.model ?? "default"} cost=${rec.total_cost_usd ?? "not reported"}\n`);
 	if (res.exitCode === EXIT.PENDING) io.stderr(`[${n}] still processing: collect with ${n} collect ${res.intentId}\n`);
 	else if (res.exitCode === EXIT.SETTLED) io.stderr(`[${n}] settled: ${scrub(res.reason)}. It may be billed; do not re-run\n`);
-	else if (res.exitCode === EXIT.NO_LANE) io.stderr(`[${n}] lane=none reason=${scrub(res.reason)}\n`);
+	else if (noLane) io.stderr(noLaneLine(config, res.reasonCode ?? "accounts-full", res.reason));
 	else if (res.exitCode !== EXIT.OK) io.stderr(`[${n}] job failed: ${scrub(res.reason)}\n`);
 	if (rec.stop_reason === "max_tokens") io.stderr(`[${n}] reply was cut off at --max-tokens\n`);
 	if (res.warning) io.stderr(`[${n}] ${scrub(res.warning)}\n`);

@@ -30,11 +30,12 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 | `keys` | Are all credit keys spent; `--json` | text; with `--json` `null` (not every key spent) or `{"until": <time or null>}`; with no credit key, "no credit key found" and the key name pattern, or `{"keys": 0}` with `--json` |
 | `collect <id>` | Reads a pending batch (intent id or `msgbatch_` id) or a detached job id; `--batch-timeout <d>`, `--json` | the answer; the id while pending |
 | `wait <job-id>` | Waits on a detached job; `--batch-timeout <d>` (default 30m), `--json` | one line, or `{job_id, state, detail}` |
-| `cancel <job-id>` | Stops a detached job; `--json` | one line, or the service's JSON |
+| `cancel <job-id>` | Stops a detached job, or a repository job running on this machine (C-JOB-1); `--json` | one line, or the service's JSON |
 | `self-test` | Checks code and environment; `--json`, `--agent`, `--role production\|dev` | rows, or one last-line JSON with `code` and `environment` lists |
+| `doctor` | Why a run would find no lane, without a job: the job service answers, its token is present, its repository list (`--repo <name>`: that one is on it), free accounts; `--json`. Read only: GET requests and one secret read, nothing written | four lines `ok   <check>: ...` or `FAIL <check>: reason=<code> ...`; with `--json`, `{ok, checks: [{name, ok, code, detail}]}` |
 | `serve` | Runs the job service from the config `service` block until a stop signal (section 2.4) | none; one stderr line when it listens |
 
-- C-CMD-1. `wait`, `cancel` and detached `collect` talk to a job service. They refuse with exit 2 when no service is configured. The job service (`serve`, section 2.4) and its client ship in the public package. Every request the client sends ends at once on a stop signal, or after its 30-second timeout.
+- C-CMD-1. `wait`, `cancel` and detached `collect` talk to a job service. They refuse with exit 2 when no service is configured, except `cancel` of a repository job this machine runs (C-JOB-1). The job service (`serve`, section 2.4) and its client ship in the public package. Every request the client sends ends at once on a stop signal, or after its 30-second timeout.
 - C-CMD-2. There is no `decide`, `message`, `seed` or `credit-running` command, and no `decision` kind: `docs/duties.md` gives each reason. A one-word answer is a plain `run` that asks for one word.
 - C-CMD-3. An unknown command or argument exits 2. A usage error on a known command prints the error and that command's usage line on stderr; an unknown command prints the error and the whole help text. A command with no name exits 2.
 - C-CMD-4. `status` accepts only `--json` and `--pool-only`. `keys` accepts only `--json`. `api` accepts no argument.
@@ -55,7 +56,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 | `--max-tokens` | 1 to 128000 | Whole number |
 | `--timeout` | minutes | Whole number, 1 to 720 |
 | `--batch-timeout` | `30m`, `90s`, `2h`, or bare seconds | At most 12h |
-| `--repo`, `--branch` | name | Go together; run through the job service only. Repo `[A-Za-z0-9][A-Za-z0-9._-]{0,99}`; a `git push` to another branch in the prompt is refused |
+| `--repo`, `--branch` | name | Go together; run through the job service, or on this machine when no service is set (C-JOB-1). Repo `[A-Za-z0-9][A-Za-z0-9._-]{0,99}`; a `git push` to another branch in the prompt is refused |
 | `--caller` | short name | `[A-Za-z0-9._:/-]{1,80}`; goes on every event and run line |
 | `--job-id` | 12 lower-case hex characters | The id the job service knows the job by; made by the caller. Without it the client makes one |
 | `--deny-settings` | file | One JSON object holding only a `permissions` block |
@@ -70,7 +71,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 
 - C-FLG-1. Both `--flag value` and `--flag=value` are accepted. `--lane` is refused (exit 2): the lane is chosen from the job.
 - C-FLG-2. The caller guard is a plug-in point, filled the same way a private adapter plugs in (C-ADP-5): an engine provider `callerGuard(job, { config, env, cwd, home })` that answers null, `{ refused: <why> }` or `{ board: true }`. A refused job exits 10 with `refused: <why>` before any lane, and a run line is still written; a `board` answer runs a judgment job with nothing to read as text, as a `run:<id>` caller does. The public package ships no guard: the board-session guard lives in the private layer.
-- C-FLG-3. stderr carries one status line per run: `[poolshark] lane=<lane> key=<name>|account=<n> model=<m> cost=<usd|not reported>`, then a line for the end state (`job failed: ...`, `settled: ... It may be billed; do not re-run`, `lane=none reason=...`, `still processing: collect with poolshark collect <id>`).
+- C-FLG-3. stderr carries one status line per run: `[poolshark] lane=<lane> key=<name>|account=<n> model=<m> cost=<usd|not reported>`, then a line for the end state (`job failed: ...`, `settled: ... It may be billed; do not re-run`, `lane=none reason=<code> <sentence> (<what each lane said>)`, `still processing: collect with poolshark collect <id>`).
 
 ### 2.3 Exit codes
 
@@ -84,10 +85,12 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 | 5 | Settled, may be billed: do not re-run. Kept 24 hours by request hash |
 | 10 | Refused, not billed |
 
+- C-EXIT-6. A run that ends with no lane names its cause with one code from a fixed list, on the `lane=none` line: `unreachable` (the job service does not answer, or no job service is set up for a `--repo` job), `no-token` (the service token is missing or refused), `repo-not-listed` (the service does not hold the `--repo` repository), `accounts-full` (every account and key here, or the service at capacity, has no room; also any cause on this machine alone), `draining` (the service is restarting). The cause the job service gave wins over this machine's. Exit codes do not change: 3 for no lane; a `--repo` job the service refuses stays exit 1, with the `lane=none reason=repo-not-listed` line in place of `job failed`. `doctor` exits 0 when all four checks pass, else 3.
 - C-EXIT-1. `status`, `keys`, `credit` and `tick` exit 0 on any read, including a read with warnings; a source that cannot be read is a field in the output, not an exit code.
 - C-EXIT-2. `self-test` exits 1 on a code fault and 3 on an environment fault.
 - C-EXIT-3. `lend` exits 0 with a lease, 3 when no app in the column has room, 2 on usage or a bad column name. `report` exits 0 when recorded, 2 on usage or an unknown or expired lease.
 - C-EXIT-4. `wait` exits 0 done, 4 pending (the 30-minute cap or the timeout is a pending state), 1 on a lost lane or a failure. `cancel` exits 0 or 1. `serve` exits 0 after a drain, 2 with no `service` block, 1 when its token cannot be read.
+- C-JOB-1. With no `remote` block, `run --repo <name> --branch <branch>` runs on this machine as a job runner (`docs/job-runner.md`): it takes the lane with room, runs the agent in a fresh clone of the branch from the `origin` of its folder, lets the job push only that branch, and pushes the job's unpushed commits to it after an ok run. A stderr line `job <id> is running` names the job; `cancel <id>` stops its process group. Exit 0 done, 2 a call it does not take (no `--branch`, a folder of another repository, a branch not pushed, `main` or `master`), 3 no room, 1 a failed job. Test: `test/engine/repo-job.test.mjs`.
 - C-EXIT-5. A fatal fault in the command itself prints `[poolshark] fatal: <message up to 300 chars>` and exits 1.
 
 ### 2.4 The job service
@@ -101,6 +104,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 | `GET /jobs/<id>` | 202 `{jobId, status}` while `queued` or `running`, then the stored answer `{jobId, exitCode, result, reason, lane, account, model}`; 404 for an id it never took |
 | `POST /jobs/<id>/cancel` | `{state: "cancelled"}` or `{state: "already-done"}` |
 | `GET /repos` | `{repos: [names]}` |
+| `GET /room` | `{accounts, free}`: the pool accounts the service reads and how many have room; both null when the list cannot be read |
 
 - C-SVC-1. The caller makes the job id. The service writes each id it takes to `<stateDir>/service/jobs/` before the job starts and refuses that id again with 409 `{seen: true}`, also after a restart: a job never runs twice. A job a restart cut off is stored as failed and never started again. A job refused with 429, 503 or 4xx is not seen, so the caller may send it again.
 - C-SVC-2. The client runs a job on its own machine only when the service never acknowledged it (no 202): unreachable, restarting, at capacity, or refused. After a 202, or after a request that left with no answer, the job is the service's (exit 1 or 5), never another lane. An id the service has seen ends with exit 5 and the `collect` line. A repository job never runs on the client.
@@ -281,6 +285,7 @@ Each row keeps the plan's row order. Every test file in the table passes on pool
 | 8 | Dropped: `decide`, `message`, `seed`, `credit-running` | C-CMD-2, `docs/duties.md` | `test/engine/remote.test.mjs` (`message` is an unknown command) |
 | 9 | Remote client: the caller's job id, local runs only for a job the service never acknowledged, local-only callers | C-CMD-1, C-FLG-2, C-SVC-1 to C-SVC-4 | `test/engine/remote.test.mjs` |
 | 10 | Job service | Section 2.4 | `test/service/service.test.mjs` |
+| 17 | No-lane reason codes; `doctor` | C-EXIT-6, section 2.1 row `doctor`, `GET /room` | `test/engine/no-lane-reasons.test.mjs`, `test/engine/doctor.test.mjs` |
 | 11 | `status`, `--pool-only`, `self-test`, `keys`, `wait`, `cancel`, `collect`, `--dry-run`, every `run` flag, settings parsing | section 2 (C-CMD-3, C-CMD-4, C-FLG-1 to C-FLG-3, C-EXIT-2, C-EXIT-4), section 4 | `test/engine/cli.test.mjs`, `status.test.mjs`, `selftest.test.mjs`, `settings.test.mjs` |
 | 12 | Install job | C-CMD-2 (private layer installs the package) | (private layer) |
 | 13 | Credit events (11 outcome words, alarm) | C-EVT-1 to C-EVT-3 | `test/engine/events.test.mjs` |
