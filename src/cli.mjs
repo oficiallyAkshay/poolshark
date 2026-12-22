@@ -43,11 +43,11 @@ export const HELP = [
 	"       poolshark collect <job-id> | wait <job-id> | cancel <job-id>",
 	"       poolshark serve           (the job service: the config's service block; another machine's run sends it jobs)",
 	"       poolshark self-test [--json]",
-	"       poolshark tick [--json] [--dry-run]   (credit readings, expiry warnings, rule 2 reset claims; run it every 15 minutes)",
+	"       poolshark tick [--json] [--dry-run]   (reads credit, warns before it expires, claims a free reset before it ends; run it every 15 minutes)",
 	"       poolshark credit [--json]             (credit left per organization, as the last tick read it)",
 	"       poolshark resets list [--json] | resets claim <account> [--grant <id>] [--json]",
 	"       poolshark lend <column> | report <lease> --remaining <n> --reset-at <time>",
-	"       poolshark help",
+	"       poolshark help | --version",
 	"exit codes: 0 done, 1 failed, 2 usage, 3 no lane, 4 batch pending, 5 settled (may be billed; do not re-run), 10 refused (not billed)",
 ].join("\n");
 
@@ -167,6 +167,12 @@ export async function run(proc = process, deps = {}) {
 		proc.exitCode = code;
 		return code;
 	};
+	// The version needs no config: a broken config file must not hide it.
+	const first = proc.argv[2];
+	if (first === "--version" || first === "-v") {
+		await out(`${JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version}\n`);
+		return (proc.exitCode = EXIT.OK);
+	}
 	let argv;
 	let setup;
 	let configFile = null;

@@ -132,6 +132,20 @@ test("an engine command goes to the engine: help prints the poolshark help and e
 	assert.equal(proc.out, `${HELP}\n`);
 });
 
+test("--version and -v print the package version and exit 0, before any config is read", async () => {
+	const { version } = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+	for (const flag of ["--version", "-v"]) {
+		const proc = fakeProc([flag], {});
+		assert.equal(await run(proc, { env: { POOLSHARK_CONFIG: "/nonexistent/config.json" } }), 0);
+		assert.equal(proc.out, `${version}\n`);
+	}
+});
+
+test("the help text uses plain words: no internal rule numbers", () => {
+	assert.doesNotMatch(HELP, /rule \d/);
+	assert.match(HELP, /poolshark help \| --version/);
+});
+
 test("an unknown command exits 2 with the usage; a bad config file exits 2 before any command runs", async () => {
 	const proc = fakeProc(["frobnicate"], {});
 	assert.equal(await run(proc, { env: { POOLSHARK_STATE_DIR: setup() } }), 2);
