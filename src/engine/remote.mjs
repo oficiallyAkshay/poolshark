@@ -80,10 +80,11 @@ export function otherBranchPushRefusal(prompt, branch) {
 	return null;
 }
 
-/** The job service's /health: `{ reachable, draining }`. A draining service answers 200 but takes no job. */
-export async function serviceHealth(url, fetch) {
+/** The job service's /health: `{ reachable, draining }`. A draining service answers 200 but takes no job. A stop (`signal`) ends the request at once. */
+export async function serviceHealth(url, fetch, signal) {
 	try {
-		const res = await fetch(`${url.replace(/\/+$/, "")}/health`, { signal: AbortSignal.timeout(4000) });
+		const timeout = AbortSignal.timeout(4000);
+		const res = await fetch(`${url.replace(/\/+$/, "")}/health`, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
 		const json = await res.json();
 		const reachable = res.status === 200 && json?.ok === true;
 		return { reachable, draining: reachable && json.draining === true };

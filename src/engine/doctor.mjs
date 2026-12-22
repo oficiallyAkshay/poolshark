@@ -68,7 +68,7 @@ export async function doctor(d, { repo } = {}) {
 		checks.push(accountsRow(await d.readPoolList().catch(() => null), "on this machine"));
 		return { ok: checks.every((c) => c.ok), checks };
 	}
-	const health = await serviceHealth(target.url, d.fetch);
+	const health = await serviceHealth(target.url, d.fetch, d.signal);
 	if (!health.reachable) checks.push(fail("service", "unreachable", `the job service at ${target.url} does not answer`));
 	else if (health.draining) checks.push(fail("service", "draining", `the job service at ${target.url} is restarting and takes no new job`));
 	else checks.push(pass("service", `the job service at ${target.url} answers`));
