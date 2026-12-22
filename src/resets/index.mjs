@@ -13,6 +13,8 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { maskEmail } from "../engine/room.mjs";
+import { pidAlive } from "../engine/running.mjs";
 import { appendState, writeState } from "../engine/state-file.mjs";
 
 const H = 3_600_000;
@@ -26,14 +28,6 @@ export const TICK_MS = 15 * 60_000;
 /** A claim whose answer was lost blocks the same grant for this long. */
 export const MAYBE_SPENT_MS = 24 * H;
 const LOCK_STALE_MS = 5 * 60_000;
-
-/** An address shown as its first letter and its domain's last part: "a…@….com". */
-export function maskEmail(email) {
-	if (typeof email !== "string" || !email.includes("@")) return email ? "…" : null;
-	const [user, domain] = email.split("@");
-	const tld = domain.includes(".") ? domain.slice(domain.lastIndexOf(".")) : "";
-	return `${user.slice(0, 1)}…@…${tld}`;
-}
 
 /** A time in UTC: "Thu Dec 10, 22:00 UTC". Null stays "—". */
 export function utc(iso) {
@@ -104,21 +98,11 @@ export function appendEvent(eventsDir, event) {
 	}
 }
 
-const alive = (pid) => {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (e) {
-		return e?.code === "EPERM";
-	}
-};
-
 /** One claim lock per account: a file made with the exclusive flag, holding the owner's process id. A dead or old owner's lock is taken over once. */
 export async function withClaimLock(file, fn, now = Date.now) {
-	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
 	for (let attempt = 0; ; attempt++) {
 		try {
-			fs.writeFileSync(file, JSON.stringify({ pid: process.pid, at: now() }), { flag: "wx", mode: 0o600 });
+			writeState(file, JSON.stringify({ pid: process.pid, at: now() }), { exclusive: true });
 			break;
 		} catch (e) {
 			if (e?.code !== "EEXIST") throw e;
@@ -126,7 +110,7 @@ export async function withClaimLock(file, fn, now = Date.now) {
 			try {
 				owner = JSON.parse(fs.readFileSync(file, "utf8"));
 			} catch {}
-			const dead = !owner || !alive(owner.pid) || now() - owner.at > LOCK_STALE_MS;
+			const dead = !owner || !pidAlive(owner.pid) || now() - owner.at > LOCK_STALE_MS;
 			if (!dead || attempt >= 1) throw Object.assign(new Error(`claim lock ${path.basename(file)} is held`), { name: "LockBusy" });
 			fs.rmSync(file, { force: true });
 		}

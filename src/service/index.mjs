@@ -23,6 +23,7 @@ import os from "node:os";
 import path from "node:path";
 import { exec as defaultExec } from "../engine/exec.mjs";
 import { roomOf } from "../engine/room.mjs";
+import { stateFolder, writeState } from "../engine/state-file.mjs";
 import { JOB_ID_RE, PROTOCOL_VERSION, REMOTE_MAX_TIMEOUT_MINUTES, SERVICE_KINDS } from "../engine/remote.mjs";
 
 export const MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -81,9 +82,9 @@ export function runArgs(body, worktree) {
 export function createService({ config, token, stateDir = config.stateDir, command, env = process.env, exec = defaultExec, now = Date.now, readPoolList = async () => null }) {
 	const svc = config.service;
 	const jobsDir = path.join(stateDir, "service", "jobs");
-	fs.mkdirSync(jobsDir, { recursive: true, mode: 0o700 });
+	stateFolder(jobsDir);
 	const file = (id) => path.join(jobsDir, `${id}.json`);
-	const write = (id, rec) => fs.writeFileSync(file(id), `${JSON.stringify(rec)}\n`, { mode: 0o600 });
+	const write = (id, rec) => writeState(file(id), `${JSON.stringify(rec)}\n`);
 	const read = (id) => {
 		try {
 			return JSON.parse(fs.readFileSync(file(id), "utf8"));
@@ -115,7 +116,7 @@ export function createService({ config, token, stateDir = config.stateDir, comma
 		const added = await git(["-C", clone, "-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", dir, "FETCH_HEAD"]);
 		if (added.code !== 0) return { error: `a worktree of ${body.repo} could not be made` };
 		const hooks = path.join(stateDir, "service", "hooks", id);
-		fs.mkdirSync(hooks, { recursive: true, mode: 0o700 });
+		stateFolder(hooks);
 		fs.writeFileSync(path.join(hooks, "pre-push"), prePushHook(body.branch), { mode: 0o700 });
 		const brief = `Push branch: ${body.branch}. This is the only branch you may push; push with \`git push origin HEAD:${body.branch}\`.\nWork path: ${dir}. Do all work there.\n\n`;
 		return { dir, hooks, brief, cleanup: () => git(["-C", clone, "worktree", "remove", "--force", dir]).then(() => fs.rmSync(hooks, { recursive: true, force: true })) };
@@ -213,7 +214,7 @@ export function createService({ config, token, stateDir = config.stateDir, comma
 			if (live.size >= svc.maxConcurrent) return send(res, 429, { error: "the service is at capacity" }, { "retry-after": String(RETRY_AFTER_S) });
 			try {
 				// The exclusive create is the one place an id becomes seen: a second request with it gets 409 here.
-				fs.writeFileSync(file(body.jobId), `${JSON.stringify({ jobId: body.jobId, state: "queued", at: new Date(now()).toISOString() })}\n`, { flag: "wx", mode: 0o600 });
+				writeState(file(body.jobId), `${JSON.stringify({ jobId: body.jobId, state: "queued", at: new Date(now()).toISOString() })}\n`, { exclusive: true });
 			} catch {
 				return send(res, 409, { seen: true, jobId: body.jobId, error: "this job id was seen before; the job is not run again" });
 			}

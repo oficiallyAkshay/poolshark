@@ -7,6 +7,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { pidAlive } from "./running.mjs";
 import { writeState } from "./state-file.mjs";
 
 const BUSY_DIR = "pool-busy";
@@ -17,22 +18,12 @@ let counter = 0;
 export function markBusy(stateDir, account) {
 	const file = path.join(stateDir, BUSY_DIR, `${account}.${process.pid}.${counter++}`);
 	try {
-		fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-		fs.writeFileSync(file, "", { mode: 0o600 });
+		writeState(file, "");
 	} catch {
 		return () => {};
 	}
 	return () => fs.rmSync(file, { force: true });
 }
-
-const alive = (pid) => {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (e) {
-		return e.code === "EPERM";
-	}
-};
 
 /** The set of account numbers a live pool job uses now. */
 export function readBusy(stateDir) {
@@ -43,7 +34,7 @@ export function readBusy(stateDir) {
 	} catch {}
 	for (const name of names) {
 		const [account, pid] = name.split(".");
-		if (/^\d+$/.test(account) && /^\d+$/.test(pid) && alive(Number(pid))) busy.add(Number(account));
+		if (/^\d+$/.test(account) && /^\d+$/.test(pid) && pidAlive(Number(pid))) busy.add(Number(account));
 	}
 	return busy;
 }

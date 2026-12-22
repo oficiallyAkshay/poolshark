@@ -10,6 +10,7 @@
  */
 import fs from "node:fs/promises";
 import path from "node:path";
+import { appendState } from "./state-file.mjs";
 
 export const EVENT_LANES = Object.freeze(["credit", "batch", "agent"]);
 // ok: answered. spent: every key spent. rejected: a key refused (401/403). refused: not billed for another reason
@@ -58,8 +59,7 @@ export const eventFile = (dir, nowMs) => path.join(dir, `${new Date(nowMs).toISO
 export async function appendEvent(dir, fields, nowMs = Date.now()) {
 	try {
 		const rec = makeEvent(fields, nowMs);
-		await fs.mkdir(dir, { recursive: true, mode: 0o700 });
-		await fs.appendFile(eventFile(dir, nowMs), `${JSON.stringify(rec)}\n`, { mode: 0o600 });
+		appendState(eventFile(dir, nowMs), `${JSON.stringify(rec)}\n`);
 		return true;
 	} catch {
 		return false;

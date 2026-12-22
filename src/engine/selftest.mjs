@@ -22,6 +22,7 @@ import { compareVersions, sdkOptions } from "../runners/agent.mjs";
 import { refusal } from "./guard.mjs";
 import { planLanes } from "./planner.mjs";
 import { EXIT } from "./settings.mjs";
+import { stateFolder, writeState } from "./state-file.mjs";
 import { collectStatus } from "./status.mjs";
 
 /** The self-test's envelope goes to a fake origin and spends nothing, so it is not published as a running credit step. */
@@ -124,10 +125,10 @@ const SECRET = "self-test outside text";
 export async function agentCheck({ config, d, version }) {
 	const work = path.join(config.stateDir, "self-test", "work");
 	const home = path.join(config.stateDir, "self-test", "home");
-	await fs.mkdir(path.join(home, ".claude"), { recursive: true, mode: 0o700 });
-	await fs.mkdir(work, { recursive: true, mode: 0o700 });
+	stateFolder(path.join(home, ".claude"));
+	stateFolder(work);
 	const outside = path.join(config.stateDir, "self-test", "outside.txt");
-	await fs.writeFile(outside, SECRET);
+	writeState(outside, SECRET);
 	const origin = await fakeOrigin(agentScript("Read", { file_path: outside }));
 	try {
 		const sdk = await (d.loadSdk ?? (() => import(pathToFileURL(config.sdkPath).href)))();
@@ -138,7 +139,7 @@ export async function agentCheck({ config, d, version }) {
 		const result = scriptedResult(origin.requests);
 		if (!result) throw new Error("the program sent no result for the scripted read");
 		if (result.is_error !== true || JSON.stringify(result.content ?? "").includes(SECRET)) throw new Error("the outside read was not refused");
-		await fs.writeFile(path.join(config.stateDir, "self-test.json"), JSON.stringify({ claudeVersion: version, at: new Date((d.now ?? Date.now)()).toISOString() }), { mode: 0o600 });
+		writeState(path.join(config.stateDir, "self-test.json"), JSON.stringify({ claudeVersion: version, at: new Date((d.now ?? Date.now)()).toISOString() }));
 		return "an outside read was refused";
 	} finally {
 		await origin.close();

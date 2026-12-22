@@ -26,6 +26,7 @@ import { AGENT_TIMEOUT_MS, agentState, runAgent } from "../runners/agent.mjs";
 import { DEFAULT_BATCH_TIMEOUT_MS, runBatch } from "../runners/batch.mjs";
 import { creditDeadlineMs, runCredit } from "../runners/credit.mjs";
 import { createPublisher } from "./running.mjs";
+import { appendState, writeState } from "./state-file.mjs";
 import { jobGrant, REFUSED, runPool } from "../runners/pool.mjs";
 import { probeKey } from "./probe.mjs";
 import { remoteBlockReason, runRemote, serviceHealth } from "./remote.mjs";
@@ -76,8 +77,7 @@ async function settledRecently(config, hash, nowMs) {
 
 async function markSettled(config, hash, nowMs, detail) {
 	try {
-		await fs.mkdir(path.dirname(settledFile(config, hash)), { recursive: true, mode: 0o700 });
-		await fs.writeFile(settledFile(config, hash), JSON.stringify({ at: nowMs, detail }), { mode: 0o600 });
+		writeState(settledFile(config, hash), JSON.stringify({ at: nowMs, detail }));
 	} catch {}
 }
 
@@ -85,8 +85,7 @@ export const runLogFile = (config, nowMs) => path.join(config.stateDir, `runs-${
 
 export async function appendRun(config, record, nowMs) {
 	try {
-		await fs.mkdir(config.stateDir, { recursive: true, mode: 0o700 });
-		await fs.appendFile(runLogFile(config, nowMs), `${JSON.stringify(record)}\n`, { mode: 0o600 });
+		appendState(runLogFile(config, nowMs), `${JSON.stringify(record)}\n`);
 	} catch {}
 }
 
@@ -139,8 +138,7 @@ async function recordPoolUse({ d, before, account, startedMs }) {
 		const rise = (window) => (is.usage?.[window]?.pct ?? 0) - (was.usage?.[window]?.pct ?? 0);
 		const pct = Math.max(rise("fiveHour"), rise("sevenDay"));
 		if (!(pct >= 0)) return;
-		await fs.mkdir(d.config.stateDir, { recursive: true, mode: 0o700 });
-		await fs.appendFile(poolUseFile(d.config), `${JSON.stringify({ at: new Date(now).toISOString(), pct })}\n`, { mode: 0o600 });
+		appendState(poolUseFile(d.config), `${JSON.stringify({ at: new Date(now).toISOString(), pct })}\n`);
 	} catch (err) {
 		d.stderr?.(`[${d.config.name}] the pool use of this job was not recorded: ${err.message}\n`);
 	}
