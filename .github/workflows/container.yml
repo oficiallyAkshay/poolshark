@@ -1,0 +1,57 @@
+# The container image on Linux: it builds, runs as a user who is not root, answers healthy only when git and claude start
+# and the state folder can be written, refuses a wrong token, and never takes the same job id twice.
+# A made-up service token, no Claude login and no secret: the job it takes ends without running a model.
+name: container
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TOKEN: made-up-service-token
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -t poolshark-service .
+      - name: The image runs as a user who is not root
+        run: test "$(docker run --rm poolshark-service id -u)" != "0"
+      - name: Start the service
+        run: docker run -d --name svc -p 8000:8000 -e POOLSHARK_SERVICE_TOKEN="$TOKEN" poolshark-service
+      - name: Health is up
+        run: |
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /tmp/health -w '%{http_code}' http://127.0.0.1:8000/health || true)
+            [ "$code" = "200" ] && cat /tmp/health && exit 0
+            sleep 2
+          done
+          cat /tmp/health; docker logs svc; exit 1
+      - name: A wrong token is refused
+        run: test "$(curl -s -o /dev/null -w '%{http_code}' -H 'authorization: Bearer wrong' http://127.0.0.1:8000/repos)" = "401"
+      - name: The same job id sent twice is taken once
+        run: |
+          body='{"jobId":"container-check-1","kind":"mechanical","prompt":"Say ok"}'
+          post() { curl -s -o /dev/null -w '%{http_code}' -X POST -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d "$body" http://127.0.0.1:8000/run; }
+          first=$(post); second=$(post)
+          echo "first $first, second $second"
+          [ "$first" = "202" ] && [ "$second" = "409" ]
+      - name: Health is down when the state folder cannot be written
+        run: |
+          docker run -d --name ro --read-only -p 8001:8000 -e POOLSHARK_SERVICE_TOKEN="$TOKEN" poolshark-service || exit 0
+          sleep 5
+          code=$(curl -s -o /tmp/ro -w '%{http_code}' http://127.0.0.1:8001/health || true)
+          cat /tmp/ro || true
+          [ "$code" != "200" ]
+      - if: always()
+        run: docker logs svc || true
