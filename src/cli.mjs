@@ -20,6 +20,10 @@
  *     "<name>": { type: "app-group", file }                      file: the key-group file (default <state dir>/linear-pools.json)
  *   }
  *
+ * A private setup lives in its own folder: `--setup <dir>` (before any command), else $POOLSHARK_SETUP. Its `config.json`
+ * is the settings file, and that file's `plugins` block names the modules that fill the plug-in points (secrets, accounts,
+ * callerGuard, hooks; src/setup/index.mjs, docs/contract.md section 3.2).
+ *
  * Commands here: tick, credit, resets, lend, report, gh. Every other command is the engine's.
  * Importing this file runs nothing (the engine self-test imports every source file); only running it as the command does.
  */
@@ -42,6 +46,7 @@ import { LendError, mintLinearToken, runLend, runReport } from "./sources/lend.m
 import { mintGithubAppToken } from "./sources/github-apps.mjs";
 import { createLinearGroups } from "./sources/linear-groups.mjs";
 import { findGh, install as installGhWrapper, remove as removeGhWrapper, wrapperRow } from "./gh-wrapper.mjs";
+import { SETTINGS_FILE, hookRunner, loadPlugin, pluginFiles, setupDir } from "./setup/index.mjs";
 
 export const HELP = [
 	'usage: poolshark [--config <file>] run --kind <kind> [--model <id>] [--text-only] [--batchable] [--credit-only] [--max-tokens <n>] [--column <name>] [--provider claude|codex|openai] [--caller <name>] [--job-id <12 hex>] [--dry-run] [--json] -- "<prompt>"',
@@ -58,6 +63,7 @@ export const HELP = [
 	"       poolshark resets requests [--json] | resets approve <id> [--json] | resets reject <id> [--json]   (claims.mode ask: a reset is claimed only after a yes; no answer is a no)",
 	"       poolshark lend <column> | report <lease> --remaining <n> --reset-at <time>",
 	"       poolshark gh install [--bin <path of gh>] [--group <name>] | gh remove [--bin <path of gh>]   (the gh wrapper: a repository's REST reads use a token lent from a GitHub App group, default github-reads)",
+	"       poolshark --setup <dir> <command>     (a private setup: the folder's config.json and the plug-ins it names; else $POOLSHARK_SETUP)",
 	"       poolshark help | --version",
 	"exit codes: 0 done, 1 failed, 2 usage, 3 no lane, 4 batch pending, 5 settled (may be billed; do not re-run), 10 refused (not billed)",
 ].join("\n");
@@ -74,32 +80,38 @@ const adapterNames = (adapter) => {
 	const names = typeof adapter === "string" ? adapter.split("+") : [];
 	return names.length > 0 && names.every((n) => ADAPTERS.includes(n)) && new Set(names).size === names.length ? names : null;
 };
+// What a plug-in fault stops: the secrets plug-in every command that reads a secret, the caller guard every command that runs a job.
+const NO_SECRETS = new Set(["credit", "resets", "gh"]);
+const GUARDED = new Set(["run", "api", "serve"]);
+const HOOKED = new Set(["run", "api", "serve", "tick"]);
 
 const runProgram = (file) =>
 	new Promise((resolve, reject) => {
 		execFile(file, [], { timeout: 30_000, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => (err ? reject(err) : resolve(stdout)));
 	});
 
-/** `--config <file>` or `--config=<file>` before the command: returns { file, argv } with the flag removed. Throws on a missing value. */
-export function takeConfigFlag(argv) {
-	const i = argv.findIndex((a) => a === "--config" || a.startsWith("--config="));
+/** `--config <file>` or `--config=<file>` before the command: returns { file, argv } with the flag removed. Throws on a missing value. `flag` names another flag of the same shape (`--setup`). */
+export function takeConfigFlag(argv, flag = "--config") {
+	const i = argv.findIndex((a) => a === flag || a.startsWith(`${flag}=`));
 	if (i < 0 || (argv.indexOf("--") >= 0 && i > argv.indexOf("--"))) return { file: null, argv };
-	if (argv[i] === "--config") {
-		if (argv[i + 1] === undefined) throw new Error("--config needs a file");
+	if (argv[i] === flag) {
+		if (argv[i + 1] === undefined) throw new Error(`${flag} needs a ${flag === "--config" ? "file" : "folder"}`);
 		return { file: argv[i + 1], argv: [...argv.slice(0, i), ...argv.slice(i + 2)] };
 	}
-	return { file: argv[i].slice("--config=".length), argv: [...argv.slice(0, i), ...argv.slice(i + 1)] };
+	return { file: argv[i].slice(flag.length + 1), argv: [...argv.slice(0, i), ...argv.slice(i + 1)] };
 }
 
 /** The raw engine config and the extra settings, from the environment and the settings file. Throws an Error with a plain message. */
-export function loadSetup(env, { home = os.homedir(), configFile = null } = {}) {
+export function loadSetup(env, { home = os.homedir(), configFile = null, setup = null } = {}) {
 	const stateDir = env.POOLSHARK_STATE_DIR || path.join(home, ".poolshark");
-	const file = configFile || env.POOLSHARK_CONFIG || path.join(stateDir, "config.json");
+	// A named settings file wins; else the setup folder's own; else the state folder's.
+	const named = configFile || env.POOLSHARK_CONFIG || (setup ? path.join(setup, SETTINGS_FILE) : null);
+	const file = named || path.join(stateDir, "config.json");
 	let user = {};
 	try {
 		user = JSON.parse(fs.readFileSync(file, "utf8"));
 	} catch (e) {
-		if (e?.code !== "ENOENT" || configFile || env.POOLSHARK_CONFIG) throw new Error(`config file ${file} is not readable JSON`);
+		if (e?.code !== "ENOENT" || named) throw new Error(`config file ${file} is not readable JSON`);
 	}
 	if (user === null || typeof user !== "object" || Array.isArray(user)) throw new Error("config (root): must be an object");
 	const dir = user.stateDir ?? stateDir;
@@ -115,6 +127,8 @@ export function loadSetup(env, { home = os.homedir(), configFile = null } = {}) 
 		...user,
 	};
 	const extra = Object.fromEntries(SETTING_ONLY.filter((k) => raw[k] !== undefined).map((k) => [k, raw[k]]));
+	const plugins = pluginFiles(user);
+	if (Object.keys(plugins).length > 0 && !setup) throw new Error("config plugins: plug-ins load only from a setup folder (--setup <dir> or POOLSHARK_SETUP)");
 	// The load check (C-CFG-4) runs here, so every command that reads the config stops on the first fault. It reads no secret value.
 	loadConfig(raw);
 	const adapter = extra.secrets?.adapter ?? "env+keychain";
@@ -136,37 +150,44 @@ export function loadSetup(env, { home = os.homedir(), configFile = null } = {}) 
 	const ofType = (type) => Object.values(sources).find((s) => s?.type === type) ?? null;
 	const api = ofType("claude-accounts")?.api;
 	if (api !== undefined && !(typeof api === "string" && API_RE.test(api))) throw new Error("config sources claude-accounts api: must be an https address with no path, or http on 127.0.0.1 or localhost");
-	return { raw, stateDir: raw.stateDir, adapter, onePassword, claimsMode, claimsEnabled: claimsMode !== "off", accountsSource: ofType("claude-accounts"), creditSource: ofType("console-credit"), groupsSource: ofType("app-group") };
+	return { raw, stateDir: raw.stateDir, plugins, adapter, onePassword, claimsMode, claimsEnabled: claimsMode !== "off", accountsSource: ofType("claude-accounts"), creditSource: ofType("console-credit"), groupsSource: ofType("app-group") };
 }
 
 /**
- * The secret adapters the setting names, chained: the first that holds a name wins. `onePassword` is the checked settings block;
- * `onFault(name, error)` hears each failed read (the chain then tries the next adapter).
+ * The secret adapters the setting names, chained: the first that holds a name wins. A setup's own adapter (`first`) is read
+ * before them. `onePassword` is the checked settings block; `onFault(name, error)` hears each failed read (the chain then tries the next adapter).
  */
-export function makeSecrets(adapter, env, { onePassword = null, fetch, exec, now, onFault } = {}) {
+export function makeSecrets(adapter, env, { onePassword = null, fetch, exec, now, onFault, first = null } = {}) {
 	const make = {
 		env: () => createEnvSecrets({ env }),
 		keychain: () => createKeychainSecrets(),
 		[ONE_PASSWORD]: () => createOnePasswordSecrets({ settings: onePassword, env, ...(fetch ? { fetch } : {}), ...(exec ? { exec } : {}), ...(now ? { now } : {}) }),
 	};
-	return chainSecrets(adapterNames(adapter).map((n) => make[n]()), { onFault });
+	const own = first ? [{ name: "setup", get: (n) => first.get(n) }] : [];
+	return chainSecrets([...own, ...adapterNames(adapter).map((n) => make[n]())], { onFault });
 }
 
 /**
  * The key vault the engine walks: names are the environment names that match the key pattern, plus the names an adapter lists by
- * itself (the 1Password references); values come from the secret adapters. `source(name)` is the adapter that gave the value.
+ * itself (the 1Password references) and the names a setup's own adapter lists (`listed`); values come from the secret adapters.
+ * `source(name)` is the adapter that gave the value.
  */
-export function makeVault(secrets, keyPattern, env) {
+export function makeVault(secrets, keyPattern, env, listed = null) {
 	const re = new RegExp(keyPattern);
 	return {
-		list: async () => [...new Set([...Object.keys(env), ...(secrets.names?.() ?? [])])].filter((n) => re.test(n)).sort(),
+		list: async () => [...new Set([...Object.keys(env), ...(secrets.names?.() ?? []), ...(listed ? await listed() : [])])].filter((n) => typeof n === "string" && re.test(n)).sort(),
 		read: (name) => secrets.get(name),
 		source: (name) => secrets.sourceOf?.(name) ?? null,
 	};
 }
 
-/** The logins for the reset rules: the output of the configured accounts program. Throws when it cannot be read. */
-export async function loadAccounts(source, exec = runProgram) {
+/** The logins for the reset rules: a setup's `accounts` plug-in (`own`), else the output of the configured accounts program. Throws when they cannot be read. */
+export async function loadAccounts(source, exec = runProgram, own = null) {
+	if (own) {
+		const list = await own();
+		if (!Array.isArray(list)) throw new Error("the accounts plug-in did not return a list");
+		return list;
+	}
 	if (!source?.accountsCommand) throw new Error("the claude-accounts source has no accountsCommand");
 	const list = JSON.parse(await exec(source.accountsCommand));
 	if (!Array.isArray(list)) throw new Error("the accounts program did not print a JSON array");
@@ -222,7 +243,7 @@ export function ownArgsFault(command, rest) {
 	return null;
 }
 
-const hasResets = (s) => Boolean(s?.beta && s?.claudeVersion && s?.accountsCommand);
+const hasResets = (s, own = false) => Boolean(s?.beta && s?.claudeVersion && (s?.accountsCommand || own));
 const flagValue = (rest, name) => {
 	const i = rest.indexOf(name);
 	return i >= 0 ? rest[i + 1] : undefined;
@@ -257,15 +278,32 @@ export async function run(proc = process, deps = {}) {
 	let argv;
 	let setup;
 	let configFile = null;
+	let dir = null;
 	try {
-		const taken = takeConfigFlag(proc.argv.slice(2));
+		const folder = takeConfigFlag(proc.argv.slice(2), "--setup");
+		const taken = takeConfigFlag(folder.argv);
 		argv = taken.argv;
 		configFile = taken.file ? path.resolve(taken.file) : null;
-		setup = loadSetup(env, { ...deps, configFile: taken.file });
+		dir = setupDir(env, folder.file);
+		setup = loadSetup(env, { ...deps, configFile: taken.file, setup: dir });
 	} catch (e) {
 		return fail(e.message, EXIT.USAGE);
 	}
-	const { raw, stateDir, claimsEnabled, claimsMode, accountsSource, creditSource, groupsSource } = setup;
+	const { raw, stateDir, plugins, claimsEnabled, claimsMode, accountsSource, creditSource, groupsSource } = setup;
+	// The plug-ins of the private setup, each loaded only when this command uses its point. A fault names the plug-in and
+	// stops only what needs it: secrets every command that reads one, the guard every command that runs a job, the
+	// logins only the reset rules; a hooks fault is a warning line.
+	const helpOnly = argv[0] === undefined || argv[0] === "help" || wantsHelp(argv);
+	const plugin = (point, wanted) => (plugins[point] && wanted && !helpOnly ? loadPlugin(dir, point, plugins[point]) : null);
+	let ownSecrets;
+	let ownGuard;
+	try {
+		ownSecrets = await plugin("secrets", !NO_SECRETS.has(argv[0]));
+		ownGuard = await plugin("callerGuard", GUARDED.has(argv[0]));
+	} catch (e) {
+		return fail(e.message, EXIT.USAGE);
+	}
+	const hook = hookRunner(await Promise.resolve(plugin("hooks", HOOKED.has(argv[0]))).catch((e) => e), plugins.hooks, (text) => proc.stderr.write(`[poolshark] ${text}\n`));
 	const now = deps.now ?? Date.now;
 	const fetchFn = deps.fetch ?? globalThis.fetch;
 	// A failed secret read is one line on stderr and one warning event, once for each cause in this process. The line holds no value.
@@ -277,15 +315,15 @@ export async function run(proc = process, deps = {}) {
 		proc.stderr.write(`[poolshark] ${detail}\n`);
 		appendResetEvent(raw.eventsDir, { at: new Date(now()).toISOString(), type: "warning", kind: "secret-not-read", detail: detail.slice(0, 200) });
 	};
-	const secrets = makeSecrets(setup.adapter, env, { onePassword: setup.onePassword, fetch: fetchFn, exec: deps.opExec, now, onFault });
-	const accountsOf = () => loadAccounts(accountsSource, deps.exec);
-	const ctx = hasResets(accountsSource) ? makeContext({ beta: accountsSource.beta, claudeVersion: accountsSource.claudeVersion, stateDir, eventsDir: raw.eventsDir, fetch: fetchFn, now, mode: claimsMode, ...(accountsSource.api ? { api: accountsSource.api } : {}) }) : null;
+	const secrets = makeSecrets(setup.adapter, env, { onePassword: setup.onePassword, fetch: fetchFn, exec: deps.opExec, now, onFault, first: ownSecrets });
+	const accountsOf = async () => loadAccounts(accountsSource, deps.exec, await plugin("accounts", true));
+	const ctx = hasResets(accountsSource, Boolean(plugins.accounts)) ? makeContext({ beta: accountsSource.beta, claudeVersion: accountsSource.claudeVersion, stateDir, eventsDir: raw.eventsDir, fetch: fetchFn, now, mode: claimsMode, ...(accountsSource.api ? { api: accountsSource.api } : {}) }) : null;
 
 	// Help works on every command (contract section 2): it is checked before this file's own commands run anything.
 	if (!OWN.has(argv[0]) || wantsHelp(argv)) {
 		const readResets = ctx ? async () => resetsRows(await readRows(ctx, await accountsOf())) : undefined;
-		const selfCommand = [process.execPath, self, ...(configFile ? ["--config", configFile] : [])];
-		const providers = { vault: makeVault(secrets, raw.keyPattern, env), secrets, env, now, readResets, selfCommand, doctorRows: () => [wrapperRow(findGh(env.PATH))], ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
+		const selfCommand = [process.execPath, self, ...(dir ? ["--setup", dir] : []), ...(configFile ? ["--config", configFile] : [])];
+		const providers = { vault: makeVault(secrets, raw.keyPattern, env, ownSecrets?.list ? () => ownSecrets.list() : null), secrets, env, now, readResets, selfCommand, doctorRows: () => [wrapperRow(findGh(env.PATH))], hook, ...(ownGuard ? { callerGuard: ownGuard } : {}), ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
 		proc.argv = [...proc.argv.slice(0, 2), ...argv];
 		return entry(raw, providers, proc);
 	}
@@ -304,7 +342,7 @@ export async function run(proc = process, deps = {}) {
 				// `lend` gives a GitHub App token only for a group whose name starts with "github".
 				if (!/^github[A-Za-z0-9_-]*$/i.test(group)) return fail(`--group must be a GitHub App group (a name that starts with github), not ${JSON.stringify(group)}\n${usageLine(raw, command)}`, EXIT.USAGE);
 				// The wrapper calls this installed command by the path it was run as, so a later upgrade of the package is used at once.
-				r = installGhWrapper({ bin, poolshark: [path.resolve(proc.argv[1]), ...(configFile ? ["--config", configFile] : [])], cache, group });
+				r = installGhWrapper({ bin, poolshark: [path.resolve(proc.argv[1]), ...(dir ? ["--setup", dir] : []), ...(configFile ? ["--config", configFile] : [])], cache, group });
 			} else r = removeGhWrapper({ bin, cache });
 			await out(`${r.text}\n`);
 			return (proc.exitCode = EXIT.OK);
@@ -359,6 +397,7 @@ export async function run(proc = process, deps = {}) {
 			if (!dryRun) await pruneIntents(raw, now());
 			// A warning is also an event line (C-EVT-4); a dry run writes no event.
 			if (!dryRun) for (const w of result.warnings) appendResetEvent(raw.eventsDir, { at: result.at, type: "warning", kind: w.kind, detail: w.detail });
+		if (!dryRun) for (const w of result.warnings) await hook("warning", { at: result.at, kind: w.kind, detail: w.detail });
 			writeState(path.join(stateDir, "last-tick.json"), `${JSON.stringify({ at: result.at })}\n`);
 			await out(json ? `${JSON.stringify(result)}\n` : `${[`tick at ${result.at}: ${result.claimed.length} reset claimed, ${result.readings.length} org readings`, ...result.warnings.map((w) => `warning: ${w.detail}`)].join("\n")}\n`);
 			return (proc.exitCode = EXIT.OK);
