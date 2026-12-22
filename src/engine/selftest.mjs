@@ -40,6 +40,12 @@ async function moduleFiles(dir = here) {
 	return out;
 }
 
+/** The real path of the file node was started with, or null. */
+async function runningEntry() {
+	if (!process.argv[1]) return null;
+	return fs.realpath(process.argv[1]).catch(() => null);
+}
+
 /** A message reply as the event stream the claude program reads when its request asks for `stream: true`. */
 export function messageEvents(m) {
 	const ev = (type, data) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
@@ -148,7 +154,11 @@ export async function selfTest(d, { agent = false, role } = {}) {
 	const checkedRole = role ?? config.role;
 	const rows = [];
 	await check(rows, "imports", "code", async () => {
-		const files = await moduleFiles();
+		// The running entry (src/cli.mjs started as the bin) is still awaiting its own run(): importing it here would
+		// wait on itself. It has already loaded by the time this check runs, so it is left out.
+		const entry = await runningEntry();
+		const files = [];
+		for (const f of await moduleFiles()) if ((await fs.realpath(f)) !== entry) files.push(f);
 		for (const f of files) await import(pathToFileURL(f).href);
 		return `${files.length} files`;
 	});
