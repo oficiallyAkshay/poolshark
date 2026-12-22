@@ -56,11 +56,12 @@ export function makeEvent({ caller, lane, outcome, status = null, key = null, to
 /**
  * The one event line of a job that asked for a provider other than the default: `{ at, type: "provider", caller, provider,
  * asked, lane, login, outcome, exit_code }`. `asked` says how the job asked: `flag` (--provider) or `column` (--column).
+ * A job that ran on an OpenAI key also has `key`, the key's name (never its value); an OpenAI job always has the field.
  */
-export function makeProviderEvent({ caller, provider, asked, lane, login = null, exitCode }, nowMs) {
-	if (provider !== "codex") throw new TypeError(`provider ${provider} writes no provider event`);
+export function makeProviderEvent({ caller, provider, asked, lane, login = null, key = null, exitCode }, nowMs) {
+	if (provider !== "codex" && provider !== "openai") throw new TypeError(`provider ${provider} writes no provider event`);
 	if (asked !== "flag" && asked !== "column") throw new TypeError(`asked ${asked} is not flag or column`);
-	return { at: new Date(nowMs).toISOString(), type: "provider", caller: typeof caller === "string" && CALLER_RE.test(caller) ? caller : "unknown", provider, asked, lane: String(lane), login: typeof login === "string" ? login : null, outcome: exitCode === 0 ? "ok" : exitCode === 3 ? "no-lane" : "job-failed", exit_code: exitCode };
+	return { at: new Date(nowMs).toISOString(), type: "provider", caller: typeof caller === "string" && CALLER_RE.test(caller) ? caller : "unknown", provider, asked, lane: String(lane), login: typeof login === "string" ? login : null, ...(provider === "openai" || typeof key === "string" ? { key: typeof key === "string" ? key : null } : {}), outcome: exitCode === 0 ? "ok" : exitCode === 3 ? "no-lane" : "job-failed", exit_code: exitCode };
 }
 
 /** Append one provider event. Never throws. Returns true when written. */

@@ -4,6 +4,7 @@
  */
 import { BUILT_IN_KINDS } from "./planner.mjs";
 import { codexRefusal } from "../runners/codex.mjs";
+import { openaiRefusal } from "../runners/openai.mjs";
 import { columnProvider, MAX_RUN_MINUTES, PROVIDERS } from "./settings.mjs";
 
 export const MAX_BATCH_TIMEOUT_MS = 12 * 60 * 60 * 1000;
@@ -57,6 +58,12 @@ export function parseRunArgs(rest, config) {
 		if (column === undefined) return { error: "--provider codex needs a codex-logins source in the config" };
 		out.providerAsked = out.provider === "codex" ? "flag" : "column";
 		Object.assign(out, { provider: "codex", column });
+	} else if ((out.provider ?? columnOf) === "openai") {
+		// The same rule for a paid OpenAI key: only the job's own --provider openai, or its --column with an OpenAI column.
+		const column = out.column ?? Object.keys(config.columns).find((c) => columnProvider(config, c) === "openai");
+		if (column === undefined) return { error: "--provider openai needs an openai-keys source in the config" };
+		out.providerAsked = out.provider === "openai" ? "flag" : "column";
+		Object.assign(out, { provider: "openai", column });
 	} else delete out.provider;
 	if (out.model !== undefined && !MODEL_RE.test(out.model)) return { error: "--model must be a model id" };
 	if (out.jobId !== undefined && !/^[0-9a-f]{12}$/.test(out.jobId)) return { error: "--job-id must be 12 lower-case hex characters" };
@@ -100,6 +107,10 @@ export function parseRunArgs(rest, config) {
 	if (out.provider === "codex") {
 		const unfit = codexRefusal(out);
 		if (unfit) return { error: `--provider codex does not take this job: ${unfit}` };
+	}
+	if (out.provider === "openai") {
+		const unfit = openaiRefusal(out, config);
+		if (unfit) return { error: `--provider openai does not take this job: ${unfit}` };
 	}
 	if (out.envAllow !== undefined) {
 		const names = out.envAllow.split(",").filter(Boolean);
