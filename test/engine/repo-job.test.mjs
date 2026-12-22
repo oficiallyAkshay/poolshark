@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 const CLI = fileURLToPath(new URL("../../src/cli.mjs", import.meta.url));
 const BRANCH = "of/T-1";
 const ID_LINE = /job ([0-9a-f]{12}) is running/;
-const ident = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "noreply@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "noreply@example.invalid" };
+const ident = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "someone@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "someone@example.com" };
 // The tests' own git runs without any hook the calling process set through the environment (GIT_CONFIG_*).
 const bare = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_CONFIG_")));
 const git = (cwd, ...a) => execFileSync("git", ["-c", "commit.gpgsign=false", ...a], { cwd, encoding: "utf8", env: { ...bare, ...ident } }).trim();
