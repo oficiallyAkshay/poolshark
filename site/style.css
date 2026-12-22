@@ -77,6 +77,7 @@ h2{font-size:clamp(32px,4.2vw,58px);max-width:16em}
 .rt-counters span{font-size:14px;color:var(--mute)}
 .rt-counters .is-bad b{color:var(--bad)}
 .rt-svg{width:100%;height:auto;overflow:visible;margin-top:8px}
+.rt-still{max-width:324px;margin:0 auto}
 .rt-ln{fill:none;stroke:#d6d3ca;stroke-width:1.5;stroke-linejoin:round}
 .rt-ln.is-hot{stroke-width:2}
 .rt-ln-wait{stroke:#eab3ae;stroke-dasharray:4 4}

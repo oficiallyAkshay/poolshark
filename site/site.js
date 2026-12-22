@@ -52,7 +52,55 @@
       creditSpentT: creditSpentT, weeklySpentT: weeklySpentT, firstWaitT: firstWaitT };
   }
 
-  if (typeof module !== 'undefined' && module.exports) module.exports = { simulate: simulate, DEFAULT_ORDER: DEFAULT_ORDER };
+  function clamp(x, a, b) { return Math.max(a, Math.min(b, x)); }
+
+  // The drawing is laid out for its real width in pixels (viewBox width = drawn width),
+  // so no text is ever scaled down. Under WIDE_MIN the parts stack; a card too narrow
+  // for its name and expiry on one line puts the expiry on a second line.
+  var WIDE_MIN = 820, TALL_BELOW = 340;
+  function geometry(width) {
+    var W = Math.max(280, Math.round(width)), g;
+    if (W < WIDE_MIN) {
+      var cardW = W - 44, tall = cardW < TALL_BELOW, cardH = tall ? 120 : 100;
+      var gap = Math.min(124, W / 3), cw = Math.min(104, gap - 10);
+      var cx = [W / 2 - gap, W / 2, W / 2 + gap], mid = W / 2;
+      var cardY = [172, 172 + cardH + 12, 172 + 2 * (cardH + 12)];
+      var trayY = cardY[2] + cardH + 16;
+      g = { narrow: true, W: W, H: trayY + 84, cardX: 34, cardW: cardW, cardH: cardH, cardY: cardY,
+        tray: { x: 34, y: trayY, w: cardW, h: 70 },
+        node: { x: mid - 60, y: 84, w: 120, h: 64, cx: mid, cy: 116 },
+        chip: function (k) { return { x: cx[k] - cw / 2, y: 12, w: cw, h: 44 }; } };
+      g.row = tall ? { name: 36, exp: 58, expLeft: true, bar: 70, val: 109 } : { name: 36, exp: 36, bar: 50, val: 89 };
+      g.cc = g.cardY.map(function (y) { return y + cardH / 2; });
+      g.trayY = g.tray.y + 35;
+      g.agentToNode = [0, 1, 2].map(function (k) { return [[cx[k], 56], [cx[k], 70], [mid, 70], [mid, 116]]; });
+      g.nodeToCard = [0, 1, 2].map(function (j) { return [[mid, 116], [18, 116], [18, g.cc[j]], [g.cardX + 8, g.cc[j]]]; });
+      g.oneWeekly = [0, 1, 2].map(function (k) { return [[cx[k], 56], [cx[k], 70], [18, 70], [18, g.cc[1]], [g.cardX + 8, g.cc[1]]]; });
+      g.oneWait = [0, 1, 2].map(function (k) { return [[cx[k], 56], [cx[k], 70], [18, 70], [18, g.trayY], [g.cardX + 8, g.trayY]]; });
+      g.waitSwitch = 3;
+      g.divert = [[18, g.cc[1]], [18, g.trayY], [g.cardX, g.trayY]];
+      g.oneAgents = [0, 1, 2].map(function (k) { return [[cx[k], 56], [cx[k], 70], [18, 70]]; });
+    } else {
+      var wW = Math.round(clamp(W * 0.42, 360, 420)), wX = W - wW - 20, bus = wX - 60;
+      var ncx = Math.round((205 + bus) / 2), nw = Math.min(160, bus - 245);
+      g = { narrow: false, W: W, H: 440, cardX: wX, cardW: wW, cardH: 100, cardY: [14, 126, 238],
+        tray: { x: wX, y: 358, w: wW, h: 70 },
+        node: { x: ncx - nw / 2, y: 126, w: nw, h: 100, cx: ncx, cy: 176 } };
+      g.row = { name: 36, exp: 36, bar: 50, val: 89 };
+      g.cc = g.cardY.map(function (y) { return y + 50; });
+      g.chip = function (k) { return { x: 20, y: g.cc[k] - 22, w: 126, h: 44 }; };
+      g.trayY = g.tray.y + 35;
+      g.agentToNode = [0, 1, 2].map(function (k) { return [[146, g.cc[k]], [205, g.cc[k]], [205, 176], [ncx, 176]]; });
+      g.nodeToCard = [0, 1, 2].map(function (j) { return [[ncx, 176], [bus, 176], [bus, g.cc[j]], [g.cardX + 8, g.cc[j]]]; });
+      g.oneWeekly = [0, 1, 2].map(function (k) { return [[146, g.cc[k]], [205, g.cc[k]], [205, 176], [g.cardX + 8, 176]]; });
+      g.oneWait = [0, 1, 2].map(function (k) { return [[146, g.cc[k]], [205, g.cc[k]], [205, 176], [bus, 176], [bus, g.trayY], [g.cardX + 8, g.trayY]]; });
+      g.waitSwitch = 3;
+      g.divert = [[bus, 176], [bus, g.trayY], [g.cardX, g.trayY]];
+    }
+    return g;
+  }
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = { simulate: simulate, DEFAULT_ORDER: DEFAULT_ORDER, geometry: geometry };
   if (typeof document === 'undefined') return;
 
   document.documentElement.classList.add('js');
@@ -105,47 +153,12 @@
     var d = Math.floor(tc), m = Math.floor((tc - d) * 1440);
     return DAYS[d] + ' ' + pad(Math.floor(m / 60)) + ':' + pad(m % 60);
   }
-  function clamp(x, a, b) { return Math.max(a, Math.min(b, x)); }
-
-  function geometry(narrow) {
-    var g;
-    if (narrow) {
-      var cx = [76, 200, 324];
-      g = { narrow: true, W: 400, H: 596, cardX: 34, cardW: 356, cardH: 100, cardY: [172, 284, 396],
-        tray: { x: 34, y: 512, w: 356, h: 70 },
-        node: { x: 140, y: 84, w: 120, h: 64, cx: 200, cy: 116 },
-        chip: function (k) { return { x: cx[k] - 52, y: 12, w: 104, h: 44 }; } };
-      g.cc = g.cardY.map(function (y) { return y + 50; });
-      g.trayY = g.tray.y + 35;
-      g.agentToNode = [0, 1, 2].map(function (k) { return [[cx[k], 56], [cx[k], 70], [200, 70], [200, 116]]; });
-      g.nodeToCard = [0, 1, 2].map(function (j) { return [[200, 116], [18, 116], [18, g.cc[j]], [g.cardX + 8, g.cc[j]]]; });
-      g.oneWeekly = [0, 1, 2].map(function (k) { return [[cx[k], 56], [cx[k], 70], [18, 70], [18, g.cc[1]], [g.cardX + 8, g.cc[1]]]; });
-      g.oneWait = [0, 1, 2].map(function (k) { return [[cx[k], 56], [cx[k], 70], [18, 70], [18, g.trayY], [g.cardX + 8, g.trayY]]; });
-      g.waitSwitch = 3;
-      g.divert = [[18, g.cc[1]], [18, g.trayY], [g.cardX, g.trayY]];
-      g.oneAgents = [0, 1, 2].map(function (k) { return [[cx[k], 56], [cx[k], 70], [18, 70]]; });
-    } else {
-      g = { narrow: false, W: 1000, H: 440, cardX: 560, cardW: 420, cardH: 100, cardY: [14, 126, 238],
-        tray: { x: 560, y: 358, w: 420, h: 70 },
-        node: { x: 270, y: 126, w: 160, h: 100, cx: 350, cy: 176 } };
-      g.cc = g.cardY.map(function (y) { return y + 50; });
-      g.chip = function (k) { return { x: 20, y: g.cc[k] - 22, w: 126, h: 44 }; };
-      g.trayY = g.tray.y + 35;
-      g.agentToNode = [0, 1, 2].map(function (k) { return [[146, g.cc[k]], [205, g.cc[k]], [205, 176], [350, 176]]; });
-      g.nodeToCard = [0, 1, 2].map(function (j) { return [[350, 176], [500, 176], [500, g.cc[j]], [g.cardX + 8, g.cc[j]]]; });
-      g.oneWeekly = [0, 1, 2].map(function (k) { return [[146, g.cc[k]], [205, g.cc[k]], [205, 176], [g.cardX + 8, 176]]; });
-      g.oneWait = [0, 1, 2].map(function (k) { return [[146, g.cc[k]], [205, g.cc[k]], [205, 176], [500, 176], [500, g.trayY], [g.cardX + 8, g.trayY]]; });
-      g.waitSwitch = 3;
-      g.divert = [[500, 176], [500, g.trayY], [g.cardX, g.trayY]];
-    }
-    return g;
-  }
 
   function Router(host) {
     var mode = host.getAttribute('data-router') === 'one' ? 'one' : 'router';
     if (REVIEW && qparam('mode') === 'one') mode = 'one';
     var sim, jobs, one, sched, END;
-    var T = 0, lastFrame = 0, raf = 0, startAt = 0, started = false, visible = false, narrow = null, S = null;
+    var T = 0, lastFrame = 0, raf = 0, startAt = 0, started = false, visible = false, builtW = 0, S = null;
 
     host.classList.add('rt');
     host.innerHTML =
@@ -195,9 +208,8 @@
       sched = c; END = c[3][0];
     }
 
-    function build(isNarrow) {
-      narrow = isNarrow;
-      var G = geometry(isNarrow);
+    function build(width) {
+      var G = geometry(width);
       svg.setAttribute('viewBox', '0 0 ' + G.W + ' ' + G.H);
       svg.innerHTML = '';
       S = { G: G, lines: [], vis: [1, 1, 0], dots: [], routes: [] };
@@ -206,8 +218,8 @@
         G.agentToNode.forEach(function (p) { mk('path', { d: pts2d(p), 'class': 'rt-ln' }, gL); });
         G.nodeToCard.forEach(function (p) { S.lines.push(mk('path', { d: pts2d(p), 'class': 'rt-ln' }, gL)); });
       } else {
-        (isNarrow ? G.oneAgents : G.oneWeekly).forEach(function (p) { mk('path', { d: pts2d(p), 'class': 'rt-ln' }, gL); });
-        if (isNarrow) mk('path', { d: pts2d([[18, 70], [18, G.cc[1]], [G.cardX, G.cc[1]]]), 'class': 'rt-ln' }, gL);
+        (G.narrow ? G.oneAgents : G.oneWeekly).forEach(function (p) { mk('path', { d: pts2d(p), 'class': 'rt-ln' }, gL); });
+        if (G.narrow) mk('path', { d: pts2d([[18, 70], [18, G.cc[1]], [G.cardX, G.cc[1]]]), 'class': 'rt-ln' }, gL);
         S.divertEl = mk('path', { d: pts2d(G.divert), 'class': 'rt-ln rt-ln-wait' }, gL);
         S.divertEl.style.opacity = 0;
       }
@@ -231,20 +243,20 @@
       var exps = ['expires Sun night', 'renews Mon', ''];
       S.cards = [];
       for (var q = 0; q < 3; q++) {
-        var x = G.cardX, y = G.cardY[q], w = G.cardW, h = G.cardH, cg = mk('g', {}, gN), col = COL[CARD[q]], o = { g: cg };
+        var x = G.cardX, y = G.cardY[q], w = G.cardW, h = G.cardH, R = G.row, cg = mk('g', {}, gN), col = COL[CARD[q]], o = { g: cg };
         o.rect = mk('rect', { x: x, y: y, width: w, height: h, rx: 12, 'class': 'rt-card' }, cg);
         mk('circle', { cx: x + 26, cy: y + 30, r: 11, fill: 'none', stroke: col, 'stroke-width': 1.5 }, cg);
         txt(cg, 'rt-num', x + 26, y + 34.5, String(q + 1), 'middle');
-        txt(cg, 'rt-name', x + 46, y + 36, names[q]);
-        if (exps[q]) txt(cg, 'rt-exp', x + w - 18, y + 36, exps[q], 'end');
-        o.val = txt(cg, 'rt-val', x + 20, y + 89, '');
-        o.note = txt(cg, 'rt-note', x + w - 18, y + 89, '', 'end');
+        txt(cg, 'rt-name', x + 46, y + R.name, names[q]);
+        if (exps[q]) txt(cg, 'rt-exp', R.expLeft ? x + 46 : x + w - 18, y + R.exp, exps[q], R.expLeft ? '' : 'end');
+        o.val = txt(cg, 'rt-val', x + 20, y + R.val, '');
+        o.note = txt(cg, 'rt-note', x + w - 18, y + R.val, '', 'end');
         if (q < 2) {
           o.mw = w - 40;
-          mk('rect', { x: x + 20, y: y + 50, width: o.mw, height: 10, rx: 5, 'class': 'rt-track' }, cg);
-          o.fill = mk('rect', { x: x + 20, y: y + 50, width: o.mw, height: 10, rx: 5, fill: col }, cg);
+          mk('rect', { x: x + 20, y: y + R.bar, width: o.mw, height: 10, rx: 5, 'class': 'rt-track' }, cg);
+          o.fill = mk('rect', { x: x + 20, y: y + R.bar, width: o.mw, height: 10, rx: 5, fill: col }, cg);
         } else {
-          var tg = mk('g', { 'class': 'tk-held' }, cg), tx = x + 20, ty = y + 44, tw = 240, th = 26;
+          var tg = mk('g', { 'class': 'tk-held' }, cg), tx = x + 20, ty = y + R.bar - 6, tw = Math.min(240, w - 40), th = 26;
           mk('rect', { x: tx, y: ty, width: tw, height: th, rx: 6, 'class': 'tk-r' }, tg);
           mk('line', { x1: tx + tw - 40, x2: tx + tw - 40, y1: ty + 3, y2: ty + th - 3, 'class': 'tk-s' }, tg);
           mk('circle', { cx: tx, cy: ty + th / 2, r: 4.5, fill: '#fff' }, tg);
@@ -363,7 +375,7 @@
       // the claimed token flies to weekly usage
       if (sinceClaim >= 0 && sinceClaim < 0.9) {
         var f = sinceClaim / 0.9, e = 1 - Math.pow(1 - f, 3);
-        var x0 = cR.tx + cR.tw / 2, y0 = cR.ty + cR.th / 2, x1 = G.cardX + G.cardW - 40, y1 = G.cardY[1] + 55;
+        var x0 = cR.tx + cR.tw / 2, y0 = cR.ty + cR.th / 2, x1 = G.cardX + G.cardW - 40, y1 = G.cardY[1] + G.row.bar + 5;
         S.ghost.setAttribute('cx', x0 + (x1 - x0) * e); S.ghost.setAttribute('cy', y0 + (y1 - y0) * e); S.ghost.setAttribute('opacity', 1 - f * f);
       } else S.ghost.setAttribute('opacity', 0);
 
@@ -403,8 +415,8 @@
       raf = requestAnimationFrame(frame);
     }
     function layout() {
-      var isN = host.clientWidth < 640;
-      if (narrow !== isN) { build(isN); }
+      var w = Math.round(svg.getBoundingClientRect().width);
+      if (w && w !== builtW) { builtW = w; build(w); }
     }
 
     setMode(mode);
@@ -418,7 +430,7 @@
       b.addEventListener('click', function () {
         var m = b.getAttribute('data-m');
         if (m === mode) { if (fixedT === null) run(); return; }
-        stop(); setMode(m); build(narrow); fixedT = null;
+        stop(); setMode(m); build(builtW); fixedT = null;
         run();
       });
     });
@@ -433,7 +445,7 @@
     } else if (fixedT === null) run();
 
     this.at = function (x) { stop(); resetVis(); render(x, true, 0); render(x, true, 0); };
-    this.setMode = function (m) { stop(); setMode(m); build(narrow); };
+    this.setMode = function (m) { stop(); setMode(m); build(builtW); };
     host.__router = this;
   }
 
@@ -535,6 +547,7 @@
     var list = document.getElementById('re-list'), strip = document.getElementById('strip');
     var wEl = document.getElementById('re-w'), eEl = document.getElementById('re-e'), vEl = document.getElementById('re-v');
     var order = DEFAULT_ORDER.slice(), shown = { w: 0, e: 0 }, dots = [];
+    strip.textContent = ''; /* drop the still squares the page ships for a visit without JavaScript */
     for (var i = 0; i < JOBS; i++) { var d = document.createElement('i'); strip.appendChild(d); dots.push(d); }
     function lis() { return qsa('li', list); }
     function sync(animate) {
