@@ -14,4 +14,4 @@ The front matter has one line: the package name in double quotes, a colon, then 
 
 Before 1.0 a breaking change needs a `minor` and an addition a `patch`; from 1.0 a breaking change needs a `major` and an addition a `minor`.
 
-No workflow reads these files yet: a maintainer applies the highest pending bump to the `version` field at release time. Do not edit the `version` field in a pull request.
+A merge to `main` with pending changesets makes one release by itself (`.github/workflows/release.yml`): the version is the highest pending bump, the changelog is written from the changesets, and the tag, the GitHub release and the npm package (trusted publishing, with provenance) follow. A merge with no changeset releases nothing. Before 1.0 a `major` is released as a minor: going to 1.0 is the owner's word. Do not edit the `version` field in a pull request: the workflow sets it in the packed file.
