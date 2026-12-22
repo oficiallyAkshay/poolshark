@@ -82,7 +82,7 @@ const VERSION_RE = /^\d+\.\d+\.\d+$/;
 const CALLER_NAME_RE = /^[A-Za-z0-9._/-]{1,80}$/;
 const SERVICE_REPO_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
-const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+export const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
 function need(raw, field, check, why) {
 	if (!check(raw[field])) throw new ConfigError(field, why);

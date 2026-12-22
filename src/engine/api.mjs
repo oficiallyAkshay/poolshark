@@ -22,7 +22,7 @@ import { appendEvent } from "./events.mjs";
 import { spreadKeys, scrubKeys } from "./keys.mjs";
 import { createPublisher } from "./running.mjs";
 import { classifyReply, keyHeaders, SendError, send, vaultRetryValue } from "./messages.mjs";
-import { API_ORIGIN, API_PATHS, ENVELOPE_VERSION, ENVELOPE_VERSIONS, EXIT } from "./settings.mjs";
+import { API_ORIGIN, API_PATHS, ENVELOPE_VERSION, ENVELOPE_VERSIONS, EXIT, isObject } from "./settings.mjs";
 
 const REPLY_HEADERS = /^(?:content-type|request-id|retry-after|anthropic-[a-z0-9-]+|x-should-retry)$/i;
 const MAX_TIMEOUT_MS = 12 * 60 * 60 * 1000;
@@ -40,8 +40,6 @@ export function writeSyncAll(fd, text, { writeSync = fs.writeSync } = {}) {
 	}
 	return true;
 }
-
-const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
 /** Check an envelope. `{ envelope }`, or `{ refuse: reason, badVersion }` for a refusal. */
 export function readEnvelope(text) {

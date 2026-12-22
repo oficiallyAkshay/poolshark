@@ -24,7 +24,7 @@ const CANCEL_WAIT_MS = 10_000;
 const jobFile = (config, id) => path.join(config.stateDir, "jobs", `${id}.json`);
 
 /** The repository name of a remote address: its last part without `.git`. */
-export const repoName = (url) =>
+const repoName = (url) =>
 	String(url)
 		.trim()
 		.replace(/\/+$/, "")
