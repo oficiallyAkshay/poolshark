@@ -1,0 +1,160 @@
+/**
+ * src/gh-wrapper.mjs: `poolshark gh install | remove`. The wrapper is a small shell script put in the place of `gh`; the
+ * real program is kept beside it as `gh-real`. The wrapper sends the REST reads of a repository (`gh api repos/...` with no
+ * write flag, `gh run view`, `gh run list`) to a GitHub App token that `poolshark lend <group>` gives, so these reads do
+ * not spend the login's hourly budget. Every other call, and a read the lent token is refused, goes to the real gh with
+ * the login, unchanged. A rate-limit answer is told to the pool with `poolshark report`. `GH_POOL=off` turns it off.
+ *
+ * A gh upgrade that writes `gh` again removes the wrapper: `wrapperRow` names that case for `poolshark status`, and
+ * `poolshark gh install` puts the wrapper back (the new gh becomes `gh-real`). Install and remove are safe to run twice.
+ */
+import fs from "node:fs";
+import path from "node:path";
+
+export const REAL_NAME = "gh-real";
+const MARK = "# poolshark gh wrapper";
+
+const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+
+/** The wrapper's text. `real`: the real gh; `poolshark`: the command words that run the installed poolshark; `cache`: the token cache file; `group`: the lend group. */
+export function wrapperScript({ real, poolshark, cache, group }) {
+	return `#!/bin/sh
+${MARK}: written by \`poolshark gh install\`; \`poolshark gh remove\` puts the real gh back.
+# The REST reads of a repository go to a GitHub App token that Pool Shark lends (group ${group}); every other call, and a
+# read the lent token is refused, goes to the real gh with the login, unchanged. Turn off for one call: GH_POOL=off.
+REAL=${q(real)}
+CACHE=${q(cache)}
+pool() { ${poolshark.map(q).join(" ")} "$@"; }
+[ -n "\${GH_TOKEN:-}\${GITHUB_TOKEN:-}\${GH_ENTERPRISE_TOKEN:-}\${GH_HOST:-}" ] && exec "$REAL" "$@"
+[ "\${GH_POOL:-on}" = off ] && exec "$REAL" "$@"
+[ -t 1 ] && exec "$REAL" "$@"
+route=0
+case "\${1:-}" in
+  run) case "\${2:-}" in view|list) route=1 ;; esac ;;
+  api)
+    route=1; path=""; value=0; first=1
+    for a in "$@"; do
+      if [ $first = 1 ]; then first=0; continue; fi
+      if [ $value = 1 ]; then value=0; continue; fi
+      case "$a" in
+        -X*|--method*|-f*|-F*|--field*|--raw-field*|--input*|--hostname*) route=0 ;;
+        -H|--header|-q|--jq|-t|--template|--cache|-p|--preview) value=1 ;;
+        -*) ;;
+        *) [ -z "$path" ] && path="$a" ;;
+      esac
+    done
+    case "$path" in
+      repos/*|/repos/*) ;;
+      *) route=0 ;;
+    esac ;;
+esac
+[ $route = 1 ] || exec "$REAL" "$@"
+
+now=$(date +%s); exp=0; lease=""; tok=""
+[ -r "$CACHE" ] && IFS=' ' read -r exp lease tok < "$CACHE"
+case "$exp" in ''|*[!0-9]*) exp=0 ;; esac
+if [ "$exp" -le "$now" ]; then
+  out=$(pool lend ${q(group)} 2>/dev/null) || out=""
+  tok=$(printf '%s' "$out" | sed -n 's/.*"secret":"\\([^"]*\\)".*/\\1/p')
+  lease=$(printf '%s' "$out" | sed -n 's/.*"lease":"\\([^"]*\\)".*/\\1/p')
+  umask 077
+  if [ -n "$tok" ] && [ -n "$lease" ]; then
+    printf '%s %s %s\\n' "$((now + 3000))" "$lease" "$tok" > "$CACHE.$$" && mv -f "$CACHE.$$" "$CACHE"
+    # Tell the pool this App's budget, so the next lend takes the App with the most room.
+    ( b=$(GH_TOKEN="$tok" "$REAL" api rate_limit --jq '.resources.core|"\\(.remaining) \\(.reset)"' 2>/dev/null) && set -- $b && pool report "$lease" --remaining "$1" --reset-at "$2" ) >/dev/null 2>&1 &
+  else
+    tok=""; printf '%s none none\\n' "$((now + 60))" > "$CACHE.$$" && mv -f "$CACHE.$$" "$CACHE"
+  fi
+fi
+[ -z "$tok" ] || [ "$tok" = none ] && exec "$REAL" "$@"
+
+t=$(mktemp -d "\${TMPDIR:-/tmp}/gh-pool.XXXXXX") || exec "$REAL" "$@"
+GH_TOKEN="$tok" "$REAL" "$@" > "$t/o" 2> "$t/e" < /dev/null; rc=$?
+if [ $rc -eq 0 ]; then cat "$t/o"; cat "$t/e" >&2; rm -rf "$t"; exit 0; fi
+if grep -qi 'rate limit' "$t/e" "$t/o" 2>/dev/null; then
+  rm -f "$CACHE"
+  ( pool report "$lease" --remaining 0 --reset-at "$((now + 1800))" ) >/dev/null 2>&1
+fi
+rm -rf "$t"
+exec "$REAL" "$@"
+`;
+}
+
+/** Is this file a Pool Shark gh wrapper (this one, or an earlier hand-placed one that keeps the real gh as gh-real)? */
+export function isWrapper(file) {
+	let head;
+	try {
+		const fd = fs.openSync(file, "r");
+		const buf = Buffer.alloc(4096);
+		head = buf.subarray(0, fs.readSync(fd, buf, 0, 4096, 0)).toString("latin1");
+		fs.closeSync(fd);
+	} catch {
+		return false;
+	}
+	return head.startsWith("#!/bin/sh") && head.includes(REAL_NAME) && /pool ?shark/i.test(head);
+}
+
+const exists = (file) => {
+	try {
+		fs.lstatSync(file);
+		return true;
+	} catch {
+		return false;
+	}
+};
+
+/** The first executable `gh` on PATH, or null. */
+export function findGh(PATH = "") {
+	for (const dir of PATH.split(path.delimiter).filter(Boolean)) {
+		const file = path.join(dir, "gh");
+		try {
+			fs.accessSync(file, fs.constants.X_OK);
+			if (fs.statSync(file).isFile()) return file;
+		} catch {}
+	}
+	return null;
+}
+
+/** The wrapper's state at `bin`: "in place", "removed by a gh upgrade" (gh is a real program again and gh-real is still beside it), "not installed", or "no gh". */
+export function wrapperState(bin) {
+	if (!bin || (!exists(bin) && !exists(path.join(path.dirname(bin), REAL_NAME)))) return "no gh";
+	const real = exists(path.join(path.dirname(bin), REAL_NAME));
+	if (isWrapper(bin)) return real ? "in place" : "broken: gh-real is missing";
+	return real ? "removed by a gh upgrade" : "not installed";
+}
+
+/**
+ * Put the wrapper at `bin`. A real gh there becomes gh-real (an upgraded gh replaces the older gh-real). A wrapper already
+ * there is rewritten only when its text differs. Returns { changed, text }. Throws an Error with a plain message.
+ */
+export function install({ bin, poolshark, cache, group }) {
+	if (!bin) throw new Error("no gh found on PATH; name it with --bin <path of gh>");
+	const real = path.join(path.dirname(bin), REAL_NAME);
+	const text = wrapperScript({ real, poolshark, cache, group });
+	if (isWrapper(bin)) {
+		if (!exists(real)) throw new Error(`${bin} is a wrapper but ${real} is missing; put the real gh there first`);
+		if (fs.readFileSync(bin, "utf8") === text) return { changed: false, text: `the gh wrapper is already in place at ${bin}` };
+	} else {
+		if (!exists(bin)) throw new Error(`${bin} does not exist`);
+		fs.renameSync(bin, real);
+	}
+	const tmp = `${bin}.poolshark-${process.pid}`;
+	fs.writeFileSync(tmp, text, { mode: 0o755 });
+	fs.chmodSync(tmp, 0o755);
+	fs.renameSync(tmp, bin);
+	return { changed: true, text: `the gh wrapper is in place at ${bin}; the real gh is ${real}` };
+}
+
+/** Put the real gh back at `bin`. Returns { changed, text }. Throws when the wrapper is there but gh-real is not. */
+export function remove({ bin, cache }) {
+	if (!bin) return { changed: false, text: "no gh found on PATH; nothing to remove" };
+	const real = path.join(path.dirname(bin), REAL_NAME);
+	if (exists(bin) && !isWrapper(bin)) return { changed: false, text: `the gh wrapper is not installed at ${bin}` };
+	if (!exists(real)) {
+		if (!exists(bin)) return { changed: false, text: `no gh at ${bin}; nothing to remove` };
+		throw new Error(`${real} is missing, so the real gh cannot be put back at ${bin}`);
+	}
+	fs.renameSync(real, bin);
+	if (cache) fs.rmSync(cache, { force: true });
+	return { changed: true, text: `the real gh is back at ${bin}` };
+}
