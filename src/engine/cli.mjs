@@ -299,15 +299,18 @@ async function runCommand(rest, { config, deps, io, env, keyWalk, fetch, usage }
 		}
 		return steps.length > 0 ? EXIT.OK : job.creditOnly ? EXIT.FAILED : EXIT.NO_LANE;
 	}
-	if (job.repo && !config.remote) return localRepoJob(job, d, { config, args, io, cwd: path.resolve(job.cwd ?? deps.cwd ?? process.cwd()), usage });
-	return report(await runJob(job, d), { config, args, io });
+	// The event hooks of a private setup (the `hook` provider): a request here, a failed job in report. Neither holds the prompt.
+	const hook = deps.hook;
+	await hook?.("request", { at: new Date((deps.now ?? Date.now)()).toISOString(), caller: job.caller ?? null, kind: job.kind, column: job.column ?? null, model: job.model ?? null, repo: job.repo ?? null });
+	if (job.repo && !config.remote) return localRepoJob(job, d, { config, args, io, hook, cwd: path.resolve(job.cwd ?? deps.cwd ?? process.cwd()), usage });
+	return report(await runJob(job, d), { config, args, io, hook });
 }
 
 /**
  * A repository job with no job service: it runs on this machine in a fresh clone of its branch (repo-job.mjs), on the
  * lane with room, as a folder job. Commits it did not push are pushed to its branch after an ok run.
  */
-async function localRepoJob(job, d, { config, args, io, cwd, usage }) {
+async function localRepoJob(job, d, { config, args, io, hook, cwd, usage }) {
 	const announce = (id) => io.stderr(`[${config.name}] job ${id} is running on this machine in a fresh checkout of ${job.branch}\n`);
 	const work = await prepareRepoJob(job, d, { cwd, announce });
 	if (work.usage) return usage(work.usage);
@@ -316,9 +319,9 @@ async function localRepoJob(job, d, { config, args, io, cwd, usage }) {
 		const res = await runJob({ ...rest, cwd: work.dir, prompt: `${work.brief}${job.prompt}` }, { ...d, env: work.env });
 		if (res.exitCode === EXIT.OK) {
 			const fault = await pushRepoJob(job, work, d);
-			if (fault) return report({ ...res, exitCode: EXIT.FAILED, reason: fault }, { config, args, io });
+			if (fault) return report({ ...res, exitCode: EXIT.FAILED, reason: fault }, { config, args, io, hook });
 		}
-		return report(res, { config, args, io });
+		return report(res, { config, args, io, hook });
 	} finally {
 		work.cleanup();
 	}
@@ -469,10 +472,11 @@ export function noLaneLine(config, code, detail) {
 	return `[${config.name}] lane=none reason=${code} ${NO_LANE_REASONS[code]}${said}\n`;
 }
 
-/** Print one run's outcome: the answer (or the JSON record) on stdout, one status line on stderr. */
-export async function report(res, { config, args, io }) {
+/** Print one run's outcome: the answer (or the JSON record) on stdout, one status line on stderr. A run that did not end ok or pending fires the `failedJob` hook first. */
+export async function report(res, { config, args, io, hook }) {
 	const n = config.name;
 	const rec = res.record;
+	if (res.exitCode !== EXIT.OK && res.exitCode !== EXIT.PENDING) await hook?.("failedJob", { at: rec.ts ?? null, caller: rec.caller ?? null, kind: rec.kind ?? null, lane: rec.lane ?? null, exitCode: res.exitCode, reasonCode: res.reasonCode ?? null, reason: res.reason ? scrub(res.reason) : null });
 	const who = rec.key_item_id ? `key=${rec.key_item_id}` : `account=${rec.account}`;
 	const noLane = res.exitCode === EXIT.NO_LANE || Boolean(res.reasonCode);
 	// A job that asked for Codex or OpenAI says so on its status line.
