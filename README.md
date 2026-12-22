@@ -74,7 +74,8 @@ poolshark reads one JSON file: `--config <file>`, else `$POOLSHARK_CONFIG`, else
 }
 ```
 
-- `secrets.adapter` is `env`, `keychain` or `env+keychain`. Credit keys are the environment names that match `ANTHROPIC_API_KEY_<NAME>`.
+- `secrets.adapter` lists the places keys are read from, joined by `+` and tried in order: `env`, `keychain` (macOS) and `1password`. Credit keys are the environment names that match `ANTHROPIC_API_KEY_<NAME>`, plus the 1Password references with such a name.
+- `1password` reads a key by service account or by a Connect server, on a Mac or on Linux. The settings hold references (vault, item, field), never a value, and the machine needs only its one token: [docs/1password.md](docs/1password.md).
 - `claims.mode` is `auto`, `ask` or `off`. `auto` claims a reset when a rule wants it. `ask` makes a request and claims only after your yes (see [Approve each reset](#approve-each-reset)). `off` turns automatic claims off. The older `claims.enabled` still works: `true` is `auto` and `false` is `off`.
 - `sources` holds one entry for each service. `console-credit` needs `planUsd` and `grantDay` for each org; an org with no paid plan has `planUsd` 0. `adminKey` and `keys` are names of secrets, never values.
 - `columns` sets the order of tiers for a column. `kindColumns` maps a job kind to a column.
@@ -150,7 +151,7 @@ When no lane takes a job, the `lane=none` line names the cause with one code: `u
 
 ## Security and limits
 
-poolshark needs your own API keys and Claude logins, read through the environment or the macOS keychain, and sends each only to the service it belongs to. A Codex login stays in its own folder: poolshark hands the folder to the `codex` program and never reads the login file. An OpenAI key goes only to `api.openai.com`, and only for a job that asked for it.
+poolshark needs your own API keys and Claude logins, read through the environment, the macOS keychain or 1Password, and sends each only to the service it belongs to. A Codex login stays in its own folder: poolshark hands the folder to the `codex` program and never reads the login file. An OpenAI key goes only to `api.openai.com`, and only for a job that asked for it.
 
 - ❌ proxies requests for other people
 - ❌ signs in to a Console page

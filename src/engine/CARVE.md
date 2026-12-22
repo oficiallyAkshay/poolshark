@@ -19,7 +19,7 @@ Private assumptions turned into settings:
 
 Removed text: dated internal-history comments (`router.mjs`, `run-cli.test.mjs`), the progress-pane wording of one test and its fixture, and the module's private repository references in header comments.
 
-Joined: `src/cli.mjs` is the `poolshark` command. It reads the settings file (`--config`, `POOLSHARK_CONFIG`, or `<state dir>/config.json`), builds the env and keychain secret chain, wires the reset lane into the engine, and adds `tick`, `credit`, `resets`, `lend` and `report`. `scripts/consumer-run.mjs` packs the tarball and runs a consumer's suites on an offline install.
+Joined: `src/cli.mjs` is the `poolshark` command. It reads the settings file (`--config`, `POOLSHARK_CONFIG`, or `<state dir>/config.json`), builds the secret chain (env, keychain, 1Password), wires the reset lane into the engine, and adds `tick`, `credit`, `resets`, `lend` and `report`. `scripts/consumer-run.mjs` packs the tarball and runs a consumer's suites on an offline install.
 
 Open differences from `docs/contract.md`: `seed` and `credit-running` are still in the engine (C-CMD-2).
 
