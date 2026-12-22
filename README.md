@@ -4,7 +4,7 @@
   <b>Stacks your AI subscription's API credit, weekly usage and free resets to maximize your usage.</b>
 </p>
 
-<p align="center"><img alt="The poolshark patch: a shark fin over a pool table" src="logo/patch/poolshark-patch.png" width="300"></p>
+<p align="center"><img alt="The poolshark patch: a shark fin over a pool table" src="https://raw.githubusercontent.com/oficiallyAkshay/poolshark/main/logo/patch/poolshark-patch.png" width="300"></p>
 
 Your AI subscription gives you API credit, weekly usage and free resets. poolshark serves one person's agents, loops and scheduled jobs from all three, so a job never waits on a limit that another unit could serve.
 
