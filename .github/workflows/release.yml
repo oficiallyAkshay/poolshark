@@ -7,22 +7,21 @@
 # it dispatches this workflow. There is no per-release hash approval: the owner removed it on 2026-12-19.
 #
 # Setup once per package (owner): npm trusted publisher = this repo + this file;
-# GitHub environment "release" (no reviewer and no wait timer are required: promotion is immediate).
+# GitHub environment "release" (no reviewer and no wait timer are required: publishing is immediate).
 # Flow: the leak scan runs before release on the publisher's own machine, on the record-start
 # commit, and the release record holds its result; release.mjs refuses without it. release.mjs
 # dispatches with the record-start commit (input commit); the check job refuses unless it is the
-# commit the workflow runs on, the build job builds the tarball, and the promote job moves latest
-# only after it proves the registry holds that tarball (dist.integrity).
+# commit the workflow runs on, the build job builds the tarball, and the publish job publishes it
+# straight to latest and then proves the registry holds that tarball (dist.integrity).
 #
 # Action tags are pinned to full commit SHAs, each resolved from the action's own repo with
 # `gh api repos/<owner>/<repo>/tags` and confirmed with `.../commits/<sha>`. Re-resolve them on
 # each template update.
-# Promotion to latest is immediate: no second person approves it, and the owner is the only
-# dispatcher. The promote job moves latest only after it proves that the registry holds the
-# tarball the build job made (dist.integrity); a mismatch or a missing version stops it.
-# npm setup (from npm's documentation; not yet run in Actions): the publish and promote jobs install npm 11.21.0
-# first, because trusted publishing needs npm 11.5.1 or later and moving a dist-tag without a token needs 11.21.0
-# or later. The promote job runs npm dist-tag add, so the npm trusted publisher must be allowed to change dist-tags.
+# Publishing to latest is immediate: no second person approves it, and the owner is the only
+# dispatcher. No dist-tag is moved after the publish, so the npm trusted publisher needs no
+# dist-tag permission. The publish job installs npm 11.21.0 first, because trusted publishing
+# needs npm 11.5.1 or later. After the publish it reads dist.integrity of the published version
+# from the registry; a mismatch or a missing version fails the run.
 # The build job refuses unless package.json version equals the tag without its leading v.
 name: release
 
@@ -45,8 +44,7 @@ permissions:
   contents: read
 
 # Modes: a preflight (the default) runs the check and build jobs and prints the tarball hash; only a
-# dispatch with mode release reaches the publish job. The promote job waits on publish, so it is
-# skipped in a preflight.
+# dispatch with mode release reaches the publish job.
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -103,10 +101,6 @@ jobs:
     if: ${{ inputs.mode == 'release' }}
     runs-on: ubuntu-latest
     environment: release
-    outputs:
-      integrity: ${{ needs.build.outputs.integrity }}
-      name: ${{ needs.build.outputs.name }}
-      version: ${{ needs.build.outputs.version }}
     permissions:
       contents: read
       id-token: write
@@ -122,36 +116,20 @@ jobs:
       - name: Install npm 11.21.0 (trusted publishing needs 11.5.1 or later)
         run: npm install -g npm@11.21.0
       # The leading ./ matters: npm reads a bare dist/<name>.tgz as a GitHub repository.
-      - name: Publish to next with provenance
-        run: npm publish ./dist/*.tgz --provenance --access public --tag next
-
-  promote:
-    needs: publish
-    runs-on: ubuntu-latest
-    environment: release
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          registry-url: https://registry.npmjs.org
-      - name: Install npm 11.21.0 (a dist-tag move without a token needs 11.21.0 or later)
-        run: npm install -g npm@11.21.0
-      - name: Promote next to latest (immediate, no second approval; registry integrity checked first)
+      - name: Publish to latest with provenance
+        run: npm publish ./dist/*.tgz --provenance --access public --tag latest
+      - name: Check the registry holds the built tarball
         env:
-          PKG_NAME: ${{ needs.publish.outputs.name }}
-          PKG_VERSION: ${{ needs.publish.outputs.version }}
-          EXPECTED: ${{ needs.publish.outputs.integrity }}
+          PKG_NAME: ${{ needs.build.outputs.name }}
+          PKG_VERSION: ${{ needs.build.outputs.version }}
+          EXPECTED: ${{ needs.build.outputs.integrity }}
         run: |
-          if [ -z "$PKG_NAME" ] || [ -z "$PKG_VERSION" ] || [ -z "$EXPECTED" ]; then echo "refused: the publish job gave no name, version or integrity"; exit 1; fi
+          if [ -z "$PKG_NAME" ] || [ -z "$PKG_VERSION" ] || [ -z "$EXPECTED" ]; then echo "refused: the build job gave no name, version or integrity"; exit 1; fi
           got=""
-          for try in 1 2 3 4 5; do
+          for _ in 1 2 3 4 5; do
             got=$(npm view "$PKG_NAME@$PKG_VERSION" dist.integrity 2>/dev/null || true)
             [ -n "$got" ] && break
             sleep 10
           done
           if [ -z "$got" ]; then echo "refused: the registry does not hold this version"; exit 1; fi
           if [ "$got" != "$EXPECTED" ]; then echo "refused: the registry integrity differs from the built tarball"; exit 1; fi
-          npm dist-tag add "$PKG_NAME@$PKG_VERSION" latest
