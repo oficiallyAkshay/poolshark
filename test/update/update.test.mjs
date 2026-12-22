@@ -31,7 +31,8 @@ function fakeExec({ versions, bad = {} }) {
 			fs.writeFileSync(path.join(dir, "node_modules", ".package-lock.json"), JSON.stringify({ packages: { "node_modules/poolshark": { integrity: bad[v]?.otherIntegrity ? "sha512-other" : `sha512-${v}` } } }));
 			return { code: 0, stdout: "" };
 		}
-		if (file === "npm" && args[0] === "audit") return { code: 0, stdout: "" };
+		// npm audit signatures audits the dependencies of the folder's package.json: none there, and npm exits 1 (npm 11).
+		if (file === "npm" && args[0] === "audit") return fs.existsSync(path.join(opts.cwd, "package.json")) ? { code: 0, stdout: "" } : { code: 1, stdout: "", stderr: "npm error found no installed dependencies to audit" };
 		if (file === process.execPath) {
 			const v = args[0].split(path.sep).at(-5);
 			if (args[1] === "self-test") return { code: bad[v]?.selfTest ?? 0, stdout: "{}" };
