@@ -32,6 +32,7 @@ import { writeState } from "./engine/state-file.mjs";
 import { appendEvent as appendResetEvent, claimColumnDry, claimReset, listText, makeContext, readRows, resetsRows, tick as resetsTick } from "./resets/index.mjs";
 import { chainSecrets, createEnvSecrets, createKeychainSecrets } from "./secret-adapters/index.mjs";
 import { LendError, mintLinearToken, runLend, runReport } from "./sources/lend.mjs";
+import { mintGithubAppToken } from "./sources/github-apps.mjs";
 import { createLinearGroups } from "./sources/linear-groups.mjs";
 
 export const HELP = [
@@ -199,7 +200,9 @@ export async function run(proc = process, deps = {}) {
 	try {
 		if (command === "lend" || command === "report") {
 			const groups = createLinearGroups({ file: groupsSource?.file ?? path.join(stateDir, "linear-pools.json") });
-			const lendDeps = { groups, secrets, stateFile: path.join(stateDir, "lend-state.json"), now, mint: (app) => mintLinearToken(app, { secrets, fetch: fetchFn }) };
+			// A group whose name starts with "github" holds GitHub Apps (sources/github-apps.mjs); any other group holds Linear apps.
+			const githubGroup = /^github/i.test(rest.find((a) => !a.startsWith("--")) ?? groups.defaultGroup() ?? "");
+			const lendDeps = { groups, secrets, stateFile: path.join(stateDir, "lend-state.json"), now, mint: (app) => (githubGroup ? mintGithubAppToken(app, { secrets, fetch: fetchFn, now }) : mintLinearToken(app, { secrets, fetch: fetchFn })) };
 			if (command === "lend") await out(`${await runLend(rest, lendDeps)}\n`);
 			else await runReport(rest, lendDeps);
 			return (proc.exitCode = EXIT.OK);
