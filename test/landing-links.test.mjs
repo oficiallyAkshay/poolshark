@@ -8,10 +8,18 @@ const REPO = 'https://github.com/oficiallyAkshay/poolshark';
 const page = readFileSync(new URL('../site/index.html', import.meta.url), 'utf8');
 
 test('every GitHub link of the page opens the repository with JavaScript off', () => {
-  const links = [...page.matchAll(/<a\b[^>]*\bdata-repo="poolshark"[^>]*>/g)].map((m) => m[0]);
+  const main = page.slice(0, page.indexOf('<footer'));
+  const links = [...main.matchAll(/href="(https:\/\/github\.com[^"]*)"/g)].map((m) => m[1])
+    .filter((h) => !h.startsWith('https://github.com/anthropics/'));
   assert.equal(links.length, 4);
-  for (const a of links) assert.match(a, new RegExp(`href="${REPO}"`), a);
+  for (const h of links) assert.equal(h, REPO);
   assert.doesNotMatch(page, /href="https:\/\/github\.com\/?"/);
+});
+
+test('no link waits for the script to set its address', () => {
+  assert.doesNotMatch(page, /data-repo/);
+  const script = readFileSync(new URL('../site/site.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(script, /data-repo|github\.io/);
 });
 
 test('the footer shows text with links to the licence, the repository and the npm package', () => {

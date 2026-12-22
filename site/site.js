@@ -1,15 +1,6 @@
 (function () {
   'use strict';
 
-  /* GitHub links point at the repository in the page itself. A fork served on its own
-     Pages address (owner.github.io) points them at the fork: the owner is the first label of the host. */
-  var host = location.hostname.match(/^([^.]+)\.github\.io$/);
-  if (host) {
-    Array.prototype.forEach.call(document.querySelectorAll('a[data-repo]'), function (a) {
-      a.href = 'https://github.com/' + host[1] + '/' + a.getAttribute('data-repo');
-    });
-  }
-
   /* ---------- the simulation: the rules, nothing hard-coded ---------- */
   var JOBS = 60, WEEK = 7, JOB_DOLLARS = 10;
   var CREDIT_JOBS = 20, WEEKLY_JOBS = 30, RESET_ENDS = 6.5, CLAIM_FROM = 5.5;
