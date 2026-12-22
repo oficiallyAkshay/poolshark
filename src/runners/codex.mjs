@@ -4,12 +4,15 @@
  * The run: `<codex> exec --json --skip-git-repo-check --sandbox <mode> --cd <folder> [--model <id>] [--add-dir <dir>] -`,
  * the prompt on stdin, `CODEX_HOME` set to the login's home. The child's environment holds no key: every name the pool
  * runner removes is removed, and so are the OpenAI key names, so the run is paid by the login and nothing else.
+ * A key step (`step.key`, planned only when the config's openai-keys source sets `codexJobs`) runs the same command with
+ * `CODEX_API_KEY` set to that one key and `CODEX_HOME` set to a folder of poolshark's own that holds no login.
  * Permission limits are the job's own, as Codex sandbox modes: no mode, `default` and `plan` read only; `acceptEdits`
  * writes inside the job's folder; `bypassPermissions` has no sandbox. A mode with no sandbox is refused, never guessed.
  * Verdict: ok, usage_limit (the login is full: the next login gets the job), unavailable (the login is signed out: the
  * next login gets the job) or error (the run ends: a job with tools may have done work that must not run twice).
  */
 import path from "node:path";
+import { plainValue, scrubKeys } from "../engine/keys.mjs";
 import { stateFolder } from "../engine/state-file.mjs";
 import { childEnv, RUN_TIMEOUT_MS } from "./pool.mjs";
 
@@ -43,10 +46,11 @@ export function codexArgs(job, cwd) {
 }
 
 /** The child environment: no key of either provider, and the login's home. */
-export function codexEnv(config, base, home) {
+export function codexEnv(config, base, home, key = null) {
 	const env = childEnv(config, base);
 	for (const name of STRIPPED) delete env[name];
-	return { ...env, CODEX_HOME: home };
+	// A key step (the config allows keys for Codex jobs): the one key this step runs on, and a home that holds no login.
+	return { ...env, CODEX_HOME: home, ...(key ? { CODEX_API_KEY: key } : {}) };
 }
 
 /** One finished `codex exec --json` run as a verdict. */
@@ -86,15 +90,26 @@ export function classifyCodex(r) {
  * Run one Codex step. `step` is the planner's `{ lane: "codex", account: <login name> }`.
  * @returns {Promise<object>} a classifyCodex verdict plus `account`
  */
-export async function runCodex({ config, job, step, exec, env, signal }) {
+export async function runCodex({ config, job, step, exec, env, signal, secrets }) {
 	const account = step.account;
-	const login = config.codex?.logins.find((l) => l.name === account);
+	let login = config.codex?.logins.find((l) => l.name === account);
+	let key = null;
+	if (step.key) {
+		// Only a key the config's openai-keys source lists, and only when it allows keys for Codex jobs.
+		if (!config.openai?.codexJobs || !config.openai.keys.includes(account)) return { outcome: "error", detail: `the config allows no OpenAI key named ${account} for Codex jobs`, account };
+		key = plainValue(await secrets?.get(account).catch(() => null));
+		if (!key) return { outcome: "unavailable", detail: "the key has no value", account };
+		login = { name: account, home: path.join(config.stateDir, "codex-key-home") };
+		stateFolder(login.home);
+	}
 	if (!config.codexPath || !login) return { outcome: "error", detail: !login ? `no Codex login named ${account}` : "the config names no codexPath", account };
 	const refusal = codexRefusal(job);
 	if (refusal) return { outcome: "error", detail: `Codex cannot honour this job: ${refusal}`, account };
 	const cwd = job.cwd ?? path.join(config.stateDir, "scratch");
 	if (!job.cwd) stateFolder(cwd);
 	const input = job.system ? `${job.system}\n\n${job.prompt}` : job.prompt;
-	const r = await exec(config.codexPath, codexArgs(job, cwd), { env: codexEnv(config, env ?? {}, login.home), cwd, input, timeoutMs: job.timeoutMs ?? RUN_TIMEOUT_MS, signal });
-	return { ...classifyCodex(r), account };
+	const r = await exec(config.codexPath, codexArgs(job, cwd), { env: codexEnv(config, env ?? {}, login.home, key), cwd, input, timeoutMs: job.timeoutMs ?? RUN_TIMEOUT_MS, signal });
+	const verdict = classifyCodex(r);
+	if (key && verdict.detail) verdict.detail = scrubKeys(verdict.detail, [key]);
+	return { ...verdict, account, ...(key ? { key: account } : {}) };
 }

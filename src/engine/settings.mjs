@@ -51,11 +51,16 @@ export const SHELL_TOOLS = Object.freeze(["Bash", "BashOutput", "KillShell", "Ki
 // the pool has no room, or a lend-a-key group. The default column puts credit first, then the pool, then a reset. A config may
 // add columns or replace a default one whole (docs/contract.md, C-CFG-1).
 export const TIERS = Object.freeze(["credit-keys", "pool", "reset", "lend"]);
-export const SOURCE_TYPES = Object.freeze(["claude-accounts", "console-credit", "app-group", "codex-logins"]);
-// A job's provider. A job is a Claude job unless it asks for Codex (`--provider codex`, or `--column` with a Codex column);
-// a column holds one provider, so no job crosses from one to the other (docs/contract.md, C-PRV-1).
-export const PROVIDERS = Object.freeze(["claude", "codex"]);
+export const SOURCE_TYPES = Object.freeze(["claude-accounts", "console-credit", "app-group", "codex-logins", "openai-keys"]);
+// A job's provider. A job is a Claude job unless it asks for another one (`--provider codex` or `--provider openai`, or
+// `--column` with a column of that provider); a column holds one provider, so no job crosses from one to another
+// (docs/contract.md, C-PRV-1 and C-OAI-1).
+export const PROVIDERS = Object.freeze(["claude", "codex", "openai"]);
 export const CODEX_COLUMN = "codex";
+export const OPENAI_COLUMN = "openai";
+// The one origin an OpenAI key is ever sent to, unless the source names a stand-in on this machine (`api`, for a test).
+export const OPENAI_ORIGIN = "https://api.openai.com";
+const OPENAI_API_RE = /^(?:https:\/\/api\.openai\.com|http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)$/;
 export const DEFAULT_COLUMN = "claude-text";
 const claudeTiers = () => Object.freeze([Object.freeze({ kind: "credit-keys" }), Object.freeze({ kind: "pool", source: "claude-accounts" }), Object.freeze({ kind: "reset", source: "claude-accounts" })]);
 const lendTiers = (source) => Object.freeze([Object.freeze({ kind: "lend", source })]);
@@ -133,6 +138,7 @@ function checkSources(raw) {
 	const sources = optional(raw, "sources", isObject, "must be an object of sources", {});
 	const groupOf = new Map(); // app name -> the app-group source that holds it
 	let codex = null;
+	let openai = null;
 	for (const [name, s] of Object.entries(sources)) {
 		const field = `sources.${name}`;
 		if (!isObject(s)) throw new ConfigError(field, "must be an object");
@@ -156,6 +162,16 @@ function checkSources(raw) {
 			if (twice) throw new ConfigError(`${field}.logins`, `the login name ${twice.name} is used twice`);
 			codex = Object.freeze({ source: name, logins: Object.freeze(logins.map((l) => Object.freeze({ name: l.name, home: l.home }))) });
 		}
+		if (s.type === "openai-keys") {
+			if (openai) throw new ConfigError(field, `the OpenAI keys are already in sources.${openai.source}; one source holds them all`);
+			if (!envNames(s.keys) || s.keys.length === 0 || new Set(s.keys).size !== s.keys.length) throw new ConfigError(`${field}.keys`, "must be a list of at least one key name, each once (the names the secret adapters hold, never a key value)");
+			if (s.model !== undefined && !model(s.model)) throw new ConfigError(`${field}.model`, "must be a model id");
+			if (s.codexJobs !== undefined && typeof s.codexJobs !== "boolean") throw new ConfigError(`${field}.codexJobs`, "must be true or false");
+			if (s.api !== undefined && !(typeof s.api === "string" && OPENAI_API_RE.test(s.api))) throw new ConfigError(`${field}.api`, `must be ${OPENAI_ORIGIN}, or http on 127.0.0.1 or localhost`);
+			const price = s.price;
+			if (price !== undefined && !(isObject(price) && positive(price.input) && positive(price.output) && (price.cachedInput === undefined || positive(price.cachedInput)))) throw new ConfigError(`${field}.price`, "needs input and output USD per million tokens (cachedInput is optional)");
+			openai = Object.freeze({ source: name, keys: Object.freeze([...s.keys]), model: s.model ?? null, codexJobs: s.codexJobs === true, origin: s.api ?? OPENAI_ORIGIN, price: price ? Object.freeze({ ...price }) : null });
+		}
 		if (s.type === "console-credit") {
 			if (!Array.isArray(s.orgs)) throw new ConfigError(`${field}.orgs`, "must be a list of orgs");
 			const seen = new Set();
@@ -171,16 +187,17 @@ function checkSources(raw) {
 			});
 		}
 	}
-	return { sources, codex };
+	return { sources, codex, openai };
 }
 
-/** The provider a column runs on: Codex when a tier names the Codex logins source, else Claude. */
+/** The provider a column runs on: Codex when a tier names the Codex logins source, OpenAI when one names the OpenAI keys source, else Claude. */
 export function columnProvider(config, column) {
-	const source = config.codex?.source;
-	return source !== undefined && (config.columns[column] ?? []).some((t) => t.source === source) ? "codex" : "claude";
+	const tiers = config.columns[column] ?? [];
+	const names = (source) => source !== undefined && tiers.some((t) => t.source === source);
+	return names(config.codex?.source) ? "codex" : names(config.openai?.source) ? "openai" : "claude";
 }
 
-function checkColumns(raw, sources, codex) {
+function checkColumns(raw, sources, codex, openai) {
 	const columns = optional(raw, "columns", isObject, "must be an object of columns", {});
 	const out = { ...DEFAULT_COLUMNS };
 	for (const [name, col] of Object.entries(columns)) {
@@ -198,20 +215,25 @@ function checkColumns(raw, sources, codex) {
 		if (kinds.includes("reset") && !(pool >= 0 && pool < kinds.indexOf("reset"))) throw new ConfigError(field, "a reset tier comes after the pool tier");
 		// A Codex column is one pool tier on the Codex logins: no credit key, reset or other source can sit beside it.
 		if (codex && tiers.some((t) => t.source === codex.source) && !(tiers.length === 1 && kinds[0] === "pool")) throw new ConfigError(field, "a Codex column holds one pool tier and nothing else: a column never mixes providers");
+		// An OpenAI column is one credit-keys tier on the OpenAI keys: no Claude key, account or login can sit beside it.
+		if (openai && tiers.some((t) => t.source === openai.source) && !(tiers.length === 1 && kinds[0] === "credit-keys")) throw new ConfigError(field, "an OpenAI column holds one credit-keys tier and nothing else: a column never mixes providers");
 		out[name] = Object.freeze(tiers.map((t) => Object.freeze({ kind: t.kind, ...(t.source !== undefined ? { source: t.source } : {}) })));
 	}
 	// The Codex logins get their own column unless the config names one `codex` itself.
 	if (codex && !Object.hasOwn(columns, CODEX_COLUMN)) out[CODEX_COLUMN] = Object.freeze([Object.freeze({ kind: "pool", source: codex.source })]);
+	if (openai && !Object.hasOwn(columns, OPENAI_COLUMN)) out[OPENAI_COLUMN] = Object.freeze([Object.freeze({ kind: "credit-keys", source: openai.source })]);
 	return Object.freeze(out);
 }
 
 /** `kindColumns`: a job kind to the column it runs in. Every column must exist, and none is a Codex column: only the job itself asks for Codex. */
-function checkKindColumns(raw, columns, codex) {
+function checkKindColumns(raw, columns, codex, openai) {
 	const map = optional(raw, "kindColumns", isObject, "must be an object of kind to column", {});
 	for (const [kind, column] of Object.entries(map)) {
 		if (!NAME_RE.test(kind)) throw new ConfigError(`kindColumns.${kind}`, "a kind name is lower-case letters, digits and dashes");
 		if (typeof column !== "string" || !Object.hasOwn(columns, column)) throw new ConfigError(`kindColumns.${kind}`, `column ${JSON.stringify(column)} does not exist`);
-		if (columnProvider({ codex, columns }, column) === "codex") throw new ConfigError(`kindColumns.${kind}`, `column ${column} is a Codex column: a job goes to Codex only when the job asks (--provider codex or --column)`);
+		const provider = columnProvider({ codex, openai, columns }, column);
+		if (provider === "codex") throw new ConfigError(`kindColumns.${kind}`, `column ${column} is a Codex column: a job goes to Codex only when the job asks (--provider codex or --column)`);
+		if (provider === "openai") throw new ConfigError(`kindColumns.${kind}`, `column ${column} is an OpenAI column: a job goes to a paid OpenAI key only when the job asks (--provider openai or --column)`);
 	}
 	return Object.freeze({ ...map });
 }
@@ -268,8 +290,8 @@ export function loadConfig(raw) {
 		throw new ConfigError("keyPattern", "is not a valid regular expression");
 	}
 	const kinds = checkKinds(raw);
-	const { sources, codex } = checkSources(raw);
-	const columns = checkColumns(raw, sources, codex);
+	const { sources, codex, openai } = checkSources(raw);
+	const columns = checkColumns(raw, sources, codex, openai);
 	const agentReady = optional(raw, "agentReadyKinds", list, "must be a list of kinds", []);
 	for (const k of agentReady) if (!kinds[k]) throw new ConfigError("agentReadyKinds", `${k} has no entry in kinds`);
 	const laneKeys = optional(raw, "laneKeys", isObject, "must be an object", {});
@@ -300,6 +322,8 @@ export function loadConfig(raw) {
 		// The `codex` program, and the Codex logins of the `codex-logins` source (null when the config has none).
 		codexPath: optional(raw, "codexPath", absolute, "must be an absolute path", null),
 		codex,
+		// The OpenAI keys of the `openai-keys` source (null when the config has none): key names only, never a value.
+		openai,
 		claudeVersionFloor: optional(raw, "claudeVersionFloor", (v) => typeof v === "string" && VERSION_RE.test(v), "must look like 2.1.0", null),
 		sdkPath: optional(raw, "sdkPath", absolute, "must be an absolute path", null),
 		defaultModel: need(raw, "defaultModel", model, "must be a model id"),
@@ -313,7 +337,7 @@ export function loadConfig(raw) {
 		disallowedTools: Object.freeze([...optional(raw, "disallowedTools", list, "must be a list of tool names", DEFAULT_DISALLOWED_TOOLS)]),
 		pluginsOff: Object.freeze([...optional(raw, "pluginsOff", list, "must be a list of plugin names", [])]),
 		columns,
-		kindColumns: checkKindColumns(raw, columns, codex),
+		kindColumns: checkKindColumns(raw, columns, codex, openai),
 		kinds,
 		agentReadyKinds: Object.freeze([...agentReady]),
 		batchableKinds: Object.freeze([...optional(raw, "batchableKinds", list, "must be a list of kinds", [])]),
@@ -333,7 +357,7 @@ export function helpText(config) {
 	if (config.help) return config.help;
 	const n = config.name;
 	return [
-		`usage: ${n} run --kind <kind> [--model <id>] [--text-only] [--batchable] [--credit-only] [--max-tokens <n>] [--column <name>] [--provider claude|codex] [--caller <name>] [--dry-run] [--json] -- "<prompt>"`,
+		`usage: ${n} run --kind <kind> [--model <id>] [--text-only] [--batchable] [--credit-only] [--max-tokens <n>] [--column <name>] [--provider claude|codex|openai] [--caller <name>] [--dry-run] [--json] -- "<prompt>"`,
 		`       ${n} api            (one versioned envelope on stdin)`,
 		`       ${n} keys --json`,
 		`       ${n} help`,
