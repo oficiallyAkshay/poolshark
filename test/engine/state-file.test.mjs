@@ -68,12 +68,13 @@ test("an exclusive writeState creates the file once and throws EEXIST the second
 	}
 });
 
-// The only writes in src outside state-file.mjs: a lock file (written and linked by the lock) and an executable hook file.
+// The only writes in src outside state-file.mjs: a lock file (written and linked by the lock), an executable hook file and the executable gh wrapper.
 const ALLOWED = [
 	["engine/lock.mjs", "await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });"],
 	["engine/lock.mjs", "await fs.writeFile(tmp, record, { mode: 0o600 });"],
 	["engine/repo-job.mjs", 'fs.writeFileSync(path.join(hooks, "pre-push"), hook, { mode: 0o700 });'],
 	["service/index.mjs", 'fs.writeFileSync(path.join(hooks, "pre-push"), prePushHook(body.branch), { mode: 0o700 });'],
+	["gh-wrapper.mjs", "fs.writeFileSync(tmp, text, { mode: 0o755 });"],
 ];
 const WRITE_RE = /\b(writeFile|writeFileSync|appendFile|appendFileSync|mkdir|mkdirSync|createWriteStream|copyFile|copyFileSync|cp|cpSync)\s*\(/;
 
