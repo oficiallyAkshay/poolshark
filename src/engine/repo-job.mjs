@@ -33,9 +33,10 @@ export const repoName = (url) =>
 
 /**
  * Make the job's checkout. Returns `{ usage }` (the call is not taken, exit 2) or the work:
- * `{ id, dir, env, brief, start, cleanup }`. `d`: { config, exec, env }.
+ * `{ id, dir, env, brief, start, cleanup }`. `d`: { config, exec, env }. `announce(id)` runs once the job can be cancelled,
+ * before the clone, so a caller that stops the job at once still has its id.
  */
-export async function prepareRepoJob(job, d, { cwd, pid = process.pid }) {
+export async function prepareRepoJob(job, d, { cwd, pid = process.pid, announce = () => {} }) {
 	const { config } = d;
 	const readOnly = job.branch === "main" || job.branch === "master";
 	const git = (args, extra = {}) => d.exec("git", args, { env: { ...d.env, GIT_TERMINAL_PROMPT: "0", ...extra }, timeoutMs: GIT_TIMEOUT_MS });
@@ -49,6 +50,8 @@ export async function prepareRepoJob(job, d, { cwd, pid = process.pid }) {
 	const cleanup = () => {
 		for (const p of [dir, hooks, jobFile(config, id)]) fs.rmSync(p, { recursive: true, force: true });
 	};
+	writeState(jobFile(config, id), `${JSON.stringify({ id, pid, repo: job.repo, branch: job.branch, dir, hooks })}\n`);
+	announce(id);
 	// The address is never echoed: it may hold a token.
 	const cloned = await git(["-c", "core.hooksPath=/dev/null", "clone", "--quiet", "--no-tags", "--single-branch", "--branch", job.branch, url, dir]);
 	if (cloned.code !== 0) {
@@ -61,7 +64,6 @@ export async function prepareRepoJob(job, d, { cwd, pid = process.pid }) {
 	// The hook goes in through the environment, so the job's own git config cannot turn it off.
 	const env = { ...d.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.hooksPath", GIT_CONFIG_VALUE_0: hooks };
 	const start = String((await git(["-C", dir, "rev-parse", "HEAD"])).stdout ?? "").trim();
-	writeState(jobFile(config, id), `${JSON.stringify({ id, pid, repo: job.repo, branch: job.branch, dir, hooks })}\n`);
 	const push = readOnly ? `Branch: ${job.branch}. Push nothing: every push is refused.` : `Push branch: ${job.branch}. This is the only branch you may push; push with \`git push origin HEAD:${job.branch}\`.`;
 	const brief = `${push}\nWork path: ${dir}. Do all work there.\n\n`;
 	return { id, dir, env, brief, start, readOnly, cleanup };
