@@ -30,3 +30,21 @@ test('engines.node is the floor of the node-version every workflow uses, and CI 
   for (const w of workflows) assert.doesNotMatch(w.yml, /node --test/, w.f);
   assert.match(workflows.find((w) => w.f === 'ci.yml').yml, /run: npm test/);
 });
+
+test('every workflow that runs node sets up its Node version first', () => {
+  for (const w of workflows) {
+    const at = w.yml.search(/^[^#\n]*\bnode [\w./-]+\.m?js\b/m);
+    if (at < 0) continue;
+    const setup = w.yml.indexOf('actions/setup-node@');
+    assert.ok(setup >= 0 && setup < at, `${w.f} runs node with no setup-node step before it`);
+    assert.match(w.yml.slice(setup, setup + 200), /node-version:\s*\S+/, w.f);
+  }
+});
+
+test('the Pages deploy fills the hero counts before it uploads the site', () => {
+  const pages = workflows.find((w) => w.f === 'pages.yml').yml;
+  const fill = pages.indexOf('- name: Fill the hero counts');
+  assert.ok(fill >= 0, 'the fill step');
+  assert.match(pages.slice(fill), /^\s+node scripts\/fill-footfall\.mjs \S+ site\/index\.html$/m);
+  assert.ok(fill < pages.indexOf('actions/upload-pages-artifact@'), 'fill comes before the upload');
+});
