@@ -31,14 +31,18 @@ const BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/;
 const MODE_RE = /^[A-Za-z][A-Za-z-]*$/;
 const CALLER_RE = /^[A-Za-z0-9._:/-]{1,80}$/;
 
-/** The pre-push hook: stdin lines are `<local ref> <local sha> <remote ref> <remote sha>`. Only the job's branch, never a delete. */
+/**
+ * The pre-push hook: stdin lines are `<local ref> <local sha> <remote ref> <remote sha>`. Only the job's branches
+ * (its own and `pictures/<branch>`, jobBranches in remote.mjs), never a delete.
+ */
 export function prePushHook(branch) {
 	return [
 		"#!/bin/sh",
 		`allowed="refs/heads/${branch}"`,
+		`pictures="refs/heads/pictures/${branch}"`,
 		"while read local_ref local_sha remote_ref remote_sha; do",
 		'  case "$local_sha" in 0000000000000000000000000000000000000000) echo "push refused: a job never deletes a branch" >&2; exit 1;; esac',
-		'  if [ "$remote_ref" != "$allowed" ]; then echo "push refused: this job may push only $allowed" >&2; exit 1; fi',
+		'  if [ "$remote_ref" != "$allowed" ] && [ "$remote_ref" != "$pictures" ]; then echo "push refused: this job may push only $allowed" >&2; exit 1; fi',
 		"done",
 		"exit 0",
 		"",
