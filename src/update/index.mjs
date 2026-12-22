@@ -19,7 +19,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
-import { writeState } from "../engine/state-file.mjs";
+import { stateFolder, writeState } from "../engine/state-file.mjs";
 
 export const UPDATE_MODES = ["auto", "off"];
 const PACKAGE = "poolshark";
@@ -163,7 +163,7 @@ export async function runUpdate({ home, root, own, setting = "auto", mode = "ins
 	if (!meta?.attestations?.provenance) return fail("the version has no provenance");
 	const dir = path.join(versionsDir(home), v);
 	fs.rmSync(dir, { recursive: true, force: true });
-	fs.mkdirSync(dir, { recursive: true });
+	stateFolder(dir);
 	const install = await exec(npm, ["install", "--prefix", dir, "--no-save", "--ignore-scripts", "--no-audit", "--no-fund", `${PACKAGE}@${v}`], { env: childEnv });
 	if (install.code !== 0) return fail(`npm install failed: ${(install.stderr || "").trim().split("\n").at(-1)?.slice(0, 200)}`);
 	let lock;
