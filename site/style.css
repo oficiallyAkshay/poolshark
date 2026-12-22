@@ -17,7 +17,7 @@ h1,h2{letter-spacing:-.04em;line-height:1.04}
 .mark{text-decoration:none;display:inline-flex;align-items:center;gap:12px}
 .mark-patch{width:36px;height:36px;object-fit:contain;display:block}
 .mark-t{font-weight:700;font-size:27px;letter-spacing:-.045em;display:inline-flex;align-items:center;line-height:1}
-.mark-t svg{width:33px;height:16.5px;margin:0 1px;fill:none;stroke:var(--teal);stroke-width:11;stroke-linejoin:round;position:relative;top:2px}
+.mark-t svg{width:33px;height:16.5px;margin:0 2.5px;fill:none;stroke:var(--teal);stroke-width:11;stroke-linejoin:round;position:relative;top:2px}
 .top-nav{display:flex;align-items:center;gap:24px;font-size:15px;font-weight:500}
 .top-nav a{text-decoration:none}
 .top-nav a:not(.btn){display:inline-flex;gap:8px;align-items:center;padding:4px 0}
@@ -78,7 +78,7 @@ h2{font-size:clamp(32px,4.2vw,58px);max-width:16em}
 .rt-counters span{font-size:14px;color:var(--mute)}
 .rt-counters .is-bad b{color:var(--bad)}
 .rt-svg{width:100%;height:auto;overflow:visible;margin-top:8px}
-.rt-still{max-width:324px;margin:0 auto}
+.rt-still{max-width:254px;margin:0 auto}
 .rt-ln{fill:none;stroke:#d6d3ca;stroke-width:1.5;stroke-linejoin:round}
 .rt-ln.is-hot{stroke-width:2}
 .rt-ln-wait{stroke:#eab3ae;stroke-dasharray:4 4}
