@@ -23,6 +23,7 @@ import { guardRoots, READ_ONLY_TOOLS, refusal } from "../engine/guard.mjs";
 import { spreadKeys } from "../engine/keys.mjs";
 import { identify } from "../engine/lock.mjs";
 import { reserve, settle } from "../engine/ledger.mjs";
+import { NAME_IT, NAME_SDK } from "../engine/find-claude.mjs";
 import { stateFolder, writeState } from "../engine/state-file.mjs";
 import { probeKey } from "../engine/probe.mjs";
 import { requestedTools } from "../engine/planner.mjs";
@@ -67,7 +68,8 @@ export function compareVersions(a, b) {
 
 /** Whether the agent lane may run now: `{ ready, reason }`. Reads the mark, the claude version and the self-test record. */
 export async function agentState({ config, exec }) {
-	if (!config.claudePath || !config.sdkPath) return { ready: false, reason: "config names no claude path or no SDK path" };
+	if (!config.claudePath) return { ready: false, reason: `no claude program on PATH: ${NAME_IT}` };
+	if (!config.sdkPath) return { ready: false, reason: `no agent SDK beside claude: ${NAME_SDK}` };
 	const mark = await readNotCovered(config);
 	if (mark) return { ready: false, reason: `the credit did not pay for an agent run (marked ${mark.at})` };
 	const r = await exec(config.claudePath, ["--version"], { timeoutMs: 10_000 });

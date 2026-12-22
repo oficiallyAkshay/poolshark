@@ -269,7 +269,7 @@ test("the agent lane plans the pool while marked, below the floor, or before the
 	assert.match((await agentState({ config, exec: async () => ({ code: 1, stdout: "" }) })).reason, /could not be read/);
 	await setNotCovered(config, NOW);
 	assert.match((await agentState({ config, exec: exec("2.1.5") })).reason, /did not pay for an agent run/);
-	assert.match((await agentState({ config: testConfig(), exec: exec("2.1.5") })).reason, /no claude path/);
+	assert.match((await agentState({ config: testConfig(), exec: exec("2.1.5") })).reason, /no claude program on PATH: .*name it as claudePath/);
 	assert.equal(compareVersions("2.1.10", "2.1.9"), 1);
 	assert.equal(compareVersions("1.0.0", "1.0.0"), 0);
 	const real = setup();

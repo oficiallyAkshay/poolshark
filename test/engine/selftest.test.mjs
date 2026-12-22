@@ -102,7 +102,7 @@ test("a broken api envelope is a code fault; a missing claude or account list is
 	assert.equal(low.exitCode, EXIT.OK, "a version below the floor is a row that never blocks a flip");
 	assert.equal(low.rows.find((x) => x.name === "claude version floor").ok, false);
 	const noClaude = await selfTest(deps({ config: testConfig() }));
-	assert.match(noClaude.rows.find((x) => x.name === "claude").detail, /no claude path/);
+	assert.match(noClaude.rows.find((x) => x.name === "claude").detail, /no claude program on PATH: .*name it as claudePath in config\.json/);
 	const vaultDown = deps();
 	vaultDown.keyWalk = createKeyWalk({ config: vaultDown.config, vault: fakeVault({ fail: true }), env: {}, lockOpts });
 	assert.equal((await selfTest(vaultDown)).rows.find((x) => x.name === "vault key names").ok, false);

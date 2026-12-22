@@ -36,6 +36,7 @@ import { execFile, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { entry, usageLine, wantsHelp } from "./engine/cli.mjs";
 import { EXIT, loadConfig } from "./engine/settings.mjs";
+import { findClaude } from "./engine/find-claude.mjs";
 import { tick as creditTick } from "./credit/index.mjs";
 import { readBusy, readRefusals } from "./engine/marks.mjs";
 import { pruneIntents } from "./runners/batch.mjs";
@@ -130,6 +131,9 @@ export function loadSetup(env, { home = os.homedir(), configFile = null, setup =
 		decisionModel: "claude-sonnet-5-5",
 		...user,
 	};
+	// A config that names no claude program or SDK takes the installed ones, found as the shell finds them.
+	const found = findClaude(env);
+	for (const k of ["claudePath", "sdkPath"]) if (raw[k] === undefined && found[k]) raw[k] = found[k];
 	const extra = Object.fromEntries(SETTING_ONLY.filter((k) => raw[k] !== undefined).map((k) => [k, raw[k]]));
 	const plugins = pluginFiles(user);
 	if (Object.keys(plugins).length > 0 && !setup) throw new Error("config plugins: plug-ins load only from a setup folder (--setup <dir> or POOLSHARK_SETUP)");
