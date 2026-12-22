@@ -49,7 +49,7 @@ poolshark reads one JSON file: `--config <file>`, else `$POOLSHARK_CONFIG`, else
 ```json
 {
   "secrets": { "adapter": "env+keychain" },
-  "claims": { "enabled": true },
+  "claims": { "mode": "auto" },
   "cswapPath": "/usr/local/bin/cswap",
   "sources": {
     "claude-accounts": {
@@ -73,7 +73,7 @@ poolshark reads one JSON file: `--config <file>`, else `$POOLSHARK_CONFIG`, else
 ```
 
 - `secrets.adapter` is `env`, `keychain` or `env+keychain`. Credit keys are the environment names that match `ANTHROPIC_API_KEY_<NAME>`.
-- `claims.enabled: false` turns off automatic reset claims.
+- `claims.mode` is `auto`, `ask` or `off`. `auto` claims a reset when a rule wants it. `ask` makes a request and claims only after your yes (see [Approve each reset](#approve-each-reset)). `off` turns automatic claims off. The older `claims.enabled` still works: `true` is `auto` and `false` is `off`.
 - `sources` holds one entry for each service. `console-credit` needs `planUsd` and `grantDay` for each org. `adminKey` and `keys` are names of secrets, never values.
 - `columns` sets the order of tiers for a column. `kindColumns` maps a job kind to a column.
 - `cswapPath` is the absolute path of cswap, a separate account-switch tool that runs `claude` as another of your logins. poolshark ships none; without it, the logins tier is skipped.
@@ -102,9 +102,26 @@ poolshark needs your own API keys and Claude logins, read through the environmen
 - ❌ updates itself
 - ❌ buys credit
 
-By default, reset claims are on. The usage read and the reset claim both send Claude Code's own User-Agent, because the usage read answers only to it. This can conflict with the provider's terms, and that risk is yours. Only your own accounts are in scope: use poolshark on accounts you own, never on someone else's. Switch automatic claims off in the config to stop them.
+By default, reset claims are on. The usage read and the reset claim both send Claude Code's own User-Agent, because the usage read answers only to it. This can conflict with the provider's terms, and that risk is yours. Only your own accounts are in scope: use poolshark on accounts you own, never on someone else's. Set `claims.mode` to `off` to stop them, or to `ask` to approve each one.
 
 By default, credit left per org comes from your plan amount and grant day in the config, because no API lists grants, so a figure can differ from the Console. A free token-count call with each org's first key checks it: a key refused for a low balance shows $0, and a key that works with no credit counted shows as not known. The 5-hour reset is shown and never claimed. Resets and spend stay current only while the tick command runs.
+
+## Approve each reset
+
+With `"claims": { "mode": "ask" }` poolshark claims no reset by itself. The two rules stay the same:
+
+1. Every credit key and login is out of room: one reset, on the login at 95% weekly use or more whose own weekly reset is furthest away and more than 24 hours off.
+2. A reset is about to expire: it is claimed in its last 30 minutes, also when the login is not full.
+
+When a rule wants a reset, poolshark makes one request. A rule 2 request is made when the reset has 24 hours left, so you have time to answer.
+
+```bash
+poolshark resets requests          # each request: login, weekly use, when it resets by itself, when the reset ends, the rule and its reason
+poolshark resets approve <id>      # a yes
+poolshark resets reject <id>       # a no
+```
+
+No answer is a no. An approved request is claimed only when its rule still holds on a fresh reading: if the login reset by itself or has room again, nothing is claimed and the request says why. One request is claimed once, on one machine or two. `poolshark status` shows the open requests, and each new request is one `reset-request` line in the event file (`events/<day>.jsonl` in the state folder), so a watcher of that file can tell you.
 
 ## Run the tick
 

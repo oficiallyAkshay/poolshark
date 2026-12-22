@@ -22,10 +22,10 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 | `run` | Routes one job through its column and runs it | the answer; with `--json`, one pretty JSON run record plus `result` and `reason` |
 | `api` | One versioned envelope on stdin to the fixed origin (section 5) | one JSON header line, then the reply body unchanged |
 | `status` | Reads state; never claims, never spends, never deletes | text, or the status JSON with `--json` (section 4) |
-| `tick [--json] [--dry-run]` | Evaluates reset rule 2, the grant readings and the expiry warnings, and deletes each batch intent file last written over 24 hours ago that is done, failed or does not parse; run every 15 minutes. `--dry-run` claims nothing, deletes nothing and writes no event, also when claims are off | one JSON line `{at, claimed:[...], warnings:[...], readings:[...]}` with `--json`, plus `planned:[{account, grant, rule}]` (the resets it would claim) with `--dry-run`; else text |
+| `tick [--json] [--dry-run]` | Evaluates reset rule 2, the grant readings and the expiry warnings, and deletes each batch intent file last written over 24 hours ago that is done, failed or does not parse; run every 15 minutes. `--dry-run` claims nothing, deletes nothing and writes no event, also when claims are off | one JSON line `{at, claimed:[...], warnings:[...], readings:[...]}` with `--json`, plus `planned:[{account, grant, rule}]` (the resets it would claim) with `--dry-run`, and in ask mode `requested:[<id>]` (the requests this tick made) and `request` on each planned entry; else text |
 | `lend <column>` | Lend-a-key: returns one lease (section 6) | one JSON line |
 | `report <lease>` | Sends the budget a caller read (section 6) | none; exit code only |
-| `resets` | `list [--json]`; `claim <account> [--grant <id>] [--json]` (by hand) | text or JSON |
+| `resets` | `list [--json]`; `claim <account> [--grant <id>] [--json]` (by hand); `requests [--json]`, `approve <id> [--json]` and `reject <id> [--json]` (the reset requests of `claims.mode: "ask"`, section 3.3) | text or JSON |
 | `credit` | Credit left per org (section 4.3); `--json` | text or JSON |
 | `keys` | Are all credit keys spent; `--json` | text; with `--json` `null` (not every key spent) or `{"until": <time or null>}`; with no credit key, "no credit key found" and the key name pattern, or `{"keys": 0}` with `--json` |
 | `collect <id>` | Reads a pending batch (intent id or `msgbatch_` id) or a detached job id; `--batch-timeout <d>`, `--json` | the answer; the id while pending |
@@ -38,7 +38,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 - C-CMD-1. `wait`, `cancel` and detached `collect` talk to a job service. They refuse with exit 2 when no service is configured, except `cancel` of a repository job this machine runs (C-JOB-1). The job service (`serve`, section 2.4) and its client ship in the public package. Every request the client sends ends at once on a stop signal, or after its 30-second timeout.
 - C-CMD-2. There is no `decide`, `message`, `seed` or `credit-running` command, and no `decision` kind: `docs/duties.md` gives each reason. A one-word answer is a plain `run` that asks for one word.
 - C-CMD-3. An unknown command or argument exits 2. A usage error on a known command prints the error and that command's usage line on stderr; an unknown command prints the error and the whole help text. A command with no name exits 2.
-- C-CMD-4. `status` accepts only `--json` and `--pool-only`. `keys` accepts only `--json`. `api` accepts no argument. `tick` accepts only `--json` and `--dry-run`; `credit` and `resets list` only `--json`; `resets claim <account>` only `--grant <id>` and `--json`; `lend` one column; `report` one lease, `--remaining <n>` and `--reset-at <time>`. Plain `status` ends with one `warning: <text>` line per warning; plain `credit` gives the reason an org was not read.
+- C-CMD-4. `status` accepts only `--json` and `--pool-only`. `keys` accepts only `--json`. `api` accepts no argument. `tick` accepts only `--json` and `--dry-run`; `credit` and `resets list` only `--json`; `resets claim <account>` only `--grant <id>` and `--json`; `resets requests` only `--json`; `resets approve <id>` and `resets reject <id>` only `--json`; `lend` one column; `report` one lease, `--remaining <n>` and `--reset-at <time>`. Plain `status` ends with one `warning: <text>` line per warning; plain `credit` gives the reason an org was not read.
 
 ### 2.2 `run` flags
 
@@ -124,7 +124,7 @@ One JSON file. Path: `--config <file>` (any command), else the environment value
   "kindColumns": { "mechanical": "claude-text", "judgment": "claude-text" },
   "sources": { "claude-accounts": { "type": "claude-accounts" }, "console": { "type": "console-credit", "orgs": [ { "name": "org-a", "adminKey": "ADMIN_KEY_A", "planUsd": 200, "grantDay": 12, "keys": ["KEY_A1"] } ] }, "linear-pages": { "type": "app-group" } },
   "secrets": { "adapter": "env" },
-  "claims": { "enabled": true }
+  "claims": { "mode": "auto" }
 }
 ```
 
@@ -133,7 +133,8 @@ One JSON file. Path: `--config <file>` (any command), else the environment value
 - C-CFG-3. Name rules: a column, kind or command name is `^[a-z][a-z0-9-]{0,31}$`. A key or secret name is an environment-style name `^[A-Z][A-Z0-9_]*$`. Every path is absolute.
 - C-CFG-4. Load check (runs on every command that reads config). The first fault stops the command with exit 2 and one line `config <field>: <why>`. A fault is any of: a root that is not an object; an empty `tiers` list; a tier `kind` not in the closed list; a tier `source` that names no entry in `sources`; a source `type` with no adapter; a column named by `kindColumns` or by a job that does not exist; a `reset` tier in a column with no `pool` tier before it; a `lend` tier mixed with a non-`lend` tier in one column; an app named in two groups of columns that forbid it (C-LND-5); a missing or relative path; a key name that is not an environment name; a `kinds` entry with a shell tool (`Bash`, `BashOutput`, `KillShell`, `KillBash`, `WebFetch`, `WebSearch`); `agentReadyKinds` naming a kind with no entry; `planUsd` not above 0; `grantDay` not a whole number from 1 to 31; two orgs with the same name.
 - C-CFG-5. The check never reads a secret value. A value is looked up only when a tier runs.
-- C-CFG-6. `claims.enabled` is `true` by default. `false` turns off automatic claims (rules 1 and 2); `resets claim` by hand still works. The README states the `User-Agent` risk next to this default.
+- C-CFG-6. `claims.mode` is `auto` (the default), `ask` or `off`. `auto` claims by rules 1 and 2. `ask` makes a request for each reset a rule wants and claims it only after `resets approve` (section 3.3). `off` turns both rules off; `resets claim` by hand still works in `auto` and `off`. The older `claims.enabled` still loads: `true` is `auto`, `false` is `off`, and `mode` wins when both are set. The README states the `User-Agent` risk next to this default.
+- C-CFG-7. A `claude-accounts` source may set `api`, the address of the usage read and the claim: an `https` address with no path, or `http` on `127.0.0.1` or `localhost` (a stand-in for a test). The default is Anthropic's API.
 - C-CFG-7. The private layer may still pass one config object to the entry function instead of a file; the checks are the same.
 
 ### 3.1 Room, per tier kind
@@ -150,6 +151,15 @@ One JSON file. Path: `--config <file>` (any command), else the environment value
 - C-RST-3. The 5-hour reset (`juniper_tide`) is read and shown, never claimed, in version one.
 - C-RST-4. One claim lock per account; the request id is written before the send; a claim is never repeated after a reply that may have spent the reset; no claim without a fresh reading; a refused claim is reported, never retried blind. A claim never lands on an account a running job uses, unless that account is the one out of room.
 - C-RST-5. The usage read and the claim send Claude Code's own `User-Agent`.
+
+### 3.3 Reset requests (`claims.mode: "ask"`)
+
+- C-ASK-1. In ask mode a rule claims nothing by itself. A reset that rule 1 or rule 2 wants becomes one request, the file `<stateDir>/claims/requests/<id>.json`: `{id, state, rule, reason, account, email (masked), grant, resets_left, weekly_pct, weekly_resets_at, reset_ends_at, created_at, expires_at, answered_at, closed_at, why, claim_request_id}`. Rule 1 makes it when a job finds the column dry; the job then finds no lane. Rule 2 makes it when the reset has 24 hours left; it is still claimed only when rule 2 is due (C-RST-2).
+- C-ASK-2. `state` is `open`, `approved`, `rejected`, `expired`, `sent`, `claimed`, `failed` or `not-claimed`. `resets approve <id>` stores the yes on an open or a rejected request, and `resets reject <id>` the no on an open or an approved one. No answer is a no: an open request is `expired` after `expires_at` (rule 1: the account's own weekly reset or the reset's end, the sooner; rule 2: the reset's end).
+- C-ASK-3. No claim is sent in ask mode without a stored yes: every claim path (rule 1, rule 2 and `resets claim` by hand) goes through one check, inside the account's claim lock, that the named request is `approved` for that rule and account. A claim by hand names no request and is refused.
+- C-ASK-4. An approved request is claimed only when its rule still holds on a fresh reading. When it does not, nothing is sent and the request is `not-claimed` with `why`: `the account reset by itself`, `the account has room again (weekly use <n>%)`, `the reset is used or ended` or `another claim used a reset of this grant since the request`. A waiting request is checked the same way on each tick and each dry column. A `not-claimed` request opens again, with a new event, when its rule holds again.
+- C-ASK-5. One request is claimed once. The request is marked `sent` before the send and no state after `approved` lets a claim go; a second `approve` of a claimed request exits 1 and sends nothing. The id comes from the rule, the account's organization, the reset, its count and its window, and the claim's `request_id` comes from the id, so a second machine makes the same request and sends the same claim; its fresh reading also stops it once the first claim landed.
+- C-ASK-6. A new request is one event (C-EVT-4), and `status` lists the open requests (`reset_requests`). `resets requests` lists every request; one that closed over 30 days ago is deleted.
 
 ## 4. Status JSON
 
@@ -172,6 +182,7 @@ One JSON file. Path: `--config <file>` (any command), else the environment value
 | `next_run_at`, `head`, `last_tick_at` | `head` is the tick time (same as `last_tick_at`); `next_run_at` is the soonest `next_grant_at` of `credit_orgs`, or null; `last_tick_at` older than 1 hour adds the warning `tick has not run since <time>`, and no tick yet adds `tick has never run` |
 | `credit_orgs` | array, one per org, section 4.3; an org in state `not read`, `spend not read` or `not known` adds the warning `credit not read: <org>` (`tick` gives it as a `credit-not-read` warning) |
 | `resets` | array of `{account, grant, kind, ends_at, usable}` |
+| `reset_requests` | array of the open reset requests (C-ASK-6): `{id, rule, account, grant, weekly_pct, weekly_resets_at, reset_ends_at, expires_at, reason}`; plain `status` prints one `reset request <id>` line for each |
 | `warnings` | array of strings; empty when none |
 
 - C-STA-1. Addresses are masked everywhere (status, events, run lines).
@@ -200,7 +211,7 @@ File `<eventsDir>/<YYYY-MM-DD>.jsonl` (UTC day), one JSON line per credit, batch
 - C-EVT-1. `lane` is `credit`, `batch` or `agent`. `caller` matches `[A-Za-z0-9._:/-]{1,80}`, else `unknown`. `detail` is cut at 200 characters.
 - C-EVT-2. `outcome` is the alarm word: `ok`, `key-refused`, `crash`, `rate-limited`, `network`, `spent`, `job-failed`, `no-lane`, `pending`, `collect`, `not-covered`. `result` is the finer word: `ok`, `spent`, `rejected`, `refused`, `transient`, `crash`, `unknown`, `settled`, `not-covered`, `bad-envelope`, `pending`, `error` (the 12 values). A `collect` poll is always outcome `collect`.
 - C-EVT-3. An event holds no prompt, no key value and no estimated cost: only what the API reported. A log write failure never loses the answer.
-- C-EVT-4. Two event types are added by tick and claims and use the same file: `type:"claim"` `{at, account, grant, rule, outcome, request_id}` and `type:"warning"` `{at, kind, detail}`.
+- C-EVT-4. Three event types are added by tick and claims and use the same file: `type:"claim"` `{at, account, grant, rule, outcome, request_id}`, `type:"warning"` `{at, kind, detail}` and `type:"reset-request"` `{at, id, account, grant, rule, reason, weekly_pct, weekly_resets_at, reset_ends_at, expires_at}`, written once when a request is made (C-ASK-1), so a watcher of the file can tell the owner.
 
 ### 5.2 Run line
 
@@ -295,7 +306,7 @@ Each row keeps the plan's row order. Every test file in the table passes on pool
 | 12 | Install job | C-CMD-2 (private layer installs the package) | (private layer) |
 | 13 | Credit events (11 outcome words, alarm) | C-EVT-1 to C-EVT-3 | `test/engine/events.test.mjs` |
 | 14 | Private-word screens | C-LND-6, C-STA-1 (no private value in public output); public CI | `test/engine/private-words.test.mjs` |
-| 15 | Resets (list; hand claim); credit left per key | C-RST-1 to C-RST-5, C-CRD-1 to C-CRD-7, section 2.1 rows `resets`, `credit` | `test/resets/resets.test.mjs`, `test/credit/credit.test.mjs` |
+| 15 | Resets (list; hand claim; reset requests in ask mode); credit left per key | C-RST-1 to C-RST-5, C-ASK-1 to C-ASK-6, C-CFG-6, C-CFG-7, C-CRD-1 to C-CRD-7, section 2.1 rows `resets`, `credit` | `test/resets/resets.test.mjs`, `test/acceptance/resets.test.mjs` (also the workflow `acceptance-resets.yml`: every merge to `main` and once a night), `test/credit/credit.test.mjs` |
 | 16 | Linear app pools | C-LND-1 to C-LND-5, C-ROOM-3 | `test/sources/linear-groups.test.mjs` |
 
 Callers that must keep working unchanged:
