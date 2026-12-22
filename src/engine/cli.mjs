@@ -15,10 +15,9 @@ import { collectIntent, collectOldBatch, INTENT_ID_RE } from "../runners/batch.m
 import { childEnv } from "../runners/pool.mjs";
 import { appendEvent } from "./events.mjs";
 import { allSpent, probeAll } from "./probe.mjs";
-import { DEFAULT_MODE, heldSession, isRunCaller, widening } from "./caller-guard.mjs";
 import { autoTextOnly, isTextJob } from "./planner.mjs";
 import { batchRoom } from "./room.mjs";
-import { appendRun, buildRecord, gatherPlan, jobModel, poolUsePerJob, resultFailure, runJob } from "./router.mjs";
+import { appendRun, buildRecord, DEFAULT_MODE, gatherPlan, isRunCaller, jobModel, poolUsePerJob, resultFailure, runJob } from "./router.mjs";
 import { checkRepoBranch, JOB_ID_RE, jobAction, otherBranchPushRefusal, pollJob, REMOTE_MAX_TIMEOUT_MINUTES, remoteFor, remoteRepoRefusal } from "./remote.mjs";
 import { EXIT, helpText, loadConfig } from "./settings.mjs";
 import { selfTest, selfTestLine } from "./selftest.mjs";
@@ -217,10 +216,10 @@ async function runCommand(rest, { config, deps, io, env, keyWalk, fetch, usage }
 	}
 	const d = routerDeps({ config, deps, io, env, keyWalk, fetch });
 	const job = { ...args, prompt, system };
-	// A board session (`--caller run:<id>`, or a worker session held by fact whatever its flag) cannot widen its own permissions
-	// through a job: refused before any lane, and logged.
-	const held = () => heldSession({ config, env, ancestry: deps.ancestry, cwd: deps.cwd });
-	const wider = widening(job, config, { held, home: deps.home });
+	// The caller guard is a plug-in point the private layer fills (the public package ships none): it answers null, or
+	// `{ refused }` (the job is refused before any lane, and logged) or `{ board: true }` (a board session held by fact).
+	const guard = (await deps.callerGuard?.(job, { config, env, cwd: deps.cwd ?? process.cwd(), home: deps.home ?? os.homedir() })) ?? null;
+	const wider = guard?.refused;
 	if (wider) {
 		const nowMs = (deps.now ?? Date.now)();
 		if (!args.dryRun) await appendRun(config, { ...buildRecord({ job, model: job.model ?? null, final: null, attempts: [], startedMs: nowMs, nowMs, exitCode: EXIT.REFUSED }), permission_mode: job.permissionMode ?? DEFAULT_MODE }, nowMs);
@@ -228,7 +227,7 @@ async function runCommand(rest, { config, deps, io, env, keyWalk, fetch, usage }
 		return EXIT.REFUSED;
 	}
 	// A board session's judgment job with nothing to read runs as a text job, so the credit serves it first.
-	if ((isRunCaller(job.caller) || held()) && autoTextOnly(job, { exists: deps.exists ?? fs.existsSync, home: deps.home ?? os.homedir() })) {
+	if ((isRunCaller(job.caller) || guard?.board) && autoTextOnly(job, { exists: deps.exists ?? fs.existsSync, home: deps.home ?? os.homedir() })) {
 		job.textOnly = true;
 		job.autoText = true;
 	}
