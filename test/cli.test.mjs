@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -168,6 +169,26 @@ test("lend returns a lease and report records the budget with no output; an unkn
 	const col = fakeProc(["lend", "nope"], env);
 	assert.equal(await run(col, { env, fetch }), 2);
 	assert.match(col.err, /unknown column: nope/);
+});
+
+test("lend on a group whose name starts with github mints a GitHub App installation token, and never asks the Linear endpoint", async () => {
+	const { privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+	const dir = setup({});
+	fs.writeFileSync(path.join(dir, "linear-pools.json"), JSON.stringify({ groups: { pages: ["ALPHA"], "github-reads": ["ENGINE"] }, default: "pages" }));
+	const env = { POOLSHARK_STATE_DIR: dir, GITHUB_APP_ENGINE_ID: "123", GITHUB_APP_ENGINE_PRIVATE_KEY: privateKey.export({ type: "pkcs1", format: "pem" }), GITHUB_APP_ENGINE_INSTALLATION_ID: "77" };
+	const asked = [];
+	const fetch = async (url, o = {}) => {
+		asked.push(`${o.method ?? "GET"} ${url}`);
+		return { ok: true, status: 201, json: async () => ({ token: "ghs_lent", expires_at: new Date(Date.now() + 3_600_000).toISOString() }) };
+	};
+	const proc = fakeProc(["lend", "github-reads"], env);
+	assert.equal(await run(proc, { env, fetch }), 0, proc.err);
+	const lease = JSON.parse(proc.out);
+	assert.equal(lease.app, "engine");
+	assert.equal(lease.secret, "ghs_lent");
+	assert.deepEqual(asked, ["POST https://api.github.com/app/installations/77/access_tokens"]);
+	const rep = fakeProc(["report", lease.lease, "--remaining", "4000", "--reset-at", "2030-01-01T00:00:00Z"], env);
+	assert.equal(await run(rep, { env, fetch }), 0, rep.err);
 });
 
 test("tick reads the credit through the secrets, writes credit-left.json and last-tick.json; credit prints it as text or JSON", async () => {

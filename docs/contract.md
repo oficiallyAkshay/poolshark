@@ -229,6 +229,7 @@ File `<stateDir>/runs-<YYYY-MM>.jsonl` (UTC month), one line per job (a dry run 
 - C-LND-4. Leases are files under `<stateDir>`, written under the owner-recorded lock; an expired lease is removed on the next lend.
 - C-LND-5. A worker app never serves a page: an app named in both a `linear-workers` group and a `linear-pages` group is dropped from the page group (today's rule). The group file is read again within a minute of an edit, with no deploy.
 - C-LND-6. The lend secret is the only place a secret reaches stdout, and only for `lend`. Every other stdout and stderr line is scrubbed of key values and credential shapes.
+- C-LND-7. A group whose name starts with `github` holds GitHub Apps: `lend` trades the app's key (`GITHUB_APP_<APP>_ID`, `GITHUB_APP_<APP>_PRIVATE_KEY`, and `GITHUB_APP_<APP>_INSTALLATION_ID` when set) for an installation token of at most one hour. Every other group holds Linear apps.
 
 ## 7. Adapter interfaces
 
