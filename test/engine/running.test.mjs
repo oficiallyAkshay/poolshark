@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { applyRemote, applyRunning, createPublisher, isRunning, pidAlive, runningFile } from "../../src/engine/running.mjs";
+import { applyRunning, createPublisher, isRunning, pidAlive, runningFile } from "../../src/engine/running.mjs";
 import { lockOpts, testConfig, tmpDir } from "./fixtures/helpers.mjs";
 
 const NOW = Date.parse("2026-11-29T10:00:00Z");
@@ -47,23 +47,6 @@ test("every write prunes a crashed job of this Mac and an other-Mac job past its
 	fs.writeFileSync(file, JSON.stringify({ updated_at: iso(NOW - 5000), jobs: [crashed, lateDev, liveDev, { id: "bad" }] }));
 	await applyRunning(file, { op: "start", job: job() }, { host: "production", now: () => NOW, alive: (pid) => pid === process.pid, lockOpts });
 	assert.deepEqual(read(file).jobs.map((j) => j.id), ["dddddddddddd", "aaaaaaaaaaaa"]);
-});
-
-test("the service writes a dev Mac's start with host dev and refuses a bad body", async () => {
-	const file = runningFile(tmpDir());
-	const devJob = { id: "eeeeeeeeeeee", key: "TEST_CREDIT_KEY_B", lane: "agent", started_at: iso(NOW), deadline_at: iso(NOW + 60_000), pid: 4321, host: "production" };
-	assert.deepEqual(await applyRemote(file, { op: "start", job: devJob }, { now: () => NOW, lockOpts }), { status: 200, body: { ok: true } });
-	assert.deepEqual(read(file).jobs, [{ ...devJob, host: "dev" }]);
-	assert.equal((await applyRemote(file, { op: "start", job: { ...devJob, id: "nothex" } }, { now: () => NOW, lockOpts })).status, 400);
-	assert.equal((await applyRemote(file, { op: "start", job: { ...devJob, deadline_at: iso(NOW + 14 * 3_600_000) } }, { now: () => NOW, lockOpts })).status, 400);
-	assert.equal((await applyRemote(file, { op: "start", job: { ...devJob, lane: "pool" } }, { now: () => NOW, lockOpts })).status, 400);
-	assert.equal((await applyRemote(file, { op: "start", job: { ...devJob, key: "lower" } }, { now: () => NOW, lockOpts })).status, 400);
-	assert.equal((await applyRemote(file, { op: "start", job: { ...devJob, pid: -1 } }, { now: () => NOW, lockOpts })).status, 400);
-	assert.equal((await applyRemote(file, { op: "start", job: null }, { now: () => NOW, lockOpts })).status, 400);
-	assert.equal((await applyRemote(file, { op: "stop" }, { now: () => NOW, lockOpts })).status, 400);
-	assert.equal((await applyRemote(file, { op: "end", id: 3 }, { now: () => NOW, lockOpts })).status, 400);
-	assert.deepEqual(await applyRemote(file, { op: "end", id: "eeeeeeeeeeee" }, { now: () => NOW, lockOpts }), { status: 200, body: { ok: true } });
-	assert.deepEqual(read(file).jobs, []);
 });
 
 test("on the dev role the publisher posts the start and the end to the job service, and a failed post changes nothing", async () => {

@@ -6,7 +6,6 @@
  * with LINEAR_<APP>_CLIENT_ID and LINEAR_<APP>_CLIENT_SECRET read from the secret adapter.
  */
 import nodeFs from "node:fs";
-import path from "node:path";
 import crypto from "node:crypto";
 import { orderByBudget } from "./linear-groups.mjs";
 import { withLock } from "../engine/lock.mjs";

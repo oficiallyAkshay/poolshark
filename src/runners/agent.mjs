@@ -23,6 +23,7 @@ import { guardRoots, READ_ONLY_TOOLS, refusal } from "../engine/guard.mjs";
 import { spreadKeys } from "../engine/keys.mjs";
 import { identify } from "../engine/lock.mjs";
 import { reserve, settle } from "../engine/ledger.mjs";
+import { stateFolder, writeState } from "../engine/state-file.mjs";
 import { probeKey } from "../engine/probe.mjs";
 import { requestedTools } from "../engine/planner.mjs";
 import { SHELL_TOOLS } from "../engine/settings.mjs";
@@ -37,7 +38,8 @@ const REJECTED_RE = /invalid x-api-key|authentication_error|invalid api key|perm
 const notCoveredFile = (config) => path.join(config.stateDir, "agent-not-covered.json");
 const selfTestFile = (config) => path.join(config.stateDir, "self-test.json");
 
-async function readJson(file) {
+/** A JSON file's contents, or null when it is missing or not JSON. */
+export async function readJson(file) {
 	try {
 		return JSON.parse(await fs.readFile(file, "utf8"));
 	} catch {
@@ -48,8 +50,7 @@ async function readJson(file) {
 /** The lane-level not-covered mark: `{ at }` or null. It names no key. */
 export const readNotCovered = (config) => readJson(notCoveredFile(config));
 export async function setNotCovered(config, nowMs) {
-	await fs.mkdir(config.stateDir, { recursive: true, mode: 0o700 });
-	await fs.writeFile(notCoveredFile(config), JSON.stringify({ at: new Date(nowMs).toISOString() }), { mode: 0o600 });
+	writeState(notCoveredFile(config), JSON.stringify({ at: new Date(nowMs).toISOString() }));
 }
 export const clearNotCovered = (config) => fs.unlink(notCoveredFile(config)).catch(() => {});
 
@@ -166,9 +167,9 @@ export async function runAgent({ step, job, d, event }) {
 	try {
 		const runDir = path.join(config.stateDir, "agent-runs", held.id);
 		const home = path.join(runDir, "home");
-		await fs.mkdir(path.join(home, ".claude"), { recursive: true, mode: 0o700 });
+		stateFolder(path.join(home, ".claude"));
 		const cwd = job.cwd ?? path.join(runDir, "work");
-		if (!job.cwd) await fs.mkdir(cwd, { recursive: true, mode: 0o700 });
+		if (!job.cwd) stateFolder(cwd);
 		const addDirs = String(job.addDir ?? "").split(",").filter(Boolean);
 		let roots;
 		try {

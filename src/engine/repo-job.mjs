@@ -14,7 +14,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { newJobId } from "./remote.mjs";
-import { writeState } from "./state-file.mjs";
+import { pidAlive } from "./running.mjs";
+import { stateFolder, writeState } from "./state-file.mjs";
 import { prePushHook } from "../service/index.mjs";
 
 const GIT_TIMEOUT_MS = 120_000;
@@ -58,7 +59,7 @@ export async function prepareRepoJob(job, d, { cwd, pid = process.pid, announce 
 		cleanup();
 		return { usage: `branch ${job.branch} could not be fetched from ${job.repo}; push it first` };
 	}
-	fs.mkdirSync(hooks, { recursive: true, mode: 0o700 });
+	stateFolder(hooks);
 	const hook = readOnly ? `#!/bin/sh\necho "push refused: a job on ${job.branch} pushes nothing" >&2\nexit 1\n` : prePushHook(job.branch);
 	fs.writeFileSync(path.join(hooks, "pre-push"), hook, { mode: 0o700 });
 	// The hook goes in through the environment, so the job's own git config cannot turn it off.
@@ -80,15 +81,6 @@ export async function pushRepoJob(job, work, d) {
 	const said = String(pushed.stderr ?? "").split("\n").find((l) => l.trim()) ?? `exit ${pushed.code}`;
 	return `branch ${job.branch} could not be pushed: ${said.trim().slice(0, 200)}`;
 }
-
-const alive = (pid) => {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (e) {
-		return e.code === "EPERM";
-	}
-};
 
 /** Send a signal to the job's process group, else to its process. */
 function signal(pid, sig) {
@@ -112,13 +104,13 @@ export async function cancelRepoJob(config, id, { waitMs = CANCEL_WAIT_MS, sleep
 		return null;
 	}
 	const pid = Number(rec?.pid);
-	if (!(pid > 1) || !alive(pid)) {
+	if (!(pid > 1) || !pidAlive(pid)) {
 		fs.rmSync(jobFile(config, id), { force: true });
 		return { state: "already-done" };
 	}
 	signal(pid, "SIGTERM");
-	for (let waited = 0; alive(pid) && waited < waitMs; waited += 100) await sleep(100);
-	if (alive(pid)) {
+	for (let waited = 0; pidAlive(pid) && waited < waitMs; waited += 100) await sleep(100);
+	if (pidAlive(pid)) {
 		signal(pid, "SIGKILL");
 		// A killed job cannot tidy up: its clone, hook and record go here.
 		for (const p of [rec.dir, rec.hooks]) if (typeof p === "string" && path.isAbsolute(p)) fs.rmSync(p, { recursive: true, force: true });
