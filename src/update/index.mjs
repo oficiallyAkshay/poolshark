@@ -1,5 +1,5 @@
 /**
- * src/update/index.mjs: Pool Shark installs its own new versions (docs/contract.md section 13).
+ * src/update/index.mjs: Pool Shark installs its own new versions (docs/contract.md section 12).
  *
  * Each version npm gives is installed beside the others, in <home>/versions/<version>/, where <home> is
  * $POOLSHARK_STATE_DIR, else ~/.poolshark. <home>/versions/current.json names the version in service, the one before it,

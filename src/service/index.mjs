@@ -321,10 +321,10 @@ export async function serve({ config, token, command, signal, stderr, env, exec,
 		s.server.once("error", reject);
 		s.server.listen(config.service.port, config.service.host, resolve);
 	});
-	stderr(`[${config.name}] job service listening on ${config.service.host}:${s.server.address().port}\n`);
 	// `update` sends this process the stop signal after a switch: it drains, and its supervisor starts the new version.
 	const pidFile = path.join(config.stateDir, "service", "serve.pid");
 	writeState(pidFile, `${process.pid}\n`);
+	stderr(`[${config.name}] job service listening on ${config.service.host}:${s.server.address().port}\n`);
 	await new Promise((resolve) => (signal?.aborted ? resolve() : signal?.addEventListener("abort", resolve, { once: true })));
 	stderr(`[${config.name}] job service draining\n`);
 	await s.drain();
