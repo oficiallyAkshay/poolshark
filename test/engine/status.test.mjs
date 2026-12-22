@@ -115,7 +115,7 @@ test("the status table names each lane in words, with the install job's rows", a
 	const off = setup({ poolList: null });
 	await off.run(["status", "--pool-only"]);
 	assert.match(off.out.stdout, /credit +- +not asked \(--pool-only\)/);
-	assert.match(off.out.stdout, /pool +- +account list unavailable/);
+	assert.match(off.out.stdout, /pool +- +no logins are set up: the config names no cswapPath/);
 	assert.match(off.out.stdout, /active login: unknown/);
 	assert.equal(await off.run(["status", "--all"]), EXIT.USAGE);
 });

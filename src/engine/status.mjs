@@ -13,6 +13,7 @@ import { readLedger, spentToday } from "./ledger.mjs";
 import { probeAll } from "./probe.mjs";
 import { NOT_READ } from "../credit/index.mjs";
 import { openRequests } from "../resets/requests.mjs";
+import { NO_LOGINS, noLogins } from "./planner.mjs";
 import { serviceHealth } from "./remote.mjs";
 import { accountRoom, activeAccount, maskEmail } from "./room.mjs";
 import { runLogFile } from "./router.mjs";
@@ -126,7 +127,7 @@ export function renderStatus(status, config) {
 	if (status.browser_key) rows.push(["browser", status.browser_key.id, keyAnswerLabel(status.browser_key)]);
 	rows.push(["agent", "-", status.agent.not_covered_since ? `not covered since ${status.agent.not_covered_since}` : `spent today $${status.agent.spent_today_usd.toFixed(2)}`]);
 	if (status.remote) rows.push(["pool", "-", `remote job service: ${status.remote.restarting ? "restarting (not ready)" : status.remote.reachable ? "reachable" : "unreachable"}`]);
-	else if (!status.pool) rows.push(["pool", "-", "account list unavailable"]);
+	else if (!status.pool) rows.push(["pool", "-", noLogins(config) ? NO_LOGINS : "account list unavailable"]);
 	for (const p of status.pool ?? []) {
 		const room = p.room ? "room" : `no room (usage ${p.usage_status ?? "unknown"})`;
 		rows.push(["pool", `${p.number} ${p.email ?? ""}`.trim(), [room, p.headroom === null ? null : `headroom ${Math.round(p.headroom)}%`, p.resets_at ? `resets ${p.resets_at}` : null, p.active ? "active" : null].filter(Boolean).join(", ")]);

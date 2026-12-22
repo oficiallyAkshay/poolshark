@@ -25,7 +25,7 @@ export const NO_LANE_REASONS = Object.freeze({
 	unreachable: "the job service cannot be reached",
 	"no-token": "the job service token is missing or refused",
 	"repo-not-listed": "the job service does not hold this repository",
-	"accounts-full": "every account and key is at its limit",
+	"accounts-full": "no account, login or key here can take this job",
 	draining: "the job service is restarting and takes no new job",
 });
 
