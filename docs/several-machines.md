@@ -64,7 +64,7 @@ poolshark self-test
 poolshark run --kind judgment -- "say hello"
 ```
 
-**Start at boot.** One machine runs no service. Only `poolshark tick` runs on a schedule, every 15 minutes: the cron line and the launchd job are in the README, section "Run the tick". Use the full path from `command -v poolshark`.
+**Start at boot.** One machine runs no service. Only `poolshark tick` runs on a schedule, every 15 minutes: the cron line and the launchd job are in [Run the tick](tick.md). Use the full path from `command -v poolshark`.
 
 **Update.** Pool Shark installs its own fixes by itself, in the `tick`. To do it now, and to go back:
 
@@ -269,7 +269,7 @@ poolshark doctor
 poolshark run --kind judgment -- "say hello"
 ```
 
-You see `lane=remote` and the answer. **Start at boot, update, stop:** the client runs no service; schedule `poolshark tick` as in the README, update as in part 2, and remove as in part 2.
+You see `lane=remote` and the answer. **Start at boot, update, stop:** the client runs no service; schedule `poolshark tick` as in [Run the tick](tick.md), update as in part 2, and remove as in part 2.
 
 ```sh on=client step=client-tick
 poolshark tick --dry-run
