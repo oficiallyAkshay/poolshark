@@ -140,5 +140,7 @@ test("status shows the off switch and the remote service", async () => {
 	assert.match(offSwitch, /no room \(usage signed-out\)/);
 	assert.match(offSwitch, /spent today \$0\.00/);
 	assert.match(offSwitch, /runs today \(d UTC\): credit 1/);
+	const noLane = renderStatus({ credit: [], credit_source: "vault", agent: { spent_today_usd: 0 }, pool: [], decisions_today: { none: 1 }, open_batches: 0, date_utc: "d", active_login: null }, testConfig());
+	assert.match(noLane, /runs today \(d UTC\): no lane 1$/m, "a job that found no lane is not read as no runs");
 	assert.match(renderStatus({ credit: [], credit_source: "vault", agent: { spent_today_usd: 0 }, pool: [], decisions_today: {}, open_batches: 0, date_utc: "d", active_login: null }, testConfig()), /no credit key found/);
 });
