@@ -10,8 +10,8 @@
  * host is the other host and now is before its `deadline_at` (`isRunning`).
  *
  * On the production role the command writes the file itself. On the dev role with a job service, it posts the start and the
- * end to the service's `POST /credit-running`; the service hands the body to the command's `credit-running`, which writes it
- * with host "dev" (`applyRemote`). A failure to publish is ignored: it never blocks or fails the job.
+ * end to the service's `POST /credit-running`; that route and its writer live outside this package. A failure to publish is
+ * ignored: it never blocks or fails the job.
  */
 import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
@@ -26,7 +26,6 @@ export const RUNNING_GRACE_MS = 2 * 60_000;
 export const RUNNING_MAX_MS = 13 * 60 * 60_000;
 export const RUNNING_LANES = Object.freeze(["credit", "batch", "agent", "api"]);
 export const POST_TIMEOUT_MS = 5000;
-export const MAX_BODY_BYTES = 4096;
 const ID_RE = /^[0-9a-f]{12}$/;
 const KEY_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
 const HOSTS = ["production", "dev"];
@@ -96,25 +95,6 @@ export async function applyRunning(file, change, { host, now = Date.now, alive =
 		},
 		lockOpts,
 	);
-}
-
-/**
- * The service side of `POST /credit-running`: one parsed body from the dev host, written with host "dev". Returns
- * `{ status, body }` (200, or 400 with the reason).
- */
-export async function applyRemote(file, body, { now = Date.now, alive = pidAlive, lockOpts } = {}) {
-	if (body?.op === "end") {
-		if (!ID_RE.test(body.id ?? "")) return { status: 400, body: { ok: false, error: "id must be 12 hex characters" } };
-		await applyRunning(file, { op: "end", id: body.id }, { host: "production", now, alive, lockOpts });
-		return { status: 200, body: { ok: true } };
-	}
-	if (body?.op !== "start") return { status: 400, body: { ok: false, error: "op must be start or end" } };
-	const job = { ...body.job, host: "dev" };
-	const fault = entryFault(job);
-	if (fault) return { status: 400, body: { ok: false, error: fault } };
-	const { id, key, lane, started_at, deadline_at, pid, host } = job;
-	await applyRunning(file, { op: "start", job: { id, key, lane, started_at, deadline_at, host, pid } }, { host: "production", now, alive, lockOpts });
-	return { status: 200, body: { ok: true } };
 }
 
 /**

@@ -12,6 +12,7 @@ import path from "node:path";
 import { READ_ONLY_TOOLS } from "../engine/guard.mjs";
 import { markBusy } from "../engine/marks.mjs";
 import { pluginIds } from "../engine/plugins.mjs";
+import { stateFolder } from "../engine/state-file.mjs";
 
 export const RUN_TIMEOUT_MS = 15 * 60 * 1000;
 /** The cause of a model refusal, the same words on every lane. */
@@ -233,7 +234,7 @@ export function classifyRun(r, requested, now = Date.now) {
 export async function runPool({ config, job, step, exec, env, signal, now }) {
 	const claude = config.claudePath ?? "claude";
 	const cwd = job.cwd ?? path.join(config.stateDir, "scratch");
-	if (!job.cwd) nodeFs.mkdirSync(cwd, { recursive: true, mode: 0o700 });
+	if (!job.cwd) stateFolder(cwd);
 	const extra = job.cwd ? {} : { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" };
 	const childEnvironment = childEnv(config, env, extra);
 	let args;
