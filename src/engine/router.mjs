@@ -10,6 +10,8 @@
  * - The reset step (a column's last tier) runs only when the pool had no room. A claim that frees an account hands the job to the pool on
  *   it; a refused claim goes on to the next step; a claim that may have been spent settles the job and is never sent again.
  * - A pool failure ends the run: a pool job with tools may have done work that must not run twice.
+ * - An OpenAI step (only in the plan of a job that asked for OpenAI) follows the same money rules: a refused key hands the job
+ *   to the next key, and a call that may have been billed settles with exit 5, because that plan holds no pool step.
  * - Exit 5 ("settled, may be billed") is kept for 24 hours by the request's hash; an identical request in that time
  *   gets exit 5 again without sending anything.
  * - SIGTERM: exit 5 after a send whose outcome is not a known refusal, else 10.
@@ -21,7 +23,9 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { appendEvent, appendProviderEvent } from "./events.mjs";
-import { spreadKeys } from "./keys.mjs";
+import { plainValue, spreadKeys } from "./keys.mjs";
+import { runOpenAI } from "../runners/openai.mjs";
+import { createEnvSecrets } from "../secret-adapters/env.mjs";
 import { AGENT_TIMEOUT_MS, agentState, runAgent } from "../runners/agent.mjs";
 import { DEFAULT_BATCH_TIMEOUT_MS, runBatch } from "../runners/batch.mjs";
 import { creditDeadlineMs, runCredit } from "../runners/credit.mjs";
@@ -64,7 +68,7 @@ export const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 export function requestHash(job) {
 	const fields = ["kind", "model", "system", "prompt", "maxTokens", "cwd", "allowedTools", "addDir", "permissionMode", "repo", "branch", "textOnly", "batchable"];
 	// A Codex job is another request than the same words as a Claude job; a Claude job's hash is as it always was.
-	return sha256(JSON.stringify([...fields.map((f) => job[f] ?? null), ...(job.provider === "codex" ? ["codex"] : [])]));
+	return sha256(JSON.stringify([...fields.map((f) => job[f] ?? null), ...(job.provider === "codex" || job.provider === "openai" ? [job.provider] : [])]));
 }
 
 const settledFile = (config, hash) => path.join(config.stateDir, "settled", `${hash}.json`);
@@ -95,6 +99,8 @@ export async function appendRun(config, record, nowMs) {
 /** The job's lane plan, reading keys only when a credit-type step can be planned and the account list only for a pool step. */
 export async function gatherPlan(job, d, { dropSpent = false } = {}) {
 	if (jobProvider(d.config, job) === "codex") return gatherCodexPlan(job, d);
+	// A job that asked for OpenAI reads no Claude key, account or job service: its plan is the OpenAI keys on this machine.
+	if (jobProvider(d.config, job) === "openai") return { ...planLanes({ config: d.config, job }), poolList: null, remoteCode: null };
 	const textJob = isTextJob(job);
 	const agentPossible = !textJob && d.config.agentReadyKinds.includes(job.kind);
 	let keys = textJob && !(job.batchable && d.config.batchableKinds.includes(job.kind)) ? await d.keyWalk.creditKeys() : undefined;
@@ -199,7 +205,7 @@ export function buildRecord({ job, model, final, attempts, startedMs, nowMs, exi
 	const v = final?.verdict ?? {};
 	const usage = v.usage ?? {};
 	const lane = final?.step.lane ?? "none";
-	const keyLane = ["credit", "batch", "agent"].includes(lane);
+	const keyLane = ["credit", "batch", "agent", "openai"].includes(lane);
 	return {
 		ts: new Date(startedMs).toISOString(),
 		kind: job.kind ?? null,
@@ -240,15 +246,21 @@ export function buildRecord({ job, model, final, attempts, startedMs, nowMs, exi
  * A job that names no model would take the model of the pool account it lands on, so a mechanical job and a run-caller's job get the default.
  * A Codex job never gets that default (it is a Claude model id): with no `--model` it runs the model Codex itself picks.
  */
-export const jobModel = (job, config) => job.model ?? (jobProvider(config, job) !== "codex" && (job.kind === "mechanical" || isRunCaller(job.caller)) ? config.defaultModel : undefined) ?? undefined;
+export const jobModel = (job, config) => {
+	const provider = jobProvider(config, job);
+	// An OpenAI job never gets the Claude default either: its model is its own `--model`, else the source's.
+	if (provider === "openai") return job.model ?? config.openai.model ?? undefined;
+	return job.model ?? (provider !== "codex" && (job.kind === "mechanical" || isRunCaller(job.caller)) ? config.defaultModel : undefined) ?? undefined;
+};
 
 export async function runJob(job, d) {
 	const { config } = d;
 	const now = d.now ?? Date.now;
 	const startedMs = now();
 	const model = jobModel(job, config);
-	const codexJob = jobProvider(config, job) === "codex";
-	const hash = requestHash({ ...job, model, ...(codexJob ? { provider: "codex" } : {}) });
+	const provider = jobProvider(config, job);
+	const codexJob = provider !== "claude";
+	const hash = requestHash({ ...job, model, ...(codexJob ? { provider } : {}) });
 	const finish = async ({ final = null, attempts = [], exitCode, reason = null, reasonCode = null, result = null, settled = false, warning }) => {
 		// Line 1 of a failed run that a SIGTERM reached: it names the signal and its time, and claims no sender. On the
 		// refused path (stopped before any send) it comes before the words already there.
@@ -261,9 +273,9 @@ export async function runJob(job, d) {
 		if (settled) await markSettled(config, hash, now(), reason);
 		// The run line also holds the job's permission mode (the program's default when it names none); the --json record keeps its fields.
 		// A Codex job's run line and its one event line name the provider and how the job asked for it.
-		const asked = codexJob ? { provider: "codex", provider_asked: job.providerAsked ?? "column" } : {};
+		const asked = codexJob ? { provider, provider_asked: job.providerAsked ?? "column" } : {};
 		await appendRun(config, { ...record, permission_mode: job.permissionMode ?? DEFAULT_MODE, ...asked }, now());
-		if (codexJob) await (d.providerEvents ?? appendProviderEvent)(config.eventsDir, { caller: job.caller, provider: "codex", asked: asked.provider_asked, lane: record.lane, login: record.lane === "codex" ? record.account : null, exitCode }, now());
+		if (codexJob) await (d.providerEvents ?? appendProviderEvent)(config.eventsDir, { caller: job.caller, provider, asked: asked.provider_asked, lane: record.lane, login: record.lane === "codex" && !final?.step.key ? record.account : null, key: record.key_item_id ?? (final?.step.key ? record.account : null), exitCode }, now());
 		return { exitCode, record, result, reason, reasonCode, intentId: record.intent_id, ...(warning ? { warning } : {}) };
 	};
 	const prior = await settledRecently(config, hash, startedMs);
@@ -272,7 +284,7 @@ export async function runJob(job, d) {
 	// Why the job service took no job, when it is the cause: it names the reason of a run that ends with no lane.
 	let serviceCode = remoteCode;
 	const event = (fields) => (d.events ?? appendEvent)(config.eventsDir, { caller: job.caller, ...fields }, now());
-	const lanes = { credit: runCreditStep, batch: runBatchStep, agent: runAgent, pool: runPoolStep, remote: runRemote, codex: runCodexStep, ...d.lanes };
+	const lanes = { credit: runCreditStep, batch: runBatchStep, agent: runAgent, pool: runPoolStep, remote: runRemote, codex: runCodexStep, openai: runOpenAIStep, ...d.lanes };
 	const jobFull = { ...job, model, maxTokens: job.maxTokens ?? DEFAULT_MAX_TOKENS };
 	const attempts = [];
 	let mayBeBilled = null;
@@ -296,7 +308,7 @@ export async function runJob(job, d) {
 		// so it is recorded as billed with its cause, never as refused, and the run ends as a rejected reply if no later lane answers.
 		for (let tries = step.lane === "pool" ? 1 : 0; verdict.outcome === "ok" && job.accept?.(verdict.text); tries--) {
 			if (tries <= 0) {
-				verdict = { ...verdict, outcome: KEY_LANES.includes(step.lane) ? "billed" : "refused", detail: `reply rejected: ${job.accept(verdict.text)}` };
+				verdict = { ...verdict, outcome: BILLED_LANES.includes(step.lane) ? "billed" : "refused", detail: `reply rejected: ${job.accept(verdict.text)}` };
 				rejected = { step, verdict };
 				break;
 			}
@@ -313,7 +325,7 @@ export async function runJob(job, d) {
 			const cause = resultFailure(config, job, verdict);
 			if (!cause) return finish({ final, attempts, exitCode: EXIT.OK, result: verdict.text ?? "", warning: verdict.warning });
 			// A failed check ends the run: no later lane gets the job. A lane that may have billed settles; the others fail.
-			if (KEY_LANES.includes(step.lane) || mayBeBilled) return finish({ final, attempts, exitCode: EXIT.SETTLED, reason: mayBeBilled ? `${mayBeBilled.verdict.detail}; then ${cause}` : cause, settled: true });
+			if (BILLED_LANES.includes(step.lane) || mayBeBilled) return finish({ final, attempts, exitCode: EXIT.SETTLED, reason: mayBeBilled ? `${mayBeBilled.verdict.detail}; then ${cause}` : cause, settled: true });
 			return finish({ final, attempts, exitCode: EXIT.FAILED, reason: cause });
 		}
 		if (verdict.outcome === "pending") return finish({ final, attempts, exitCode: EXIT.PENDING, reason: verdict.detail ?? "batch still processing" });
@@ -324,7 +336,7 @@ export async function runJob(job, d) {
 			continue;
 		}
 		// A pool failure, or a job the service rejected, ends the run.
-		if ((step.lane === "pool" || step.lane === "remote" || step.lane === "codex") && verdict.outcome === "error") {
+		if ((step.lane === "pool" || step.lane === "remote" || step.lane === "codex" || step.lane === "openai") && verdict.outcome === "error") {
 			if (mayBeBilled) return finish({ final, attempts, exitCode: EXIT.SETTLED, reason: `${mayBeBilled.verdict.detail}; then ${verdict.detail}`, settled: true });
 			return finish({ final, attempts, exitCode: EXIT.FAILED, reason: verdict.detail, reasonCode: verdict.code === "repo-not-listed" ? verdict.code : null });
 		}
@@ -339,6 +351,9 @@ export async function runJob(job, d) {
 
 /** The lanes that spend a credit key; each of their steps is published while it runs. */
 const KEY_LANES = Object.freeze(["credit", "batch", "agent"]);
+
+/** The lanes whose answer was paid for by a key: a reply the caller cannot use there was billed, never refused. */
+const BILLED_LANES = Object.freeze([...KEY_LANES, "openai"]);
 
 /** How long a key step may run: its lane's own deadline. */
 function stepDeadlineMs(lane, job, config) {
@@ -377,8 +392,22 @@ async function runBatchStep({ step, job, d, event }) {
 	return runBatch({ config: d.config, keys: wanted, job, fetch: d.fetch, marker: d.marker, event, now: d.now, sleep: d.sleep, batchTimeoutMs: job.batchTimeoutMs, lockOpts: d.lockOpts });
 }
 
+/** The secret adapters of this run: the ones the command wired, else the handed environment. */
+const secretsOf = (d) => d.secrets ?? createEnvSecrets({ env: d.env ?? {} });
+
 async function runCodexStep({ step, job, d }) {
-	return runCodex({ config: d.config, job, step, exec: d.exec, env: d.env, signal: d.signal });
+	return runCodex({ config: d.config, job, step, exec: d.exec, env: d.env, signal: d.signal, secrets: secretsOf(d) });
+}
+
+/** The OpenAI keys of one step, read through the secret adapters, starting at this job's turn; a name with no value is left out. */
+async function runOpenAIStep({ step, job, d }) {
+	const turn = await d.keyWalk?.nextTurn?.();
+	const keys = [];
+	for (const { id } of spreadKeys(step.keys.map((name) => ({ id: name })), turn)) {
+		const value = plainValue(await secretsOf(d).get(id).catch(() => null));
+		if (value) keys.push({ id, value });
+	}
+	return runOpenAI({ config: d.config, keys, job, fetch: d.fetch, marker: d.marker, signal: d.signal, sleep: d.sleep, ...(d.deadlineSignal ? { deadlineSignal: d.deadlineSignal } : {}) });
 }
 
 async function runPoolStep({ step, job, d }) {

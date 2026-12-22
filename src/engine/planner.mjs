@@ -13,6 +13,7 @@
  * through the remote service.
  * A Codex column (a job that asked for Codex) plans only Codex steps, one for each login that may take the job, the one with
  * the most room first; any other column plans no Codex step. No plan holds steps of both providers.
+ * An OpenAI column (a job that asked for OpenAI) plans one step on the OpenAI keys; any other column plans none.
  */
 import { pickPoolAccount } from "./room.mjs";
 import { loginLabel, orderLogins } from "../sources/codex-logins.mjs";
@@ -111,6 +112,7 @@ export function planLanes({ config, job, keys, batchKeys, agentKeys, agentState,
 	const provider = columnProvider(config, column);
 	if ((job.provider ?? provider) !== provider) return { steps: [], skipped: [`column ${column} is a ${provider} column and the job asked for ${job.provider}: a job never changes provider`] };
 	if (provider === "codex") return codexPlan({ config, job, codexLogins, remote, remoteBlock });
+	if (provider === "openai") return openaiPlan({ config, job });
 	const steps = [];
 	const skipped = [];
 	let poolDry = false;
@@ -125,7 +127,16 @@ export function planLanes({ config, job, keys, batchKeys, agentKeys, agentState,
 	return { steps, skipped };
 }
 
-/** The plan of a job that asked for Codex: the job service when this machine reaches one that runs Codex, then each login that may take it. */
+/** The plan of a job that asked for OpenAI: one step on the OpenAI keys, on this machine, for a text job. Nothing else. */
+function openaiPlan({ config, job }) {
+	if (!isTextJob(job)) return { steps: [], skipped: ["openai: only a text job runs on an OpenAI key"] };
+	return { steps: [{ lane: "openai", account: "keys", keys: [...config.openai.keys] }], skipped: [] };
+}
+
+/**
+ * The plan of a job that asked for Codex: the job service when this machine reaches one that runs Codex, then each login that
+ * may take it, then each OpenAI key when the config allows keys for Codex jobs (`codexJobs`).
+ */
 function codexPlan({ config, job, codexLogins, remote, remoteBlock }) {
 	const steps = [];
 	const skipped = [];
@@ -135,11 +146,15 @@ function codexPlan({ config, job, codexLogins, remote, remoteBlock }) {
 	}
 	if (job.repo) skipped.push("codex: a --repo job runs only through the job service, which this machine does not reach");
 	else if (!config.codexPath) skipped.push("codex: the config names no codexPath");
-	else if (!codexLogins || codexLogins.length === 0) skipped.push("codex: no login");
 	else {
-		const ready = orderLogins(codexLogins);
-		for (const r of ready) steps.push({ lane: "codex", account: r.login });
-		for (const r of codexLogins) if (!ready.includes(r)) skipped.push(`codex ${r.login}: ${loginLabel(r)}`);
+		if (!codexLogins || codexLogins.length === 0) skipped.push("codex: no login");
+		else {
+			const ready = orderLogins(codexLogins);
+			for (const r of ready) steps.push({ lane: "codex", account: r.login });
+			for (const r of codexLogins) if (!ready.includes(r)) skipped.push(`codex ${r.login}: ${loginLabel(r)}`);
+		}
+		// Paid keys come after every login, and only when the config allows them for Codex jobs.
+		if (config.openai?.codexJobs) for (const name of config.openai.keys) steps.push({ lane: "codex", account: name, key: true });
 	}
 	return { steps, skipped };
 }

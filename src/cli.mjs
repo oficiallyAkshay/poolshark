@@ -14,6 +14,7 @@
  *               accountsCommand: absolute path of a program that prints a JSON array of
  *               { number, email, organizationUuid, accessToken, expiresAt }; the logins' tokens stay the source's business
  *     "<name>": { type: "console-credit", orgs: [{ name, adminKey, planUsd, grantDay, keys, spendLimitUsd? }], settings? }
+ *     "<name>": { type: "openai-keys", keys: [<key name>], model?, codexJobs? }   key names the secret adapters hold; a job reaches them only by asking
  *     "<name>": { type: "app-group", file }                      file: the key-group file (default <state dir>/linear-pools.json)
  *   }
  *
@@ -40,7 +41,7 @@ import { createLinearGroups } from "./sources/linear-groups.mjs";
 import { findGh, install as installGhWrapper, remove as removeGhWrapper, wrapperRow } from "./gh-wrapper.mjs";
 
 export const HELP = [
-	'usage: poolshark [--config <file>] run --kind <kind> [--model <id>] [--text-only] [--batchable] [--credit-only] [--max-tokens <n>] [--column <name>] [--provider claude|codex] [--caller <name>] [--job-id <12 hex>] [--dry-run] [--json] -- "<prompt>"',
+	'usage: poolshark [--config <file>] run --kind <kind> [--model <id>] [--text-only] [--batchable] [--credit-only] [--max-tokens <n>] [--column <name>] [--provider claude|codex|openai] [--caller <name>] [--job-id <12 hex>] [--dry-run] [--json] -- "<prompt>"',
 	"       poolshark status [--json] [--pool-only]",
 	"       poolshark keys [--json]",
 	"       poolshark api            (one versioned envelope on stdin)",
@@ -248,7 +249,7 @@ export async function run(proc = process, deps = {}) {
 	if (!OWN.has(argv[0]) || wantsHelp(argv)) {
 		const readResets = ctx ? async () => resetsRows(await readRows(ctx, await accountsOf())) : undefined;
 		const selfCommand = [process.execPath, self, ...(configFile ? ["--config", configFile] : [])];
-		const providers = { vault: makeVault(secrets, raw.keyPattern, env), env, now, readResets, selfCommand, doctorRows: () => [wrapperRow(findGh(env.PATH))], ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
+		const providers = { vault: makeVault(secrets, raw.keyPattern, env), secrets, env, now, readResets, selfCommand, doctorRows: () => [wrapperRow(findGh(env.PATH))], ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
 		proc.argv = [...proc.argv.slice(0, 2), ...argv];
 		return entry(raw, providers, proc);
 	}
