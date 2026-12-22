@@ -260,6 +260,16 @@ test("a timeout after the request left is settled, never no lane", async () => {
 	assert.equal(await lost.run(["run", "--kind", "judgment", "--", "lost case"]), EXIT.SETTLED, "a lost job is an unknown outcome");
 });
 
+test("a timed-out or stopped request names the error, never its numeric code", async () => {
+	const timedOut = setup(fakeFetch(() => { throw new DOMException("timed out", "TimeoutError"); }));
+	await timedOut.run(["run", "--kind", "judgment", "--", "timeout name"]);
+	assert.match(timedOut.out.stderr, /after the request left \(TimeoutError\)/);
+	const stopped = setup(fakeFetch(() => { throw new DOMException("stopped", "AbortError"); }));
+	await stopped.run(["run", "--kind", "judgment", "--", "stop name"]);
+	assert.match(stopped.out.stderr, /after the request left \(stopped\)/);
+	assert.doesNotMatch(timedOut.out.stderr + stopped.out.stderr, /\((20|23)\)/);
+});
+
 test("a 404 poll says when it was polled, so a lost job's time is not mistaken for the loss", async () => {
 	const at = Date.parse("2026-11-16T10:00:00Z");
 	const v = await pollJob({ fetch: service({ [`GET /jobs/${JOB}`]: json(404, {}) }), now: () => at, sleep: async () => {} }, { url: "http://service:8000", token: "t" }, JOB, at + 60_000);
