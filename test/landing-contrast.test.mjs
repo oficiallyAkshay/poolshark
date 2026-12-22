@@ -43,11 +43,22 @@ test('small grey and teal text on the page has at least 4.5:1 contrast', () => {
   assert.ok(!/\.ad-g li\.off\{opacity:/.test(css), 'an off adapter is not faded below its colour');
 });
 
-test('the text-sized controls get vertical padding so they reach 24 px', () => {
-  for (const sel of ['.re-def', '.top-nav a:not(.btn)']) {
-    const [top] = prop(sel, 'padding').split(/\s+/);
-    // 14-15 px text is about 17 px high (the measured box); 4 px above and below brings it to 25 px.
-    assert.ok(parseFloat(top) >= 4, `${sel} padding ${top}`);
+// Every declaration block whose selector list holds sel, base rules and media rules alike.
+const blocks = (sel) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+  .filter((m) => m[1].split(',').map((x) => x.trim()).includes(sel)).map((m) => m[2]);
+const decl = (sels, name) => sels.flatMap(blocks).map((b) => b.match(new RegExp('(?:^|;)' + name + ':([^;]+)'))?.[1]).filter(Boolean);
+
+test('the text-sized controls are at least 24 px high by their style rules', () => {
+  // [the control, the rules that reach it, the rule its font size comes from]
+  const controls = [['.re-def', ['.re-def'], '.re-def'], ['.top-nav a:not(.btn)', ['.top-nav a:not(.btn)', '.top-nav a'], '.top-nav']];
+  for (const [name, sels, fontFrom] of controls) {
+    for (const prop of ['height', 'max-height']) for (const v of decl(sels, prop)) assert.ok(parseFloat(v) >= 24, `${name} ${prop}:${v}`);
+    for (const v of decl(sels, 'line-height')) assert.ok(/px$/.test(v.trim()) ? parseFloat(v) >= 17 : parseFloat(v) >= 1.2, `${name} line-height:${v}`);
+    const pad = decl(sels, 'padding').pop().trim().split(/\s+/).map(parseFloat);
+    const font = decl([fontFrom], 'font').map((v) => v.match(/([\d.]+)px/)?.[1]).concat(decl([fontFrom], 'font-size')).filter(Boolean).map(parseFloat).pop();
+    // A normal line is at least 1.2 times the font size.
+    const high = pad[0] + (pad[2] ?? pad[0]) + font * 1.2;
+    assert.ok(high >= 24, `${name} is ${high} px high`);
   }
 });
 
