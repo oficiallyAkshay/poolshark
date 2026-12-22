@@ -149,6 +149,8 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 			} else if (flag !== "--json") return usage(`unknown argument ${rest[i]}`);
 		}
 		const r = await doctor(routerDeps(ctx), { repo });
+		// Rows a plug-in adds (the gh wrapper's state): told, never a cause of "no lane", so they do not change the exit code.
+		r.checks.push(...(deps.doctorRows?.() ?? []));
 		await io.stdout(rest.includes("--json") ? `${JSON.stringify(r)}\n` : `${doctorLines(r)}\n`);
 		return r.ok ? EXIT.OK : EXIT.NO_LANE;
 	}

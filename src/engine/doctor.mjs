@@ -98,7 +98,7 @@ export async function doctor(d, { repo } = {}) {
 	return { ok: checks.every((c) => c.ok), checks };
 }
 
-/** One line per check: `ok   <name>: <detail>`, or `FAIL <name>: reason=<code> <sentence> (<detail>)`. */
+/** One line per check: `ok   <name>: <detail>` (`warn` in place of `ok` for a row that only tells), or `FAIL <name>: reason=<code> <sentence> (<detail>)`. */
 export function doctorLines(result) {
-	return result.checks.map((c) => (c.ok ? `ok   ${c.name}: ${c.detail}` : `FAIL ${c.name}: reason=${c.code} ${NO_LANE_REASONS[c.code]} (${c.detail})`)).join("\n");
+	return result.checks.map((c) => (c.ok ? `${c.warn ? "warn" : "ok  "} ${c.name}: ${c.detail}` : `FAIL ${c.name}: reason=${c.code} ${NO_LANE_REASONS[c.code]} (${c.detail})`)).join("\n");
 }
