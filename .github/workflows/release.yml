@@ -18,7 +18,8 @@
 # `gh api repos/<owner>/<repo>/tags` and confirmed with `.../commits/<sha>`. Re-resolve them on
 # each template update. The publish job installs npm 11.21.0 first, because trusted publishing
 # needs npm 11.5.1 or later. After the publish it reads dist.integrity of the published version
-# from the registry; a mismatch or a missing version fails the run.
+# from the registry, waiting up to 6 minutes for npm to serve the new version; a mismatch or a
+# version still missing then fails the run.
 name: release
 
 on:
@@ -141,7 +142,7 @@ jobs:
         run: |
           if [ -z "$PKG_NAME" ] || [ -z "$PKG_VERSION" ] || [ -z "$EXPECTED" ]; then echo "refused: the build job gave no name, version or integrity"; exit 1; fi
           got=""
-          for _ in 1 2 3 4 5; do
+          for _ in $(seq 1 36); do
             got=$(npm view "$PKG_NAME@$PKG_VERSION" dist.integrity 2>/dev/null || true)
             [ -n "$got" ] && break
             sleep 10
