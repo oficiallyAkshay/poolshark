@@ -24,7 +24,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { entry } from "./engine/cli.mjs";
+import { entry, usageLine, wantsHelp } from "./engine/cli.mjs";
 import { EXIT, loadConfig } from "./engine/settings.mjs";
 import { tick as creditTick } from "./credit/index.mjs";
 import { readBusy, readRefusals } from "./engine/marks.mjs";
@@ -142,6 +142,32 @@ export function resetLane(ctx, accountsOf) {
 	};
 }
 
+/** What each of this file's own commands takes: flags alone, flags with a value, and how many plain arguments. */
+const OWN_ARGS = {
+	tick: { flags: ["--json", "--dry-run"] },
+	credit: { flags: ["--json"] },
+	"resets list": { flags: ["--json"], plain: 1 },
+	"resets claim": { flags: ["--json"], valued: ["--grant"], plain: 2 },
+	lend: { plain: 1 },
+	report: { valued: ["--remaining", "--reset-at"], plain: 1 },
+};
+
+/** The first fault in an own command's arguments, in words, or null. A fault stops the command before it runs anything (C-CMD-3). */
+export function ownArgsFault(command, rest) {
+	const spec = OWN_ARGS[command === "resets" ? `resets ${rest[0]}` : command];
+	if (!spec) return rest[0] === undefined ? "resets needs list or claim" : `unknown argument ${rest[0]}`;
+	let plain = 0;
+	for (let i = 0; i < rest.length; i++) {
+		const a = rest[i];
+		if (spec.flags?.includes(a)) continue;
+		if (spec.valued?.includes(a)) {
+			if (rest[i + 1] === undefined) return `${a} needs a value`;
+			i++;
+		} else if (a.startsWith("-") || ++plain > (spec.plain ?? 0)) return `unknown argument ${a}`;
+	}
+	return null;
+}
+
 const hasResets = (s) => Boolean(s?.beta && s?.claudeVersion && s?.accountsCommand);
 const flagValue = (rest, name) => {
 	const i = rest.indexOf(name);
@@ -151,7 +177,7 @@ const flagValue = (rest, name) => {
 function creditText(file) {
 	const j = JSON.parse(file);
 	const lines = [j.at ? `credit left (read ${j.at})` : "credit left (never read)"];
-	for (const o of j.orgs ?? []) lines.push(`${o.org}: ${o.left_usd == null ? "not read" : `$${o.left_usd}`} left, state ${o.state}${o.next_grant_at ? `, next grant ${o.next_grant_at}` : ""}${o.warning ? `, ${o.warning}` : ""}`);
+	for (const o of j.orgs ?? []) lines.push(`${o.org}: ${o.left_usd == null ? "not read" : `$${o.left_usd}`} left, state ${o.state}${o.detail ? ` (${o.detail})` : ""}${o.next_grant_at ? `, next grant ${o.next_grant_at}` : ""}${o.warning ? `, ${o.warning}` : ""}`);
 	if (j.note) lines.push(j.note);
 	return lines.join("\n");
 }
@@ -193,8 +219,7 @@ export async function run(proc = process, deps = {}) {
 	const ctx = hasResets(accountsSource) ? makeContext({ beta: accountsSource.beta, claudeVersion: accountsSource.claudeVersion, stateDir, eventsDir: raw.eventsDir, fetch: fetchFn, now }) : null;
 
 	// Help works on every command (contract section 2): it is checked before this file's own commands run anything.
-	const beforePrompt = argv.indexOf("--") < 0 ? argv : argv.slice(0, argv.indexOf("--"));
-	if (!OWN.has(argv[0]) || beforePrompt.some((a) => a === "--help" || a === "-h")) {
+	if (!OWN.has(argv[0]) || wantsHelp(argv)) {
 		const readResets = ctx ? async () => resetsRows(await readRows(ctx, await accountsOf())) : undefined;
 		const selfCommand = [process.execPath, self, ...(configFile ? ["--config", configFile] : [])];
 		const providers = { vault: makeVault(secrets, raw.keyPattern, env), env, now, readResets, selfCommand, ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
@@ -203,6 +228,8 @@ export async function run(proc = process, deps = {}) {
 	}
 
 	const [command, ...rest] = argv;
+	const fault = ownArgsFault(command, rest);
+	if (fault) return fail(`${fault}\n${usageLine(raw, command)}`, EXIT.USAGE);
 	const json = rest.includes("--json");
 	try {
 		if (command === "lend" || command === "report") {

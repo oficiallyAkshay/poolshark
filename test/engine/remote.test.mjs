@@ -418,7 +418,7 @@ test("a caller set to local only never sends a job to the service", async () => 
 });
 
 test("a stop aborts a pending POST /run, and every other request to the service carries the stop signal too", async () => {
-	const { runRemote, jobAction, remoteRepoRefusal } = await import("../../src/engine/remote.mjs");
+	const { runRemote, jobAction, remoteRepoRefusal, pollJob, serviceHealth } = await import("../../src/engine/remote.mjs");
 	const stop = new AbortController();
 	const seen = [];
 	// The service never answers: each request ends only when its signal aborts.
@@ -427,13 +427,15 @@ test("a stop aborts a pending POST /run, and every other request to the service 
 		return new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true }));
 	};
 	const d = { config: devConfig(), keyWalk: { named: async () => "service-token" }, fetch, signal: stop.signal, sleep: async () => {} };
-	const pending = [runRemote({ job: { kind: "judgment", prompt: "p", jobId: JOB }, d }), jobAction(d, { url: "http://service:8000", token: "t" }, JOB, "cancel"), remoteRepoRefusal({ repo: "r" }, d)];
+	const pending = [runRemote({ job: { kind: "judgment", prompt: "p", jobId: JOB }, d }), jobAction(d, { url: "http://service:8000", token: "t" }, JOB, "cancel"), remoteRepoRefusal({ repo: "r" }, d), pollJob(d, { url: "http://service:8000", token: "t" }, JOB, Date.now() + 60_000), serviceHealth("http://service:8000", fetch, stop.signal)];
 	await new Promise((r) => setImmediate(r));
-	assert.deepEqual(seen.map((s) => s.path).sort(), [`/jobs/${JOB}/cancel`, "/repos", "/run"]);
+	assert.deepEqual(seen.map((s) => s.path).sort(), ["/health", `/jobs/${JOB}`, `/jobs/${JOB}/cancel`, "/repos", "/run"]);
 	stop.abort(new Error("SIGTERM"));
 	for (const s of seen) assert.equal(s.signal.aborted, true, `the stop aborts ${s.path} at once, not after the poll timeout`);
-	const [run, action, repos] = await Promise.all(pending);
+	const [run, action, repos, poll, health] = await Promise.all(pending);
 	assert.equal(run.jobId, JOB, "a stopped POST /run may have left: the job is settled, read it with collect");
 	assert.match(action.error, /unreachable/);
 	assert.equal(repos, null);
+	assert.equal(poll.aborted, true, "a stopped poll ends as stopped");
+	assert.deepEqual(health, { reachable: false, draining: false }, "a stopped health request ends at once as not reachable");
 });
