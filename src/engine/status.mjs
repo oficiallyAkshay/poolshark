@@ -91,7 +91,7 @@ export async function collectStatus(d, { poolOnly = false } = {}) {
 	else if (nowMs - Date.parse(out.last_tick_at) > STALE_TICK_MS) warnings.push(`tick has not run since ${out.last_tick_at}`);
 	out.head = out.last_tick_at;
 	out.credit_orgs = (await readJson(path.join(config.stateDir, "credit-left.json")))?.orgs ?? [];
-	for (const o of out.credit_orgs) if (o?.state === "not read" || o?.state === "spend not read") warnings.push(`credit not read: ${o.org}`);
+	for (const o of out.credit_orgs) if (["not read", "spend not read", "not known"].includes(o?.state)) warnings.push(`credit not read: ${o.org}`);
 	out.next_run_at = out.credit_orgs.map((o) => o?.next_grant_at).filter((t) => typeof t === "string" && !Number.isNaN(Date.parse(t))).sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
 	out.resets = [];
 	if (!poolOnly && d.readResets) {
