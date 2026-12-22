@@ -110,3 +110,49 @@ test('the header shows the 64 px patch, not the large one', () => {
   assert.equal(png.readUInt32BE(16), 64, 'width');
   assert.equal(png.readUInt32BE(20), 64, 'height');
 });
+
+// A small stand-in for the browser's DOM: enough for site.js to draw the hero, and to read back what it drew.
+function fakeElement(tag) {
+  const el = {
+    tag, attrs: {}, children: [], style: {}, textContent: '', className: '', parentNode: null, cache: {},
+    classList: { add() {}, remove() {}, contains: () => false },
+    setAttribute(k, v) { el.attrs[k] = String(v); },
+    getAttribute(k) { return k in el.attrs ? el.attrs[k] : null; },
+    appendChild(c) { c.parentNode = el; el.children.push(c); return c; },
+    addEventListener() {},
+    getBoundingClientRect: () => ({ width: SMALLEST, top: 0 }),
+    querySelector(sel) { return (el.cache[sel] ??= Object.assign(fakeElement(sel), { parentNode: fakeElement('parent') })); },
+    querySelectorAll(sel) { return (el.cache[sel + ' all'] ??= Array.from({ length: sel === '.rt-days span' ? 7 : 2 }, () => fakeElement(sel))); },
+  };
+  Object.defineProperty(el, 'innerHTML', { set() { el.children = []; el.cache = {}; } });
+  return el;
+}
+
+// The drawing as markup: what a visit sees, so an element drawn hidden (opacity 0), an empty group and an empty class are left out.
+function markup(el) {
+  const kids = el.children.filter((c) => c.attrs.opacity !== '0').map(markup).filter(Boolean);
+  const attrs = Object.entries(el.attrs).filter(([k, v]) => !(k === 'class' && v === ''));
+  if (el.tag === 'g' && !attrs.length && !kids.length) return '';
+  return '<' + el.tag + attrs.map(([k, v]) => ' ' + k + '="' + v + '"').join('') + '>' + (kids.join('') || el.textContent) + '</' + el.tag + '>';
+}
+
+test('the still picture for a visit without JavaScript is what site.js draws for the default week at the smallest width', () => {
+  const host = fakeElement('div');
+  host.setAttribute('data-router', 'router');
+  const document = {
+    readyState: 'complete',
+    documentElement: fakeElement('html'),
+    createElementNS: (ns, tag) => fakeElement(tag),
+    createElement: fakeElement,
+    getElementById: () => null,
+    querySelectorAll: (sel) => (sel === '[data-router]' ? [host] : []),
+  };
+  // Reduced motion draws the week's last frame at once, as the still shows it.
+  const window = { matchMedia: () => ({ matches: true }), addEventListener() {} };
+  vm.runInNewContext(read('site.js'), { document, window, location: { search: '' }, Math, String, Array, setTimeout });
+  const svg = host.cache['.rt-svg'];
+  const html = read('index.html');
+  const still = html.match(/<svg class="rt-svg rt-still"[^>]*viewBox="([^"]+)">([\s\S]*?)<\/svg>/);
+  assert.equal(svg.attrs.viewBox, still[1]);
+  assert.equal(svg.children.map(markup).join(''), still[2].replace(/>\s+</g, '><').trim());
+});
