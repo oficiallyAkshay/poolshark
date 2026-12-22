@@ -13,7 +13,7 @@ Scope: the command, the column config, the status JSON, the event and run lines,
 
 ## 2. The command
 
-Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10). The help text is `poolshark help`, `--help` or `-h` before any `--`; it exits 0.
+Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10). The help text is `poolshark help`, `--help` or `-h` before any `--`; it exits 0. `poolshark --version` or `-v` prints the package version and exits 0, before any config is read.
 
 ### 2.1 Commands
 
@@ -27,7 +27,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 | `report <lease>` | Sends the budget a caller read (section 6) | none; exit code only |
 | `resets` | `list [--json]`; `claim <account> [--grant <id>] [--json]` (by hand) | text or JSON |
 | `credit` | Credit left per org (section 4.3); `--json` | text or JSON |
-| `keys` | Are all credit keys spent; `--json` | text; with `--json` `null` (not every key spent) or `{"until": <time or null>}` |
+| `keys` | Are all credit keys spent; `--json` | text; with `--json` `null` (not every key spent) or `{"until": <time or null>}`; with no credit key, "no credit key found" and the key name pattern, or `{"keys": 0}` with `--json` |
 | `collect <id>` | Reads a pending batch (intent id or `msgbatch_` id) or a detached job id; `--batch-timeout <d>`, `--json` | the answer; the id while pending |
 | `wait <job-id>` | Waits on a detached job; `--batch-timeout <d>` (default 30m), `--json` | one line, or `{job_id, state, detail}` |
 | `cancel <job-id>` | Stops a detached job; `--json` | one line, or the service's JSON |
@@ -36,7 +36,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 
 - C-CMD-1. `wait`, `cancel` and detached `collect` talk to a job service. They refuse with exit 2 when no service is configured. The job service (`serve`, section 2.4) and its client ship in the public package. Every request the client sends ends at once on a stop signal, or after its 30-second timeout.
 - C-CMD-2. There is no `decide`, `message`, `seed` or `credit-running` command, and no `decision` kind: `docs/duties.md` gives each reason. A one-word answer is a plain `run` that asks for one word.
-- C-CMD-3. An unknown command or argument exits 2 with the help text on stderr. A command with no name exits 2.
+- C-CMD-3. An unknown command or argument exits 2. A usage error on a known command prints the error and that command's usage line on stderr; an unknown command prints the error and the whole help text. A command with no name exits 2.
 - C-CMD-4. `status` accepts only `--json` and `--pool-only`. `keys` accepts only `--json`. `api` accepts no argument.
 
 ### 2.2 `run` flags
