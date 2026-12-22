@@ -63,14 +63,11 @@ test("rule 2 holds for a weekly reset that ends within 24 hours, and a held or p
 	assert.equal(evaluate({ weekly: { pct: 10, resetsAt: at(60 * H) }, grants: [{ ...soon, paused: true }] }, NOW).rule2, null);
 });
 
-test("rule 2 is due two ticks before the end, so one late tick loses no reset, or before the weekly reset when that comes first", () => {
-	const row = { weekly: { resetsAt: at(60 * H) } };
-	assert.equal(rule2Due(row, grant({ ends_at: at(31 * 60_000) }), NOW), false, "more than two ticks away");
-	assert.equal(rule2Due(row, grant({ ends_at: at(30 * 60_000) }), NOW), true, "exactly two ticks away");
-	assert.equal(rule2Due(row, grant({ ends_at: at(16 * 60_000) }), NOW), true, "one tick plus a minute away");
-	assert.equal(rule2Due(row, grant({ ends_at: at(14 * 60_000) }), NOW), true);
-	const early = { weekly: { resetsAt: at(10 * 60_000) } };
-	assert.equal(rule2Due(early, grant({ ends_at: at(5 * H) }), NOW), true);
+test("rule 2 is due two ticks before the reset's own end, so one late tick loses no reset", () => {
+	assert.equal(rule2Due(grant({ ends_at: at(31 * 60_000) }), NOW), false, "more than two ticks away");
+	assert.equal(rule2Due(grant({ ends_at: at(30 * 60_000) }), NOW), true, "exactly two ticks away");
+	assert.equal(rule2Due(grant({ ends_at: at(16 * 60_000) }), NOW), true, "one tick plus a minute away");
+	assert.equal(rule2Due(grant({ ends_at: at(14 * 60_000) }), NOW), true);
 });
 
 test("rule 1 picks the account whose weekly reset is furthest away", () => {
@@ -224,6 +221,27 @@ test("a time under 2 hours is said in minutes, from 2 hours in hours, from 48 ho
 // claims.mode "ask": a rule makes a request, and a claim is sent only for a request with a stored yes.
 const posts = (api) => api.calls.filter((c) => c.method === "POST");
 const askCtx = (api, over = {}) => ctxFor(api.fetch, { mode: "ask", ...over });
+
+test("a reset near its end is claimed in its own last 30 minutes, not before the account's weekly reset, in auto and ask mode", async () => {
+	for (const mode of ["auto", "ask"]) {
+		// The account refills by itself in 30 minutes; the reset ends 23 hours after that.
+		const ends = 30 * 60_000 + 23 * H;
+		const api = fakeApi({ tok1: usage(10, 0.5, [grant({ ends_at: at(ends) })]) });
+		let now = NOW;
+		const { ctx, dir } = ctxFor(api.fetch, { mode, now: () => now });
+		const login = acct(1, { expiresAt: NOW + 48 * H });
+		const early = await tick(ctx, [login]);
+		if (mode === "ask") assert.equal(answerRequest(dir, early.requested[0], true, now).ok, true);
+		const waits = await tick(ctx, [login]);
+		assert.deepEqual(waits.claimed, [], mode);
+		assert.equal(posts(api).length, 0, `${mode}: nothing is claimed before the weekly reset`);
+		assert.ok(waits.warnings.some((w) => w.kind === "reset-expiry" && /claimed when it ends within two ticks/.test(w.detail)), mode);
+		now = NOW + ends - 20 * 60_000;
+		const late = await tick(ctx, [login]);
+		assert.deepEqual(late.claimed.map((c) => [c.account, c.grant, c.rule]), [[1, "g1", 2]], mode);
+		assert.equal(posts(api).length, 1, mode);
+	}
+});
 const eventsOf = (ctx) => {
 	try {
 		return fs.readFileSync(path.join(ctx.eventsDir, `${new Date(NOW).toISOString().slice(0, 10)}.jsonl`), "utf8").trim().split("\n").map((l) => JSON.parse(l));

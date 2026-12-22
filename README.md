@@ -197,7 +197,7 @@ By default, credit left per org comes from your plan amount and grant day in the
 With `"claims": { "mode": "ask" }` poolshark claims no reset by itself. The two rules stay the same:
 
 1. Every credit key and login is out of room: one reset, on the login at 95% weekly use or more whose own weekly reset is furthest away and more than 24 hours off.
-2. A reset is about to expire: it is claimed in its last 30 minutes, also when the login is not full.
+2. A reset is about to expire: it is claimed in its own last 30 minutes, also when the login is not full. The login's own weekly reset coming sooner does not move the claim earlier.
 
 When a rule wants a reset, poolshark makes one request. A rule 2 request is made when the reset has 24 hours left, so you have time to answer.
 
