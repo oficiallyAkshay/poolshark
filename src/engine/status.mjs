@@ -7,7 +7,7 @@
  */
 import fs from "node:fs/promises";
 import path from "node:path";
-import { readNotCovered, readSelfTest } from "../runners/agent.mjs";
+import { readJson, readNotCovered, readSelfTest } from "../runners/agent.mjs";
 import { listIntents } from "../runners/batch.mjs";
 import { readLedger, spentToday } from "./ledger.mjs";
 import { probeAll } from "./probe.mjs";
@@ -18,15 +18,6 @@ import { runLogFile } from "./router.mjs";
 export const RECENT_JOBS = 10;
 // A tick older than this is a warning: tick runs every 15 minutes (C-CMD table, plan section 9 row j).
 export const STALE_TICK_MS = 60 * 60 * 1000;
-
-/** A JSON file's contents, or null when it is missing or not JSON. */
-async function readJson(file) {
-	try {
-		return JSON.parse(await fs.readFile(file, "utf8"));
-	} catch {
-		return null;
-	}
-}
 
 /** The run lines of this month's run file, oldest first; a line that is not a record is left out. */
 async function runLines(config, nowMs) {

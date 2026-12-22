@@ -34,7 +34,6 @@ export const spentToday = (ledger) => ledger.entries.reduce((sum, e) => sum + (t
  */
 export async function reserve(config, { usd, owner, now = Date.now, lockOpts }) {
 	if (!config.dailyAgentUsd) return { refused: "no daily agent cap is set in config" };
-	await fs.mkdir(config.stateDir, { recursive: true, mode: 0o700 });
 	const file = ledgerFile(config, now());
 	return withLock(
 		`${file}.lock`,
