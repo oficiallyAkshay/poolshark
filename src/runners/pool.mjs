@@ -45,7 +45,8 @@ export function jobGrant(config, job) {
 /** A child environment with every key name removed. `extra` is added last. */
 export function childEnv(config, base, extra = {}) {
 	const env = { ...base };
-	const names = new Set([...STRIPPED, ...config.handedKeyNames, config.browserKey, config.remote?.tokenField, config.service?.tokenField].filter(Boolean));
+	// A machine with its own login (a container) keeps the login's token and folder: they are how claude signs in there.
+	const names = new Set([...STRIPPED.filter((n) => !(config.ownLogin && (n === "CLAUDE_CODE_OAUTH_TOKEN" || n === "CLAUDE_CONFIG_DIR"))), ...config.handedKeyNames, config.browserKey, config.remote?.tokenField, config.service?.tokenField].filter(Boolean));
 	for (const name of Object.keys(env)) if (names.has(name) || config.keyPattern.test(name)) delete env[name];
 	return { ...env, CLAUDE_CODE_PROMPT_CACHE_TTL: "5m", ...extra };
 }
@@ -245,7 +246,7 @@ export async function runPool({ config, job, step, exec, env, signal, now }) {
 	}
 	let cmd = claude;
 	let argv = args;
-	if (step.switch) {
+	if (step.switch && !config.ownLogin) {
 		if (!config.cswapPath) return { outcome: "error", detail: "the account option needs cswapPath in config", account: step.account };
 		cmd = config.cswapPath;
 		argv = ["run", "--require-session", "--share-history", String(step.account), "--", ...args];
