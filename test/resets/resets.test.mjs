@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { answerRequest, claimRequestId, listRequests, readRequest } from "../../src/resets/requests.mjs";
 import { claimColumnDry, claimReset, evaluate, listText, makeContext, pickRule1, readRow, resetsRows, rule2Due, tick, withClaimLock } from "../../src/resets/index.mjs";
 
 const NOW = Date.parse("2026-12-06T12:00:00Z");
@@ -218,4 +219,176 @@ test("a time under 2 hours is said in minutes, from 2 hours in hours, from 48 ho
 	assert.equal(hold(60_000), "the weekly limit refills by itself in 1 minute");
 	assert.equal(hold(119 * 60_000), "the weekly limit refills by itself in 119 minutes");
 	assert.equal(hold(2 * H), "the weekly limit refills by itself in 2 hours");
+});
+
+// claims.mode "ask": a rule makes a request, and a claim is sent only for a request with a stored yes.
+const posts = (api) => api.calls.filter((c) => c.method === "POST");
+const askCtx = (api, over = {}) => ctxFor(api.fetch, { mode: "ask", ...over });
+const eventsOf = (ctx) => {
+	try {
+		return fs.readFileSync(path.join(ctx.eventsDir, `${new Date(NOW).toISOString().slice(0, 10)}.jsonl`), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+	} catch {
+		return [];
+	}
+};
+
+test("ask mode, rule 1: a dry column makes one request and one event and sends no claim; after approve it claims once, and a second approve sends nothing", async () => {
+	const api = fakeApi({ tok1: usage(96, 40, [grant({ id: "a" })]), tok2: usage(99, 100, [grant({ id: "b" })]) });
+	const { ctx, dir } = askCtx(api);
+	const first = await claimColumnDry(ctx, [acct(1), acct(2)]);
+	assert.equal(first.claimed, null);
+	assert.match(first.reason, /waits for an answer/);
+	await claimColumnDry(ctx, [acct(1), acct(2)]);
+	assert.equal(posts(api).length, 0, "no yes, no claim");
+	const [q] = listRequests(dir, NOW);
+	assert.deepEqual([q.state, q.rule, q.account, q.grant, q.weekly_pct, q.weekly_resets_at, q.reset_ends_at], ["open", 1, 2, "b", 99, at(100 * H), at(10 * 24 * H)]);
+	assert.match(q.reason, /out of room/);
+	assert.deepEqual(eventsOf(ctx).map((e) => [e.type, e.id, e.account, e.rule]), [["reset-request", q.id, 2, 1]], "one request, one event");
+	assert.equal(answerRequest(dir, q.id, true, NOW).ok, true);
+	const out = await claimColumnDry(ctx, [acct(1), acct(2)]);
+	assert.equal(out.claimed.grant, "b");
+	assert.equal(posts(api).length, 1);
+	assert.equal(posts(api)[0].body.request_id, claimRequestId(q.id));
+	assert.equal(readRequest(dir, q.id).state, "claimed");
+	const again = answerRequest(dir, q.id, true, NOW);
+	assert.equal(again.ok, false);
+	assert.match(again.message, /is claimed; nothing is sent/);
+	await claimColumnDry(ctx, [acct(1), acct(2)]);
+	assert.equal(posts(api).length, 1, "one request is claimed once");
+});
+
+test("ask mode, rule 2: the request is made with 24 hours left, and an approved one is claimed only in the last 30 minutes", async () => {
+	const accounts = { tok1: usage(10, 60, [grant({ ends_at: at(20 * H) })]) };
+	const api = fakeApi(accounts);
+	let now = NOW;
+	const acct = (n) => ({ number: n, email: `person${n}@example.com`, organizationUuid: `org-${n}`, accessToken: `tok${n}`, expiresAt: NOW + 48 * H });
+	const { ctx, dir } = askCtx(api, { now: () => now });
+	const early = await tick(ctx, [acct(1)]);
+	assert.equal(early.requested.length, 1);
+	const id = early.requested[0];
+	assert.deepEqual((await tick(ctx, [acct(1)])).requested, [], "the same reset makes no second request");
+	assert.equal(answerRequest(dir, id, true, now).ok, true);
+	await tick(ctx, [acct(1)]);
+	assert.equal(posts(api).length, 0, "approved, and not yet in the last 30 minutes");
+	now = NOW + 20 * H - 20 * 60_000;
+	const late = await tick(ctx, [acct(1)]);
+	assert.deepEqual(late.claimed.map((c) => [c.account, c.grant, c.rule]), [[1, "g1", 2]]);
+	assert.equal(posts(api).length, 1);
+	assert.equal(readRequest(dir, id).state, "claimed");
+	await tick(ctx, [acct(1)]);
+	assert.equal(posts(api).length, 1);
+});
+
+test("ask mode: a rejected request and a request with no answer claim nothing, and no answer ends as a no", async () => {
+	for (const answer of ["reject", "none"]) {
+		const api = fakeApi({ tok1: usage(10, 60, [grant({ ends_at: at(10 * 60_000) })]) });
+		let now = NOW;
+		const { ctx, dir } = askCtx(api, { now: () => now });
+		const out = await tick(ctx, [acct(1)]);
+		const id = out.requested[0];
+		if (answer === "reject") assert.equal(answerRequest(dir, id, false, now).request.state, "rejected");
+		const due = await tick(ctx, [acct(1)]);
+		assert.deepEqual(due.claimed, []);
+		assert.ok(due.warnings.some((w) => w.kind === "claim-not-made" && w.detail.includes(id)), answer);
+		assert.equal(posts(api).length, 0, answer);
+		now = NOW + 11 * 60_000;
+		assert.equal(listRequests(dir, now)[0].state, answer === "reject" ? "rejected" : "expired");
+		assert.equal(answerRequest(dir, id, true, now).ok, answer === "reject", "a yes after the time is over is refused");
+	}
+});
+
+test("ask mode: a claim by hand, and a claim that names no approved request, send nothing", async () => {
+	const api = fakeApi({ tok1: usage(97, 60, [grant()]) });
+	const { ctx, dir } = askCtx(api);
+	const hand = await claimReset(ctx, acct(1), { grant: "g1" });
+	assert.equal(hand.outcome, "skipped");
+	assert.match(hand.reason, /needs an approved request/);
+	assert.equal(api.calls.length, 0);
+	await claimColumnDry(ctx, [acct(1)]);
+	const [q] = listRequests(dir, NOW);
+	for (const request of [q.id, "0000000000", "../../x"]) {
+		const res = await claimReset(ctx, acct(1), { grant: "g1", rule: 1, request });
+		assert.equal(res.outcome, "skipped");
+		assert.match(res.reason, /no stored yes/);
+	}
+	answerRequest(dir, q.id, true, NOW);
+	assert.match((await claimReset(ctx, acct(1), { grant: "g1", rule: 2, request: q.id })).reason, /no stored yes/, "a yes for rule 1 is no yes for rule 2");
+	assert.match((await claimReset(ctx, acct(2), { grant: "g1", rule: 1, request: q.id })).reason, /no stored yes/, "nor for another account");
+	assert.equal(posts(api).length, 0);
+});
+
+test("ask mode: an approved request whose rule stopped holding claims nothing and says why", async () => {
+	const cases = [
+		[usage(50, 60, [grant()]), /has room again \(weekly use 50%\)/],
+		[usage(2, 60 + 7 * 24, [grant()]), /reset by itself/],
+		[usage(97, 60, [grant({ resets_left: 0 })]), /used or ended/],
+	];
+	for (const [later, why] of cases) {
+		const accounts = { tok1: usage(97, 60, [grant()]) };
+		const api = fakeApi(accounts);
+		const { ctx, dir } = askCtx(api);
+		await claimColumnDry(ctx, [acct(1)]);
+		const [q] = listRequests(dir, NOW);
+		answerRequest(dir, q.id, true, NOW);
+		accounts.tok1 = later;
+		const res = await claimReset(ctx, acct(1), { grant: "g1", rule: 1, request: q.id });
+		assert.equal(res.outcome, "skipped");
+		const closed = readRequest(dir, q.id);
+		assert.equal(closed.state, "not-claimed");
+		assert.match(closed.why, why);
+		assert.equal(posts(api).length, 0);
+	}
+});
+
+test("ask mode: a waiting request closes with the reason when a later reading shows its rule stopped holding", async () => {
+	const accounts = { tok1: usage(97, 60, [grant()]) };
+	const api = fakeApi(accounts);
+	const { ctx, dir } = askCtx(api);
+	await claimColumnDry(ctx, [acct(1)]);
+	accounts.tok1 = usage(40, 60, [grant()]);
+	await tick(ctx, [acct(1)]);
+	const [q] = listRequests(dir, NOW);
+	assert.deepEqual([q.state, q.why], ["not-claimed", "the account has room again (weekly use 40%)"]);
+	assert.equal(answerRequest(dir, q.id, true, NOW).ok, false);
+	accounts.tok1 = usage(97, 60, [grant()]);
+	await claimColumnDry(ctx, [acct(1)]);
+	assert.equal(readRequest(dir, q.id).state, "open", "the rule holds again: the request opens again");
+	assert.equal(eventsOf(ctx).filter((e) => e.type === "reset-request").length, 2);
+});
+
+test("ask mode: two machines make the same request, and the reset is claimed once", async () => {
+	const accounts = { tok1: usage(97, 60, [grant()]) };
+	const api = fakeApi(accounts, {
+		post: (call, reply) => {
+			accounts.tok1 = usage(0, 7 * 24, [grant({ resets_left: 0 })]);
+			return reply(200, { result: "reset", resets_left: 0 });
+		},
+	});
+	const one = askCtx(api);
+	const two = askCtx(api);
+	for (const m of [one, two]) await claimColumnDry(m.ctx, [acct(1)]);
+	const id = listRequests(one.dir, NOW)[0].id;
+	assert.equal(listRequests(two.dir, NOW)[0].id, id);
+	for (const m of [one, two]) answerRequest(m.dir, id, true, NOW);
+	const results = [];
+	for (const m of [one, two]) results.push(await claimReset(m.ctx, acct(1), { grant: "g1", rule: 1, request: id }));
+	assert.deepEqual(results.map((r) => r.outcome), ["reset", "skipped"]);
+	assert.equal(posts(api).length, 1);
+	assert.deepEqual([readRequest(one.dir, id).state, readRequest(two.dir, id).state], ["claimed", "not-claimed"]);
+});
+
+test("ask mode: a dry run makes no request and plans only an approved, due claim; auto mode makes no request", async () => {
+	const api = fakeApi({ tok1: usage(10, 60, [grant({ ends_at: at(10 * 60_000) })]) });
+	const { ctx, dir } = askCtx(api);
+	assert.deepEqual((await tick(ctx, [acct(1)], { dryRun: true })).planned, []);
+	assert.deepEqual(listRequests(dir, NOW), []);
+	const id = (await tick(ctx, [acct(1)])).requested[0];
+	answerRequest(dir, id, true, NOW);
+	assert.deepEqual((await tick(ctx, [acct(1)], { dryRun: true })).planned, [{ account: 1, grant: "g1", rule: 2, request: id }]);
+	assert.equal(posts(api).length, 0);
+	const auto = ctxFor(api.fetch);
+	const out = await tick(auto.ctx, [acct(1)]);
+	assert.equal(out.requested, undefined);
+	assert.equal(out.claimed.length, 1);
+	assert.deepEqual(listRequests(auto.dir, NOW), []);
 });
