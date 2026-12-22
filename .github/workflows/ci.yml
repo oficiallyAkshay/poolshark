@@ -1,4 +1,4 @@
-# The required status check is the job named `ci`. It runs the repository tests with node --test. Read-only token, no secrets, no publish.
+# The required status check is the job named `ci`. It runs the repository tests with npm test. Read-only token, no secrets, no publish.
 name: ci
 
 on:
@@ -21,4 +21,4 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - run: node --test "test/**/*.test.mjs"
+      - run: npm test
