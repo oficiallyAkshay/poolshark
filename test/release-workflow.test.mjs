@@ -48,3 +48,30 @@ test('the Pages deploy fills the hero counts before it uploads the site', () => 
   assert.match(pages.slice(fill), /^\s+node scripts\/fill-footfall\.mjs \S+ site\/index\.html$/m);
   assert.ok(fill < pages.indexOf('actions/upload-pages-artifact@'), 'fill comes before the upload');
 });
+
+test('the first job refuses, before the tests, a version the registry already holds', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, writeFileSync, chmodSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const check = yml.slice(yml.indexOf('\n  check:'), yml.indexOf('\n  build:'));
+  const at = check.indexOf('- name: Refuse when the registry already holds this version');
+  assert.ok(at >= 0, 'the check job has the step');
+  assert.ok(check.indexOf('actions/checkout@') < at, 'the step reads a checked-out package.json');
+  const script = check.slice(at).split('run: |\n')[1].split('\n').filter((l) => l.startsWith('          ')).map((l) => l.slice(10)).join('\n');
+  const runStep = (registryHolds) => {
+    const dir = mkdtempSync(join(tmpdir(), 'release-check-'));
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'sample-pkg', version: '1.2.3' }));
+    const npm = join(dir, 'npm');
+    writeFileSync(npm, registryHolds ? '#!/bin/sh\n[ "$2" = "sample-pkg@1.2.3" ] && echo 1.2.3\n' : '#!/bin/sh\necho "npm error 404" >&2\nexit 1\n');
+    chmodSync(npm, 0o755);
+    try {
+      execFileSync('bash', ['-e', '-c', script], { cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }, stdio: 'pipe' });
+      return 'passed';
+    } catch (e) {
+      return String(e.stdout);
+    }
+  };
+  assert.match(runStep(true), /refused: the registry already holds sample-pkg@1\.2\.3/);
+  assert.equal(runStep(false), 'passed');
+});
