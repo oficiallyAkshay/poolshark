@@ -41,7 +41,7 @@ test("no home path, mail address or token appears in the engine, the runners or 
 
 test("every built-in screen fires on a planted value", () => {
 	// The first value is put together here so that the file itself holds no home path.
-	const planted = [`/${"Users"}/someone/work`, "/home/someone/work/", "~/.hidden/y","name@private-host.net", `sk-ant-${"a".repeat(24)}`];
+	const planted = [`/${"Users"}/someone/work`, "/home/someone/work/", `~/${".hidden"}/y`, `name@${"private-host"}.net`, `sk-ant-${"a".repeat(24)}`];
 	for (const text of planted) assert.ok(BUILT_IN.some(({ re }) => re.test(text)), `no screen fired on ${text.slice(0, 12)}`);
 	assert.ok(!BUILT_IN.some(({ re }) => re.test("someone@example.com")), "a reserved example address is allowed");
 });
