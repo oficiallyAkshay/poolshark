@@ -30,8 +30,12 @@ import { jobGrant, REFUSED, runPool } from "../runners/pool.mjs";
 import { probeKey } from "./probe.mjs";
 import { remoteBlockReason, runRemote, serviceHealth } from "./remote.mjs";
 import { isTextJob, planLanes, poolPossible, requestedTools } from "./planner.mjs";
-import { DEFAULT_MODE, isRunCaller } from "./caller-guard.mjs";
 import { DEFAULT_MAX_TOKENS, EXIT, localOnly } from "./settings.mjs";
+
+/** The mode a job runs in when it names none: the program's default. */
+export const DEFAULT_MODE = "default";
+/** True for a board session's caller (`run:<id>`). */
+export const isRunCaller = (caller) => typeof caller === "string" && caller.startsWith("run:");
 
 export const SETTLED_KEEP_MS = 24 * 60 * 60 * 1000;
 
