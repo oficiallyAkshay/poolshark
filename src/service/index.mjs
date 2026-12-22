@@ -4,8 +4,8 @@
  *
  * Routes (every one but /health needs the bearer token and protocol version 1):
  *   GET  /health                 { ok, draining }, plus { providers: ["claude", "codex"] } when this machine runs Codex jobs;
- *                                503 { ok: false, draining, failed: [why] } when git or claude does not start or the state
- *                                folder cannot be written
+ *                                503 { ok: false, draining, failed: [why] } when git does not start, the claude program is
+ *                                not found or cannot run, or the state folder cannot be written
  *   POST /run                    { jobId, kind, prompt, model?, timeoutMin?, caller?, repo?, branch?, permissionMode?, provider? } -> 202 { jobId, status }
  *   GET  /jobs/<id>              202 { jobId, status } while queued or running, then the stored { status, body };
  *                                with `?steps=1` both carry `steps`, the job's steps so far: [{ at, step }]
@@ -94,18 +94,30 @@ export function overLimit(svc, m) {
 	return null;
 }
 
+/** True when `program` (a path, or a name looked up on the PATH of `env`) is a file this process may run. */
+export function canRun(program, env = process.env) {
+	const runnable = (file) => {
+		try {
+			fs.accessSync(file, fs.constants.X_OK);
+			return fs.statSync(file).isFile();
+		} catch {
+			return false;
+		}
+	};
+	if (program.includes("/")) return runnable(program);
+	return String(env.PATH ?? "").split(path.delimiter).some((dir) => dir !== "" && runnable(path.join(dir, program)));
+}
+
 /**
- * What a job needs from this machine: git starts, claude starts, and the state folder can be written. Returns the list of
- * what failed, in words (empty when all is well). Nothing here reads a secret.
+ * What a job needs from this machine: git starts, the claude program can run, and the state folder can be written. Returns
+ * the list of what failed, in words (empty when all is well). Nothing here reads a secret. Claude is looked up, never
+ * started: a start is a job's program start, and a job sent here starts its program once.
  */
 export async function machineHealth({ config, stateDir = config.stateDir, env = process.env, exec = defaultExec }) {
 	const failed = [];
-	const starts = async (program, name) => {
-		const r = await exec(program, ["--version"], { env, timeoutMs: HEALTH_TIMEOUT_MS }).catch(() => null);
-		if (r?.code !== 0) failed.push(`${name} does not start`);
-	};
-	await starts("git", "git");
-	await starts(config.claudePath ?? "claude", "claude");
+	const git = await exec("git", ["--version"], { env, timeoutMs: HEALTH_TIMEOUT_MS }).catch(() => null);
+	if (git?.code !== 0) failed.push("git does not start");
+	if (!canRun(config.claudePath ?? "claude", env)) failed.push("claude cannot be run");
 	const probe = path.join(stateDir, "service", `.health-${process.pid}`);
 	try {
 		writeState(probe, "ok\n");

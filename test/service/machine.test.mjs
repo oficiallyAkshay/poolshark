@@ -47,11 +47,17 @@ test("a wrong token is refused with 401, and health is not served healthy when a
 	await svc.stop();
 });
 
-test("machineHealth names git, claude and the state folder when each fails", async () => {
-	const config = testConfig({ service: { port: 1, tokenField: "TEST_SERVED_TOKEN" } }, tmpDir("health"));
-	assert.deepEqual(await machineHealth({ config, exec: async () => ({ code: 0 }) }), []);
-	const failed = await machineHealth({ config, exec: async (program) => (program === "git" ? { code: 0 } : Promise.reject(new Error("no"))) });
-	assert.deepEqual(failed, ["claude does not start"]);
+test("machineHealth names git, claude and the state folder when each fails, and never starts claude", async () => {
+	const dir = tmpDir("health");
+	const config = testConfig({ service: { port: 1, tokenField: "TEST_SERVED_TOKEN" }, claudePath: process.execPath }, dir);
+	const started = [];
+	const exec = async (program) => (started.push(program), { code: 0 });
+	assert.deepEqual(await machineHealth({ config, exec }), []);
+	assert.deepEqual(started, ["git"], "the health check starts git only: a start of claude would count as a job's start");
+	assert.deepEqual(await machineHealth({ config, exec: async () => Promise.reject(new Error("no")) }), ["git does not start"]);
+	const missing = testConfig({ service: { port: 1, tokenField: "TEST_SERVED_TOKEN" }, claudePath: path.join(dir, "no-claude") }, dir);
+	assert.deepEqual(await machineHealth({ config: missing, exec }), ["claude cannot be run"]);
+	assert.deepEqual(await machineHealth({ config: { ...config, claudePath: null }, env: { PATH: dir }, exec }), ["claude cannot be run"], "no claude on the PATH");
 	const blocked = await machineHealth({ config, stateDir: path.join(process.execPath, "x"), exec: async () => ({ code: 0 }) });
 	assert.deepEqual(blocked, ["the state folder cannot be written"]);
 });

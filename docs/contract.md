@@ -101,7 +101,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 
 | Route | Answer |
 |---|---|
-| `GET /health` | 200 `{ok, draining}`, plus `providers: ["claude", "codex"]` when the service's config holds Codex logins and `codexPath`; 503 `{ok: false, draining, failed: [why]}` when git or claude does not start or the state folder cannot be written. Needs no token |
+| `GET /health` | 200 `{ok, draining}`, plus `providers: ["claude", "codex"]` when the service's config holds Codex logins and `codexPath`; 503 `{ok: false, draining, failed: [why]}` when git does not start, the claude program is not found or cannot run (it is looked up, never started), or the state folder cannot be written. Needs no token |
 | `POST /run` | Body `{jobId, kind, prompt, model?, timeoutMin?, caller?, repo?, branch?, permissionMode?, provider?}`. `provider: "codex"` runs the job as `run --provider codex`; a service with no Codex logins answers 422. 202 `{jobId, status: "queued"}`; 400 or 422 with `error`; 409 `{seen: true}`; 429 at capacity, 429 `{code: "machine-busy", error}` while the machine is over `maxLoad` or under `minFreeMemMb`, and 503 `{draining: true}`, each with Retry-After. 401 for a wrong token; 422 `{code: "repo-not-listed"}` |
 | `GET /jobs/<id>` | 202 `{jobId, status}` while `queued` or `running`, then the stored answer `{jobId, exitCode, result, reason, lane, account, model}`; with `?steps=1` both carry `steps: [{at, step}]`, the job's steps so far; 404 for an id it never took |
 | `POST /jobs/<id>/cancel` | `{state: "cancelled"}` or `{state: "already-done"}` |
