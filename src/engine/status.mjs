@@ -12,6 +12,7 @@ import { listIntents } from "../runners/batch.mjs";
 import { readLedger, spentToday } from "./ledger.mjs";
 import { probeAll } from "./probe.mjs";
 import { NOT_READ } from "../credit/index.mjs";
+import { openRequests } from "../resets/requests.mjs";
 import { serviceHealth } from "./remote.mjs";
 import { accountRoom, activeAccount, maskEmail } from "./room.mjs";
 import { runLogFile } from "./router.mjs";
@@ -93,6 +94,8 @@ export async function collectStatus(d, { poolOnly = false } = {}) {
 			warnings.push(`resets not read: ${String(e?.message ?? e).slice(0, 200)}`);
 		}
 	}
+	// The reset requests that wait for an answer (claims.mode ask): files of this machine, read only.
+	out.reset_requests = openRequests(config.stateDir, nowMs);
 	out.warnings = warnings;
 	try {
 		out.rows = JSON.parse(await fs.readFile(path.join(config.stateDir, "status-rows.json"), "utf8"));
@@ -131,6 +134,7 @@ export function renderStatus(status, config) {
 	lines.push("", `active login: ${status.active_login ? `${status.active_login.number} ${status.active_login.email ?? ""}`.trim() : "unknown"}`, `open batches: ${status.open_batches}`, `runs today (${status.date_utc} UTC): ${counts || "none"}`);
 	for (const j of status.recent_jobs ?? []) lines.push(`job ${j.ts}  ${String(j.lane).padEnd(6)}  ${j.used ?? "-"}  ${j.caller ?? "-"}`);
 	for (const r of Array.isArray(status.rows) ? status.rows : []) lines.push(`${r.name ?? "row"}: ${r.state ?? ""}`);
+	for (const q of status.reset_requests ?? []) lines.push(`reset request ${q.id}: rule ${q.rule} on account ${q.account}, answer before ${q.expires_at} (poolshark resets approve ${q.id} | resets reject ${q.id})`);
 	for (const w of status.warnings ?? []) lines.push(`warning: ${w}`);
 	return lines.join("\n");
 }

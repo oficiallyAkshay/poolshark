@@ -7,9 +7,10 @@
  * <state dir>/config.json (the state dir is $POOLSHARK_STATE_DIR, else ~/.poolshark). A missing default file means all
  * defaults. Besides the engine's own settings the file may hold (docs/contract.md, section 3):
  *   secrets: { adapter: "env" | "keychain" | "env+keychain" }   default env+keychain
- *   claims:  { enabled: true }                                   false turns off automatic claims (rules 1 and 2)
+ *   claims:  { mode: "auto" | "ask" | "off" }                    default auto; ask makes a request for each reset a rule wants and
+ *               claims it only after `resets approve`; off turns the rules off. The older { enabled: true | false } is auto | off.
  *   sources: {
- *     "<name>": { type: "claude-accounts", beta, claudeVersion, accountsCommand }
+ *     "<name>": { type: "claude-accounts", beta, claudeVersion, accountsCommand, api? }
  *               accountsCommand: absolute path of a program that prints a JSON array of
  *               { number, email, organizationUuid, accessToken, expiresAt }; the logins' tokens stay the source's business
  *     "<name>": { type: "console-credit", orgs: [{ name, adminKey, planUsd, grantDay, keys, spendLimitUsd? }], settings? }
@@ -30,7 +31,8 @@ import { tick as creditTick } from "./credit/index.mjs";
 import { readBusy, readRefusals } from "./engine/marks.mjs";
 import { pruneIntents } from "./runners/batch.mjs";
 import { writeState } from "./engine/state-file.mjs";
-import { appendEvent as appendResetEvent, claimColumnDry, claimReset, listText, makeContext, readRows, resetsRows, tick as resetsTick } from "./resets/index.mjs";
+import { appendEvent as appendResetEvent, claimColumnDry, claimReset, listText, makeContext, readRows, requestsText, resetsRows, tick as resetsTick } from "./resets/index.mjs";
+import { answerRequest, listRequests } from "./resets/requests.mjs";
 import { chainSecrets, createEnvSecrets, createKeychainSecrets } from "./secret-adapters/index.mjs";
 import { LendError, mintLinearToken, runLend, runReport } from "./sources/lend.mjs";
 import { mintGithubAppToken } from "./sources/github-apps.mjs";
@@ -48,6 +50,7 @@ export const HELP = [
 	"       poolshark tick [--json] [--dry-run]   (reads credit, warns before it expires, claims a free reset before it ends; run it every 15 minutes)",
 	"       poolshark credit [--json]             (credit left per organization, as the last tick read it)",
 	"       poolshark resets list [--json] | resets claim <account> [--grant <id>] [--json]",
+	"       poolshark resets requests [--json] | resets approve <id> [--json] | resets reject <id> [--json]   (claims.mode ask: a reset is claimed only after a yes; no answer is a no)",
 	"       poolshark lend <column> | report <lease> --remaining <n> --reset-at <time>",
 	"       poolshark help | --version",
 	"exit codes: 0 done, 1 failed, 2 usage, 3 no lane, 4 batch pending, 5 settled (may be billed; do not re-run), 10 refused (not billed)",
@@ -55,6 +58,9 @@ export const HELP = [
 
 const OWN = new Set(["lend", "report", "credit", "tick", "resets"]);
 const SETTING_ONLY = ["sources", "secrets", "claims"];
+export const CLAIM_MODES = ["auto", "ask", "off"];
+// The address of the usage read and the claim: https, or plain http on this machine only (a stand-in for a test).
+const API_RE = /^(?:https:\/\/[^\s/]+|http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)$/;
 const ADAPTERS = { env: ["env"], keychain: ["keychain"], "env+keychain": ["env", "keychain"] };
 
 const runProgram = (file) =>
@@ -101,10 +107,19 @@ export function loadSetup(env, { home = os.homedir(), configFile = null } = {}) 
 	loadConfig(raw);
 	const adapter = extra.secrets?.adapter ?? "env+keychain";
 	if (!ADAPTERS[adapter]) throw new Error(`config secrets.adapter: ${JSON.stringify(adapter)} is not one of ${Object.keys(ADAPTERS).join(", ")}`);
-	if (extra.claims !== undefined && typeof extra.claims?.enabled !== "boolean") throw new Error("config claims.enabled: must be true or false");
+	const claims = extra.claims;
+	if (claims !== undefined) {
+		if (claims?.mode !== undefined && !CLAIM_MODES.includes(claims.mode)) throw new Error(`config claims.mode: ${JSON.stringify(claims.mode)} is not one of ${CLAIM_MODES.join(", ")}`);
+		if (claims?.mode === undefined && typeof claims?.enabled !== "boolean") throw new Error("config claims.enabled: must be true or false");
+		if (claims.enabled !== undefined && typeof claims.enabled !== "boolean") throw new Error("config claims.enabled: must be true or false");
+	}
+	// `mode` wins when both are set; the older `enabled` reads as auto or off.
+	const claimsMode = claims?.mode ?? (claims?.enabled === false ? "off" : "auto");
 	const sources = extra.sources ?? {};
 	const ofType = (type) => Object.values(sources).find((s) => s?.type === type) ?? null;
-	return { raw, stateDir: raw.stateDir, adapter, claimsEnabled: extra.claims?.enabled !== false, accountsSource: ofType("claude-accounts"), creditSource: ofType("console-credit"), groupsSource: ofType("app-group") };
+	const api = ofType("claude-accounts")?.api;
+	if (api !== undefined && !(typeof api === "string" && API_RE.test(api))) throw new Error("config sources claude-accounts api: must be an https address with no path, or http on 127.0.0.1 or localhost");
+	return { raw, stateDir: raw.stateDir, adapter, claimsMode, claimsEnabled: claimsMode !== "off", accountsSource: ofType("claude-accounts"), creditSource: ofType("console-credit"), groupsSource: ofType("app-group") };
 }
 
 /** The secret adapters the setting names, chained: the first that holds a name wins. */
@@ -138,6 +153,8 @@ export function resetLane(ctx, accountsOf) {
 		}
 		const r = await claimColumnDry(ctx, accounts);
 		if (r.claimed) return { outcome: "claimed", account: r.account };
+		// Ask mode: the request is stored and nothing was sent.
+		if (r.request && !r.result) return { outcome: "refused", detail: r.reason };
 		if (r.result?.outcome === "unknown") return { outcome: "unknown", settled: true, detail: r.result.reason ?? "the claim reply was lost" };
 		return { outcome: "refused", detail: r.reason ?? r.result?.reason ?? r.result?.outcome ?? "no reset claimed" };
 	};
@@ -149,6 +166,9 @@ const OWN_ARGS = {
 	credit: { flags: ["--json"] },
 	"resets list": { flags: ["--json"], plain: 1 },
 	"resets claim": { flags: ["--json"], valued: ["--grant"], plain: 2 },
+	"resets requests": { flags: ["--json"], plain: 1 },
+	"resets approve": { flags: ["--json"], plain: 2 },
+	"resets reject": { flags: ["--json"], plain: 2 },
 	lend: { plain: 1 },
 	report: { valued: ["--remaining", "--reset-at"], plain: 1 },
 };
@@ -156,7 +176,7 @@ const OWN_ARGS = {
 /** The first fault in an own command's arguments, in words, or null. A fault stops the command before it runs anything (C-CMD-3). */
 export function ownArgsFault(command, rest) {
 	const spec = OWN_ARGS[command === "resets" ? `resets ${rest[0]}` : command];
-	if (!spec) return rest[0] === undefined ? "resets needs list or claim" : `unknown argument ${rest[0]}`;
+	if (!spec) return rest[0] === undefined ? "resets needs list, claim, requests, approve or reject" : `unknown argument ${rest[0]}`;
 	let plain = 0;
 	for (let i = 0; i < rest.length; i++) {
 		const a = rest[i];
@@ -212,12 +232,12 @@ export async function run(proc = process, deps = {}) {
 	} catch (e) {
 		return fail(e.message, EXIT.USAGE);
 	}
-	const { raw, stateDir, claimsEnabled, accountsSource, creditSource, groupsSource } = setup;
+	const { raw, stateDir, claimsEnabled, claimsMode, accountsSource, creditSource, groupsSource } = setup;
 	const secrets = makeSecrets(setup.adapter, env);
 	const now = deps.now ?? Date.now;
 	const fetchFn = deps.fetch ?? globalThis.fetch;
 	const accountsOf = () => loadAccounts(accountsSource, deps.exec);
-	const ctx = hasResets(accountsSource) ? makeContext({ beta: accountsSource.beta, claudeVersion: accountsSource.claudeVersion, stateDir, eventsDir: raw.eventsDir, fetch: fetchFn, now }) : null;
+	const ctx = hasResets(accountsSource) ? makeContext({ beta: accountsSource.beta, claudeVersion: accountsSource.claudeVersion, stateDir, eventsDir: raw.eventsDir, fetch: fetchFn, now, mode: claimsMode, ...(accountsSource.api ? { api: accountsSource.api } : {}) }) : null;
 
 	// Help works on every command (contract section 2): it is checked before this file's own commands run anything.
 	if (!OWN.has(argv[0]) || wantsHelp(argv)) {
@@ -274,6 +294,7 @@ export async function run(proc = process, deps = {}) {
 				if (accounts) {
 					const r = await resetsTick({ ...ctx, busy: readBusy(stateDir) }, accounts, { dryRun });
 					result.claimed = r.claimed;
+					if (r.requested) result.requested = r.requested;
 					if (dryRun) result.planned = r.planned;
 					result.warnings.push(...r.warnings);
 				}
@@ -286,7 +307,21 @@ export async function run(proc = process, deps = {}) {
 			await out(json ? `${JSON.stringify(result)}\n` : `${[`tick at ${result.at}: ${result.claimed.length} reset claimed, ${result.readings.length} org readings`, ...result.warnings.map((w) => `warning: ${w.detail}`)].join("\n")}\n`);
 			return (proc.exitCode = EXIT.OK);
 		}
-		// resets
+		// resets: the requests and their answers are files of this machine, so they need no login.
+		if (rest[0] === "requests") {
+			const requests = listRequests(stateDir, now());
+			await out(json ? `${JSON.stringify({ mode: claimsMode, requests })}\n` : `${requestsText(requests)}\n`);
+			return (proc.exitCode = EXIT.OK);
+		}
+		if (rest[0] === "approve" || rest[0] === "reject") {
+			if (!rest[1] || rest[1].startsWith("--")) return fail(`resets ${rest[0]} needs a request id\n${usageLine(raw, command)}`, EXIT.USAGE);
+			const yes = rest[0] === "approve";
+			const a = answerRequest(stateDir, rest[1], yes, now());
+			if (!a.ok) return fail(a.message, EXIT.FAILED);
+			const next = !yes || a.request.state !== "approved" ? "" : a.request.rule === 1 ? ": it is claimed the next time a job finds every credit key and account out of room, if the rule still holds" : ": tick claims it in the reset's last 30 minutes, if the rule still holds";
+			await out(json ? `${JSON.stringify(a.request)}\n` : `${a.message}${next}\n`);
+			return (proc.exitCode = EXIT.OK);
+		}
 		if (!ctx) return fail("resets needs a claude-accounts source with beta, claudeVersion and accountsCommand in the config file", EXIT.USAGE);
 		const accounts = await accountsOf();
 		if (rest[0] === "list") {
@@ -301,7 +336,7 @@ export async function run(proc = process, deps = {}) {
 			await out(json ? `${JSON.stringify(res)}\n` : `${res.outcome}${res.grant ? ` (grant ${res.grant})` : ""}${res.reason ? `: ${res.reason}` : ""}\n`);
 			return (proc.exitCode = res.outcome === "reset" ? EXIT.OK : EXIT.FAILED);
 		}
-		return fail("usage: poolshark resets list [--json] | resets claim <account> [--grant <id>] [--json]", EXIT.USAGE);
+		return fail("usage: poolshark resets list [--json] | resets claim <account> [--grant <id>] [--json] | resets requests [--json] | resets approve <id> | resets reject <id>", EXIT.USAGE);
 	} catch (e) {
 		if (e instanceof LendError) return fail(e.message, e.exitCode);
 		return fail(`${command} failed: ${String(e?.message ?? e).slice(0, 300)}`, EXIT.FAILED);
