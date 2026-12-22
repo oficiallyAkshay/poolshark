@@ -1,7 +1,8 @@
 (function () {
   'use strict';
 
-  /* GitHub links: on a Pages address (owner.github.io) the owner is the first label of the host. */
+  /* GitHub links point at the repository in the page itself. A fork served on its own
+     Pages address (owner.github.io) points them at the fork: the owner is the first label of the host. */
   var host = location.hostname.match(/^([^.]+)\.github\.io$/);
   if (host) {
     Array.prototype.forEach.call(document.querySelectorAll('a[data-repo]'), function (a) {
