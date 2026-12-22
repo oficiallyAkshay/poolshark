@@ -11,9 +11,12 @@
  * A credit-only job has no pool step. With the dev role and a remote service, the remote step comes first and the pool on this
  * machine after it: the router runs that pool step only when the service never acknowledged the job. A repository job runs only
  * through the remote service.
+ * A Codex column (a job that asked for Codex) plans only Codex steps, one for each login that may take the job, the one with
+ * the most room first; any other column plans no Codex step. No plan holds steps of both providers.
  */
 import { pickPoolAccount } from "./room.mjs";
-import { DEFAULT_COLUMN, SHELL_TOOLS } from "./settings.mjs";
+import { loginLabel, orderLogins } from "../sources/codex-logins.mjs";
+import { columnProvider, DEFAULT_COLUMN, SHELL_TOOLS } from "./settings.mjs";
 
 export const BUILT_IN_KINDS = Object.freeze(["mechanical", "judgment"]);
 
@@ -50,6 +53,12 @@ export function autoTextOnly(job, { exists, home }) {
 	if (/https?:\/\//.test(prompt)) return false;
 	return namedFiles(prompt, { exists, home }).length === 0;
 }
+
+/** The column a job runs in: its own, else its kind's, else the default. */
+export const jobColumn = (config, job) => job.column ?? config.kindColumns?.[job.kind] ?? DEFAULT_COLUMN;
+
+/** The provider a job runs on: its column's. Only a job that named a Codex column (or `--provider codex`, which names one) is a Codex job. */
+export const jobProvider = (config, job) => columnProvider(config, jobColumn(config, job));
 
 /** True when a pool step is possible for this job, so the account list is worth reading. */
 export const poolPossible = (job) => !job.creditOnly && !job.repo;
@@ -94,10 +103,14 @@ export function agentRefusal(config, job, agentState) {
  * @param {string|null} [o.remoteBlock]  why this job cannot go to the remote service
  * @returns {{ steps: object[], skipped: string[] }}
  */
-export function planLanes({ config, job, keys, batchKeys, agentKeys, agentState, poolList = null, remote = false, remoteBlock = null, resetReady = false }) {
-	const column = job.column ?? config.kindColumns?.[job.kind] ?? DEFAULT_COLUMN;
+export function planLanes({ config, job, keys, batchKeys, agentKeys, agentState, poolList = null, remote = false, remoteBlock = null, resetReady = false, codexLogins = null }) {
+	const column = jobColumn(config, job);
 	const tiers = config.columns[column];
 	if (!tiers) return { steps: [], skipped: [`column ${column} is not configured`] };
+	// The separation, both ways: a job and its column name one provider, or the job has no lane at all.
+	const provider = columnProvider(config, column);
+	if ((job.provider ?? provider) !== provider) return { steps: [], skipped: [`column ${column} is a ${provider} column and the job asked for ${job.provider}: a job never changes provider`] };
+	if (provider === "codex") return codexPlan({ config, job, codexLogins, remote, remoteBlock });
 	const steps = [];
 	const skipped = [];
 	let poolDry = false;
@@ -108,6 +121,25 @@ export function planLanes({ config, job, keys, batchKeys, agentKeys, agentState,
 		else if (kind === "pool") poolDry = poolTier({ job, poolList, remote, remoteBlock, steps, skipped });
 		// The reset tier acts only when the pool was read and had no room; it claims one reset, then the router retries the pool.
 		else if (poolDry && resetReady) steps.push({ lane: "reset", account: "claim" });
+	}
+	return { steps, skipped };
+}
+
+/** The plan of a job that asked for Codex: the job service when this machine reaches one that runs Codex, then each login that may take it. */
+function codexPlan({ config, job, codexLogins, remote, remoteBlock }) {
+	const steps = [];
+	const skipped = [];
+	if (remote) {
+		if (remoteBlock) skipped.push(`remote: ${remoteBlock}`);
+		else steps.push({ lane: "remote", account: "service" });
+	}
+	if (job.repo) skipped.push("codex: a --repo job runs only through the job service, which this machine does not reach");
+	else if (!config.codexPath) skipped.push("codex: the config names no codexPath");
+	else if (!codexLogins || codexLogins.length === 0) skipped.push("codex: no login");
+	else {
+		const ready = orderLogins(codexLogins);
+		for (const r of ready) steps.push({ lane: "codex", account: r.login });
+		for (const r of codexLogins) if (!ready.includes(r)) skipped.push(`codex ${r.login}: ${loginLabel(r)}`);
 	}
 	return { steps, skipped };
 }

@@ -13,6 +13,7 @@ Your AI subscription gives you API credit, weekly usage and free resets. poolsha
 - 💳 **Credit first.** Monthly API credit is spent soonest expiry first, so it does not lapse unused.
 - 🔑 **Logins next.** Your Claude logins take turns, and the one with the most room serves the job.
 - 🔄 **Free resets last.** A reset is claimed when every other unit is dry, or before it expires.
+- 🤝 **Codex on request.** A job runs on your Codex logins only when it asks, and a Claude job never goes there.
 - 🧩 **Columns you set.** Credit keys, then logins, then free resets is the default order, and each column is configurable.
 - ⏰ **Warned before it is lost.** Credit or a reset that will expire with value left is reported, with the dollars at stake.
 - 🗝️ **One pool for any key.** Several keys or apps for one service, such as Linear, take turns in a group.
@@ -86,9 +87,35 @@ poolshark reads one JSON file: `--config <file>`, else `$POOLSHARK_CONFIG`, else
 
 `expiresAt` is a time in milliseconds since 1970. poolshark never refreshes a token, and it never calls a login whose token has expired. Run `poolshark resets list` to check the file and the logins: it prints each time in UTC.
 
+## Codex
+
+Codex is off until the config names your Codex logins. A login is one Codex home folder that you signed in to yourself (`CODEX_HOME=/path/to/home codex login`). poolshark ships no `codex` program.
+
+```json
+{
+  "codexPath": "/usr/local/bin/codex",
+  "sources": {
+    "codex": { "type": "codex-logins", "logins": [{ "name": "first", "home": "/path/to/codex-home-first" }, { "name": "second", "home": "/path/to/codex-home-second" }] }
+  }
+}
+```
+
+```sh
+poolshark run --kind judgment --provider codex -- "Summarize the open pull requests in one paragraph"
+```
+
+- A job asks with `--provider codex`, or with `--column` and a Codex column (the source above adds one named `codex`). No other job goes to Codex, also when every Claude account is full. A Codex job never goes to Claude, also when every Codex login is full: it ends with exit 3.
+- The login with the most room runs the job. A full login is left out, and the next login takes over when one fills up during a run.
+- Room is what Codex itself reported after its last turn on that login. `poolshark status` shows each login as `room`, `full until <time>`, `no login` or `not read`. poolshark never guesses a figure Codex did not report.
+- The exit codes, the run line and the job service are the same as for a Claude job. `--permission-mode` becomes the Codex sandbox: none, `default` and `plan` read only, `acceptEdits` writes in the job's folder, `bypassPermissions` runs with no sandbox. `--allowed-tools`, `--disallowed-tools` and `--deny-settings` are Claude limits that Codex cannot take, so a Codex job with one is refused (exit 2).
+- With no `--model`, the job runs the model Codex picks. Codex reports no cost for a login, so the cost shows `not reported`.
+- Each Codex job writes one event line with `"type": "provider"`, the provider, and how the job asked (`flag` or `column`).
+
+**Terms.** [docs/codex-terms.md](docs/codex-terms.md) records what was checked on 2026-12-22. In short: poolshark starts the official `codex` program in its documented non-interactive mode, for one person, and never reads or shares a login file. OpenAI's terms forbid sharing account credentials and forbid a way around a rate limit. Several of your own logins that take turns when one is full can be read as such a way, and that risk is yours. Use only accounts you own.
+
 ## Two machines
 
-One machine can run jobs for another. On the machine that serves, add `"service": { "port": 8000, "tokenField": "POOLSHARK_SERVICE_TOKEN" }` and run `poolshark serve`. On the other, set `"role": "dev"` and `"remote": { "url": "http://serving-host:8000", "tokenField": "POOLSHARK_SERVICE_TOKEN" }`. Each job carries an id that the caller makes (`run --job-id`, else one is made), and the service never runs an id twice. A job runs on the calling machine only when the service never took it. Callers named in `localOnlyCallers` always run on their own machine. `docs/duties.md` lists each duty a caller can count on. With no `remote` block, `run --repo --branch` and `cancel` work as a job runner on this machine: [docs/job-runner.md](docs/job-runner.md) gives the contract and a settings example. The service and its client ship in the package; a stopped `run` ends its open request to the service at once.
+One machine can run jobs for another. On the machine that serves, add `"service": { "port": 8000, "tokenField": "POOLSHARK_SERVICE_TOKEN" }` and run `poolshark serve`. On the other, set `"role": "dev"` and `"remote": { "url": "http://serving-host:8000", "tokenField": "POOLSHARK_SERVICE_TOKEN" }`. Each job carries an id that the caller makes (`run --job-id`, else one is made), and the service never runs an id twice. A job runs on the calling machine only when the service never took it. Callers named in `localOnlyCallers` always run on their own machine. `docs/duties.md` lists each duty a caller can count on. With no `remote` block, `run --repo --branch` and `cancel` work as a job runner on this machine: [docs/job-runner.md](docs/job-runner.md) gives the contract and a settings example. A job that asked for Codex goes to the service only when the service's own config holds Codex logins; it runs there on Codex. The service and its client ship in the package; a stopped `run` ends its open request to the service at once.
 
 When no lane takes a job, the `lane=none` line names the cause with one code: `unreachable`, `no-token`, `repo-not-listed`, `accounts-full` or `draining`. `poolshark doctor` makes the same four checks without a job (the service answers, its token is present, its repository list, free accounts), prints one line each and changes nothing. It exits 0 only when all four pass.
 
@@ -98,7 +125,7 @@ When no lane takes a job, the `lane=none` line names the cause with one code: `u
 
 ## Security and limits
 
-poolshark needs your own API keys and Claude logins, read through the environment or the macOS keychain, and sends each only to the service it belongs to.
+poolshark needs your own API keys and Claude logins, read through the environment or the macOS keychain, and sends each only to the service it belongs to. A Codex login stays in its own folder: poolshark hands the folder to the `codex` program and never reads the login file.
 
 - ❌ proxies requests for other people
 - ❌ signs in to a Console page

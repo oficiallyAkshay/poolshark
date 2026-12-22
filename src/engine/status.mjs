@@ -16,6 +16,7 @@ import { openRequests } from "../resets/requests.mjs";
 import { serviceHealth } from "./remote.mjs";
 import { accountRoom, activeAccount, maskEmail } from "./room.mjs";
 import { runLogFile } from "./router.mjs";
+import { loginLabel, readCodexLogins } from "../sources/codex-logins.mjs";
 
 export const RECENT_JOBS = 10;
 // A tick older than this is a warning: tick runs every 15 minutes (C-CMD table, plan section 9 row j).
@@ -77,6 +78,8 @@ export async function collectStatus(d, { poolOnly = false } = {}) {
 		date_utc: new Date(nowMs).toISOString().slice(0, 10),
 		agent: { not_covered_since: (await readNotCovered(config))?.at ?? null, spent_today_usd: spentToday(await readLedger(config, nowMs)), self_tested_claude: (await readSelfTest(config))?.claudeVersion ?? null },
 	});
+	// The Codex logins, only when the config has them: each row is what Codex itself last reported, or "not read".
+	if (config.codex) out.codex = await (d.readCodexLogins ?? (() => readCodexLogins(config, nowMs)))();
 	const warnings = [];
 	const lastTick = await readJson(path.join(config.stateDir, "last-tick.json"));
 	out.last_tick_at = typeof lastTick?.at === "string" ? lastTick.at : null;
@@ -125,6 +128,7 @@ export function renderStatus(status, config) {
 		const room = p.room ? "room" : `no room (usage ${p.usage_status ?? "unknown"})`;
 		rows.push(["pool", `${p.number} ${p.email ?? ""}`.trim(), [room, p.headroom === null ? null : `headroom ${Math.round(p.headroom)}%`, p.resets_at ? `resets ${p.resets_at}` : null, p.active ? "active" : null].filter(Boolean).join(", ")]);
 	}
+	for (const c of status.codex ?? []) rows.push(["codex", c.login, loginLabel(c)]);
 	const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
 	const lines = rows.map((r) => r.map((cell, i) => cell.padEnd(widths[i])).join("  ").trimEnd());
 	lines.splice(1, 0, widths.map((w) => "-".repeat(w)).join("  "));
