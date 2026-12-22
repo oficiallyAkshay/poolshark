@@ -9,6 +9,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { withLock } from "./lock.mjs";
+import { writeState } from "./state-file.mjs";
 
 const day = (nowMs) => new Date(nowMs).toISOString().slice(0, 10);
 export const ledgerFile = (config, nowMs) => path.join(config.stateDir, `agent-ledger-${day(nowMs)}.json`);
@@ -22,11 +23,7 @@ async function read(file) {
 	}
 }
 
-async function write(file, ledger) {
-	const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-	await fs.writeFile(tmp, JSON.stringify(ledger), { mode: 0o600 });
-	await fs.rename(tmp, file);
-}
+const write = async (file, ledger) => writeState(file, JSON.stringify(ledger));
 
 /** The total charged or held in a ledger. */
 export const spentToday = (ledger) => ledger.entries.reduce((sum, e) => sum + (typeof e.charged === "number" ? e.charged : e.reserved), 0);

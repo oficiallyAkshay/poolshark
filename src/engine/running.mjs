@@ -17,6 +17,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { withLock } from "./lock.mjs";
+import { writeState } from "./state-file.mjs";
 
 export const RUNNING_FILE = "credit-running.json";
 /** What a step's own deadline gets on top, so a slow end is not counted as a crash. */
@@ -90,10 +91,7 @@ export async function applyRunning(file, change, { host, now = Date.now, alive =
 			const id = change.op === "start" ? change.job.id : change.id;
 			const jobs = kept.filter((j) => j.id !== id);
 			if (change.op === "start") jobs.push(change.job);
-			await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-			const tmp = `${file}.${process.pid}.${at}.tmp`;
-			await fs.writeFile(tmp, `${JSON.stringify({ updated_at: new Date(at).toISOString(), jobs }, null, "\t")}\n`, { mode: 0o600 });
-			await fs.rename(tmp, file);
+			writeState(file, `${JSON.stringify({ updated_at: new Date(at).toISOString(), jobs }, null, "\t")}\n`);
 			return jobs;
 		},
 		lockOpts,

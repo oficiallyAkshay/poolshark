@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { batchHash, collectIntent, collectOldBatch, intentId, listIntents, readIntent, runBatch, SETTLE_AFTER_MS, WINDOW_MS } from "../../src/runners/batch.mjs";
+import { batchHash, collectIntent, collectOldBatch, DONE_KEEP_MS, intentId, listIntents, readIntent, runBatch, SETTLE_AFTER_MS, WINDOW_MS } from "../../src/runners/batch.mjs";
 import { createKeyWalk } from "../../src/engine/keys.mjs";
 import { runJob } from "../../src/engine/router.mjs";
 import { EXIT } from "../../src/engine/settings.mjs";
@@ -355,4 +355,24 @@ test("a run waits for its batch up to the batch timeout, and no intents folder l
 	assert.equal(v.outcome, "pending");
 	assert.equal(s.clock.t, T0 + 30_000, "polled until the timeout");
 	assert.ok(s.api.fetch.calls.filter((c) => /batches\/msgbatch_1$/.test(c.url)).length >= 2);
+});
+
+test("listIntents deletes a done or failed intent older than DONE_KEEP_MS and keeps the rest", async () => {
+	const { config } = setup();
+	const dir = path.join(config.stateDir, "batch-intents");
+	fs.mkdirSync(dir, { recursive: true });
+	const old = (Date.now() - DONE_KEEP_MS - 60_000) / 1000;
+	const put = (id, state, aged) => {
+		const file = path.join(dir, `${id}.json`);
+		fs.writeFileSync(file, JSON.stringify({ v: 1, id, state, at: T0, doneAt: T0 }));
+		if (aged) fs.utimesSync(file, old, old);
+	};
+	put("mac-one-old-done", "done", true);
+	put("mac-one-old-failed", "failed", true);
+	put("mac-one-old-open", "open", true);
+	put("mac-one-new-done", "done", false);
+	put("mac-one-new-failed", "failed", false);
+	const kept = (await listIntents(config)).map((i) => i.id).sort();
+	assert.deepEqual(kept, ["mac-one-new-done", "mac-one-new-failed", "mac-one-old-open"]);
+	assert.deepEqual(fs.readdirSync(dir).sort(), ["mac-one-new-done.json", "mac-one-new-failed.json", "mac-one-old-open.json"]);
 });

@@ -60,6 +60,16 @@ export function preSocketError(e) {
 }
 
 /** Request headers for one key: the caller's anthropic-* headers, the key, the version and the content type. */
+/**
+ * A handed key's value went stale: after the first 401 refusal, the vault's current value when it differs from `value`;
+ * null otherwise, and the caller goes on to the next key.
+ */
+export async function vaultRetryValue(keyWalk, { key, value, status, kind, second }) {
+	if (kind !== "rejected" || status !== 401 || !key.handed || second) return null;
+	const fresh = await keyWalk.vaultValue(key.id);
+	return fresh && fresh !== value ? fresh : null;
+}
+
 export function keyHeaders(key, extra = {}) {
 	const headers = {};
 	for (const [k, v] of Object.entries(extra)) if (/^anthropic-/i.test(k) && typeof v === "string") headers[k.toLowerCase()] = v;

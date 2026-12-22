@@ -28,6 +28,7 @@ import { entry } from "./engine/cli.mjs";
 import { EXIT, loadConfig } from "./engine/settings.mjs";
 import { tick as creditTick } from "./credit/index.mjs";
 import { readBusy, readRefusals } from "./engine/marks.mjs";
+import { writeState } from "./engine/state-file.mjs";
 import { appendEvent as appendResetEvent, claimColumnDry, claimReset, listText, makeContext, readRows, resetsRows, tick as resetsTick } from "./resets/index.mjs";
 import { chainSecrets, createEnvSecrets, createKeychainSecrets } from "./secret-adapters/index.mjs";
 import { LendError, mintLinearToken, runLend, runReport } from "./sources/lend.mjs";
@@ -241,8 +242,7 @@ export async function run(proc = process, deps = {}) {
 			}
 			// A warning is also an event line (C-EVT-4); a dry run writes no event.
 			if (!dryRun) for (const w of result.warnings) appendResetEvent(raw.eventsDir, { at: result.at, type: "warning", kind: w.kind, detail: w.detail });
-			fs.mkdirSync(stateDir, { recursive: true });
-			fs.writeFileSync(path.join(stateDir, "last-tick.json"), `${JSON.stringify({ at: result.at })}\n`, { mode: 0o600 });
+			writeState(path.join(stateDir, "last-tick.json"), `${JSON.stringify({ at: result.at })}\n`);
 			await out(json ? `${JSON.stringify(result)}\n` : `${[`tick at ${result.at}: ${result.claimed.length} reset claimed, ${result.readings.length} org readings`, ...result.warnings.map((w) => `warning: ${w.detail}`)].join("\n")}\n`);
 			return (proc.exitCode = EXIT.OK);
 		}
