@@ -217,7 +217,7 @@ export async function keyHasBalance(fetchFn, key, s = DEFAULTS) {
 }
 
 /** The row states that hold no reading; each one is a credit-not-read warning. */
-const NOT_READ = new Set(["not read", "spend not read", "not known"]);
+export const NOT_READ = new Set(["not read", "spend not read", "not known"]);
 
 /**
  * Credit left for every org in `orgs`. deps: readSecret(name) -> value, fetch, now() ms, refusals ({keyName: text}), settings.

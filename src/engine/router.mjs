@@ -110,7 +110,7 @@ export async function gatherPlan(job, d, { dropSpent = false } = {}) {
 	if (remote && !remoteBlock && localOnly(d.config, job.caller)) remoteBlock = `caller ${job.caller} runs only on this machine`;
 	// Ready, not only reachable: a draining service takes no job.
 	let remoteCode = null;
-	if (remote && !remoteBlock && !job.creditOnly && (await serviceHealth(d.config.remote.url, d.fetch)).draining) {
+	if (remote && !remoteBlock && !job.creditOnly && (await serviceHealth(d.config.remote.url, d.fetch, d.signal)).draining) {
 		remoteBlock = "the job service is restarting";
 		remoteCode = "draining";
 	}

@@ -11,6 +11,7 @@ import { readJson, readNotCovered, readSelfTest } from "../runners/agent.mjs";
 import { listIntents } from "../runners/batch.mjs";
 import { readLedger, spentToday } from "./ledger.mjs";
 import { probeAll } from "./probe.mjs";
+import { NOT_READ } from "../credit/index.mjs";
 import { serviceHealth } from "./remote.mjs";
 import { accountRoom, activeAccount, maskEmail } from "./room.mjs";
 import { runLogFile } from "./router.mjs";
@@ -54,7 +55,7 @@ export async function recentJobs(config, nowMs) {
 export async function collectStatus(d, { poolOnly = false } = {}) {
 	const { config } = d;
 	const nowMs = (d.now ?? Date.now)();
-	const health = config.remote ? await serviceHealth(config.remote.url, d.fetch) : null;
+	const health = config.remote ? await serviceHealth(config.remote.url, d.fetch, d.signal) : null;
 	// `restarting` is there only while the service drains: it answers, and takes no job.
 	const remote = health ? { reachable: health.reachable, ...(health.draining ? { restarting: true } : {}) } : null;
 	const list = remote ? null : await d.readPoolList();
@@ -82,7 +83,7 @@ export async function collectStatus(d, { poolOnly = false } = {}) {
 	else if (nowMs - Date.parse(out.last_tick_at) > STALE_TICK_MS) warnings.push(`tick has not run since ${out.last_tick_at}`);
 	out.head = out.last_tick_at;
 	out.credit_orgs = (await readJson(path.join(config.stateDir, "credit-left.json")))?.orgs ?? [];
-	for (const o of out.credit_orgs) if (["not read", "spend not read", "not known"].includes(o?.state)) warnings.push(`credit not read: ${o.org}`);
+	for (const o of out.credit_orgs) if (NOT_READ.has(o?.state)) warnings.push(`credit not read: ${o.org}`);
 	out.next_run_at = out.credit_orgs.map((o) => o?.next_grant_at).filter((t) => typeof t === "string" && !Number.isNaN(Date.parse(t))).sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
 	out.resets = [];
 	if (!poolOnly && d.readResets) {
@@ -130,5 +131,6 @@ export function renderStatus(status, config) {
 	lines.push("", `active login: ${status.active_login ? `${status.active_login.number} ${status.active_login.email ?? ""}`.trim() : "unknown"}`, `open batches: ${status.open_batches}`, `runs today (${status.date_utc} UTC): ${counts || "none"}`);
 	for (const j of status.recent_jobs ?? []) lines.push(`job ${j.ts}  ${String(j.lane).padEnd(6)}  ${j.used ?? "-"}  ${j.caller ?? "-"}`);
 	for (const r of Array.isArray(status.rows) ? status.rows : []) lines.push(`${r.name ?? "row"}: ${r.state ?? ""}`);
+	for (const w of status.warnings ?? []) lines.push(`warning: ${w}`);
 	return lines.join("\n");
 }

@@ -448,3 +448,45 @@ test("a tick with a revoked admin key warns credit-not-read, exits 0, and status
 	assert.equal(await run(status, { env, now: () => NOW }), 0);
 	assert.deepEqual(JSON.parse(status.out).warnings, ["credit not read: org-a"]);
 });
+
+test("C-CMD-3, C-CMD-4: an unknown argument on tick, credit, resets, lend and report exits 2 with that command's usage line and runs nothing", async () => {
+	const report = ["report", "lease-1", "--remaining", "5", "--reset-at", "2030-01-10T05:00:00Z"];
+	const cases = [
+		[["tick", "--nope"], /^usage: poolshark tick /m],
+		[["tick", "--json", "extra"], /^usage: poolshark tick /m],
+		[["credit", "--nope"], /^usage: poolshark credit /m],
+		[["resets", "list", "--nope"], /^usage: poolshark resets /m],
+		[["resets", "claim", "1", "--grant", "g1", "--nope"], /^usage: poolshark resets /m],
+		[["lend", "--nope"], /^usage: poolshark lend /m],
+		[["lend", "col-a", "col-b"], /^usage: poolshark lend /m],
+		[[...report, "--nope"], /^usage: poolshark lend .*\| report /m],
+	];
+	const snapshot = (dir) => fs.readdirSync(dir, { recursive: true }).sort().map((f) => [f, fs.statSync(path.join(dir, f)).isFile() ? fs.readFileSync(path.join(dir, f), "utf8") : "dir"]);
+	for (const [argv, line] of cases) {
+		const dir = setup({ sources: { a: accountsSource } });
+		fs.writeFileSync(path.join(dir, "lend-state.json"), JSON.stringify({ leases: {} }));
+		const before = snapshot(dir);
+		const env = { POOLSHARK_STATE_DIR: dir };
+		const proc = fakeProc(argv, env);
+		const fetch = async () => assert.fail(`${argv.join(" ")} called the network`);
+		const execNone = async () => assert.fail(`${argv.join(" ")} read the logins`);
+		assert.equal(await run(proc, { env, fetch, exec: execNone, now: () => NOW }), 2, `${argv.join(" ")}: ${proc.err}`);
+		assert.match(proc.err, /unknown argument/, argv.join(" "));
+		assert.match(proc.err, line, argv.join(" "));
+		assert.equal(proc.out, "", argv.join(" "));
+		assert.deepEqual(snapshot(dir), before, `${argv.join(" ")} left the state folder unchanged`);
+	}
+});
+
+test("plain status prints each warning, and plain credit gives the reason an org was not read", async () => {
+	const dir = setup({});
+	fs.writeFileSync(path.join(dir, "credit-left.json"), JSON.stringify({ at: new Date(NOW).toISOString(), orgs: [{ org: "org-a", left_usd: null, state: "not read", detail: "admin key not available" }] }));
+	const env = { POOLSHARK_STATE_DIR: dir };
+	const status = fakeProc(["status", "--pool-only"], env);
+	assert.equal(await run(status, { env, now: () => NOW }), 0, status.err);
+	assert.match(status.out, /^warning: tick has never run$/m);
+	assert.match(status.out, /^warning: credit not read: org-a$/m);
+	const credit = fakeProc(["credit"], env);
+	assert.equal(await run(credit, { env, now: () => NOW }), 0, credit.err);
+	assert.match(credit.out, /org-a: not read left, state not read \(admin key not available\)/);
+});

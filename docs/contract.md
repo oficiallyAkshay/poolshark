@@ -38,7 +38,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 - C-CMD-1. `wait`, `cancel` and detached `collect` talk to a job service. They refuse with exit 2 when no service is configured, except `cancel` of a repository job this machine runs (C-JOB-1). The job service (`serve`, section 2.4) and its client ship in the public package. Every request the client sends ends at once on a stop signal, or after its 30-second timeout.
 - C-CMD-2. There is no `decide`, `message`, `seed` or `credit-running` command, and no `decision` kind: `docs/duties.md` gives each reason. A one-word answer is a plain `run` that asks for one word.
 - C-CMD-3. An unknown command or argument exits 2. A usage error on a known command prints the error and that command's usage line on stderr; an unknown command prints the error and the whole help text. A command with no name exits 2.
-- C-CMD-4. `status` accepts only `--json` and `--pool-only`. `keys` accepts only `--json`. `api` accepts no argument.
+- C-CMD-4. `status` accepts only `--json` and `--pool-only`. `keys` accepts only `--json`. `api` accepts no argument. `tick` accepts only `--json` and `--dry-run`; `credit` and `resets list` only `--json`; `resets claim <account>` only `--grant <id>` and `--json`; `lend` one column; `report` one lease, `--remaining <n>` and `--reset-at <time>`. Plain `status` ends with one `warning: <text>` line per warning; plain `credit` gives the reason an org was not read.
 
 ### 2.2 `run` flags
 

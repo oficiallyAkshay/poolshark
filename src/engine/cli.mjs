@@ -110,8 +110,7 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 		return EXIT.USAGE;
 	};
 	if (command === undefined) return usage("a command is needed");
-	const beforePrompt = argv.indexOf("--") < 0 ? argv : argv.slice(0, argv.indexOf("--"));
-	if (command === "help" || beforePrompt.some((a) => a === "--help" || a === "-h")) {
+	if (command === "help" || wantsHelp(argv)) {
 		await io.stdout(`${helpText(config)}\n`);
 		return EXIT.OK;
 	}
@@ -176,6 +175,12 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 	}
 	if (command === "collect") return collectCommand(rest, { config, deps, io, keyWalk, fetch, usage });
 	return usage(`unknown command ${command}`);
+}
+
+/** True when an argument before the prompt (`--`) asks for help. */
+export function wantsHelp(argv) {
+	const end = argv.indexOf("--");
+	return (end < 0 ? argv : argv.slice(0, end)).some((a) => a === "--help" || a === "-h");
 }
 
 /** The help line for one command, with "usage: " in front; null when no line names it. */
