@@ -42,6 +42,8 @@ npm install -g poolshark
 poolshark run --kind judgment -- "Summarize the open pull requests in one paragraph"
 ```
 
+Pool Shark installs its own fixes and features by itself (`updates: "auto"`, the default): `tick` checks npm, and `poolshark update` does it now. To opt out, set `"updates": "off"` in the settings file, or name a version (`"updates": "1.4.2"`) to stay on it. A major version is never installed by itself: `status` shows a notice. `poolshark update --back` goes back to the version before. A copy run from a git checkout or a read-only folder is never changed.
+
 `run` sends the job to the first tier of its column that has room and prints the answer. `poolshark help` lists every command, and [docs/contract.md](docs/contract.md) states what each one does.
 
 ## Set it up
@@ -185,7 +187,6 @@ This repository holds no private text. `scripts/leak-scan.mjs` runs on every pul
 - ❌ proxies requests for other people
 - ❌ signs in to a Console page
 - ❌ sends telemetry
-- ❌ updates itself
 - ❌ buys credit
 
 By default, reset claims are on. The usage read and the reset claim both send Claude Code's own User-Agent, because the usage read answers only to it. This can conflict with the provider's terms, and that risk is yours. Only your own accounts are in scope: use poolshark on accounts you own, never on someone else's. Set `claims.mode` to `off` to stop them, or to `ask` to approve each one.
