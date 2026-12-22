@@ -20,7 +20,7 @@ export const API = "https://api.anthropic.com";
 export const FULL_PCT = 95;
 /** The window that counts as "soon": a reset that ends inside it is claimed before it is lost (rule 2), and a weekly reset inside it makes rule 1 hold. */
 export const SOON_MS = 24 * H;
-/** How often `poolshark tick` runs; rule 2 claims at the last check before the reset ends. */
+/** How often `poolshark tick` runs; rule 2 claims when the reset ends within two ticks. */
 export const TICK_MS = 15 * 60_000;
 /** A claim whose answer was lost blocks the same grant for this long. */
 export const MAYBE_SPENT_MS = 24 * H;
@@ -279,7 +279,7 @@ export async function tick(ctx, accounts, { dryRun = false } = {}) {
 		}
 		if (!r.rule2) continue;
 		if (!rule2Due(r, r.rule2, now, ctx.tickMs ?? TICK_MS)) {
-			warnings.push({ kind: "reset-expiry", detail: `#${r.number}: reset ${r.rule2.id} ends in ${span(endOf(r.rule2) - now)}; it is claimed at the last check before it ends` });
+			warnings.push({ kind: "reset-expiry", detail: `#${r.number}: reset ${r.rule2.id} ends in ${span(endOf(r.rule2) - now)}; it is claimed when it ends within two ticks` });
 			continue;
 		}
 		if (ctx.busy?.has(r.number) && !(r.weekly?.pct >= FULL_PCT)) continue;
