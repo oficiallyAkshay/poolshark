@@ -102,7 +102,7 @@ poolshark needs your own API keys and Claude logins, read through the environmen
 
 By default, reset claims are on. The usage read and the reset claim both send Claude Code's own User-Agent, because the usage read answers only to it. This can conflict with the provider's terms, and that risk is yours. Only your own accounts are in scope: use poolshark on accounts you own, never on someone else's. Switch automatic claims off in the config to stop them.
 
-By default, credit left per org comes from your plan amount and grant day in the config, because no API lists grants, so a figure can differ from the Console. Spend needs a team org, and an Individual org shows spend as not read. The 5-hour reset is shown and never claimed. Resets and spend stay current only while the tick command runs.
+By default, credit left per org comes from your plan amount and grant day in the config, because no API lists grants, so a figure can differ from the Console. A free token-count call with each org's first key checks it: a key refused for a low balance shows $0, and a key that works with no credit counted shows as not known. The 5-hour reset is shown and never claimed. Resets and spend stay current only while the tick command runs.
 
 ## Run the tick
 
