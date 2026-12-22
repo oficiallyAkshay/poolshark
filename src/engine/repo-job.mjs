@@ -5,7 +5,8 @@
  *
  * The job runs in a fresh clone of the branch, taken from the `origin` of the folder it is started in (that origin's last
  * part must be the --repo name). A pre-push hook lets the job push only that branch, never a delete. After an ok run,
- * commits the agent made and did not push are pushed to that branch. A stderr line `job <id> is running` names the job;
+ * commits the agent made and did not push are pushed to that branch. A job on the default branch (`main` or `master`, a
+ * caller's run with no branch of its own) is read only: its hook refuses every push, and nothing is pushed after it. A stderr line `job <id> is running` names the job;
  * `<stateDir>/jobs/<id>.json` holds its process id while it runs, and `cancel <id>` stops that process and its children.
  * The clone, the hook and the record are removed when the job ends.
  */
@@ -36,7 +37,7 @@ export const repoName = (url) =>
  */
 export async function prepareRepoJob(job, d, { cwd, pid = process.pid }) {
 	const { config } = d;
-	if (job.branch === "main" || job.branch === "master") return { usage: `a repository job never pushes ${job.branch}; name the job's own branch` };
+	const readOnly = job.branch === "main" || job.branch === "master";
 	const git = (args, extra = {}) => d.exec("git", args, { env: { ...d.env, GIT_TERMINAL_PROMPT: "0", ...extra }, timeoutMs: GIT_TIMEOUT_MS });
 	const origin = await git(["-C", cwd, "remote", "get-url", "origin"]);
 	const url = String(origin.stdout ?? "").trim();
@@ -55,18 +56,21 @@ export async function prepareRepoJob(job, d, { cwd, pid = process.pid }) {
 		return { usage: `branch ${job.branch} could not be fetched from ${job.repo}; push it first` };
 	}
 	fs.mkdirSync(hooks, { recursive: true, mode: 0o700 });
-	fs.writeFileSync(path.join(hooks, "pre-push"), prePushHook(job.branch), { mode: 0o700 });
+	const hook = readOnly ? `#!/bin/sh\necho "push refused: a job on ${job.branch} pushes nothing" >&2\nexit 1\n` : prePushHook(job.branch);
+	fs.writeFileSync(path.join(hooks, "pre-push"), hook, { mode: 0o700 });
 	// The hook goes in through the environment, so the job's own git config cannot turn it off.
 	const env = { ...d.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.hooksPath", GIT_CONFIG_VALUE_0: hooks };
 	const start = String((await git(["-C", dir, "rev-parse", "HEAD"])).stdout ?? "").trim();
 	writeState(jobFile(config, id), `${JSON.stringify({ id, pid, repo: job.repo, branch: job.branch, dir, hooks })}\n`);
-	const brief = `Push branch: ${job.branch}. This is the only branch you may push; push with \`git push origin HEAD:${job.branch}\`.\nWork path: ${dir}. Do all work there.\n\n`;
-	return { id, dir, env, brief, start, cleanup };
+	const push = readOnly ? `Branch: ${job.branch}. Push nothing: every push is refused.` : `Push branch: ${job.branch}. This is the only branch you may push; push with \`git push origin HEAD:${job.branch}\`.`;
+	const brief = `${push}\nWork path: ${dir}. Do all work there.\n\n`;
+	return { id, dir, env, brief, start, readOnly, cleanup };
 }
 
 /** Push the commits the job made and did not push. Returns null, or why the push failed. */
 export async function pushRepoJob(job, work, d) {
 	const git = (args) => d.exec("git", ["-C", work.dir, ...args], { env: { ...work.env, GIT_TERMINAL_PROMPT: "0" }, timeoutMs: GIT_TIMEOUT_MS });
+	if (work.readOnly) return null;
 	const head = String((await git(["rev-parse", "HEAD"])).stdout ?? "").trim();
 	if (!head || head === work.start) return null;
 	const pushed = await git(["push", "--quiet", "origin", `HEAD:refs/heads/${job.branch}`]);
