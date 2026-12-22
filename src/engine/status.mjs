@@ -99,6 +99,9 @@ export async function collectStatus(d, { poolOnly = false } = {}) {
 	}
 	// The reset requests that wait for an answer (claims.mode ask): files of this machine, read only.
 	out.reset_requests = openRequests(config.stateDir, nowMs);
+	// A major version of the package waits for a person (src/update/index.mjs).
+	const notice = d.updateNotice?.();
+	if (notice) warnings.push(notice);
 	out.warnings = warnings;
 	try {
 		out.rows = JSON.parse(await fs.readFile(path.join(config.stateDir, "status-rows.json"), "utf8"));
