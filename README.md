@@ -75,7 +75,7 @@ poolshark reads one JSON file: `--config <file>`, else `$POOLSHARK_CONFIG`, else
 
 - `secrets.adapter` is `env`, `keychain` or `env+keychain`. Credit keys are the environment names that match `ANTHROPIC_API_KEY_<NAME>`.
 - `claims.mode` is `auto`, `ask` or `off`. `auto` claims a reset when a rule wants it. `ask` makes a request and claims only after your yes (see [Approve each reset](#approve-each-reset)). `off` turns automatic claims off. The older `claims.enabled` still works: `true` is `auto` and `false` is `off`.
-- `sources` holds one entry for each service. `console-credit` needs `planUsd` and `grantDay` for each org. `adminKey` and `keys` are names of secrets, never values.
+- `sources` holds one entry for each service. `console-credit` needs `planUsd` and `grantDay` for each org; an org with no paid plan has `planUsd` 0. `adminKey` and `keys` are names of secrets, never values.
 - `columns` sets the order of tiers for a column. `kindColumns` maps a job kind to a column.
 - `cswapPath` is the absolute path of cswap, a separate account-switch tool that runs `claude` as another of your logins. poolshark ships none; without it, the logins tier is skipped.
 - `beta` is the `anthropic-beta` header value and `claudeVersion` is the version number that your Claude Code reports. Both go with every usage read and claim.
