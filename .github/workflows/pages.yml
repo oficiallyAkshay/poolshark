@@ -27,6 +27,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The hero counts come from footfall.numbers.json, which the footfall workflow writes daily to the footfall
+      # branch. Without that file the page keeps its typed counts and the deploy goes on.
+      - name: Fill the hero counts from the footfall numbers
+        run: |
+          if git fetch --depth=1 origin footfall; then
+            git show FETCH_HEAD:footfall.numbers.json > "$RUNNER_TEMP/footfall.numbers.json" || true
+          fi
+          node scripts/fill-footfall.mjs "$RUNNER_TEMP/footfall.numbers.json" site/index.html
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
