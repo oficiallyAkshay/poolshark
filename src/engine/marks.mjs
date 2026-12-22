@@ -7,6 +7,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { writeState } from "./state-file.mjs";
 
 const BUSY_DIR = "pool-busy";
 const REFUSALS_FILE = "credit-refusals.json";
@@ -64,10 +65,6 @@ export function noteRefusal(stateDir, key, text) {
 		if (text === null && !(key in all)) return;
 		if (text === null) delete all[key];
 		else all[key] = text;
-		fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-		const file = path.join(stateDir, REFUSALS_FILE);
-		const tmp = `${file}.tmp-${process.pid}`;
-		fs.writeFileSync(tmp, `${JSON.stringify(all)}\n`, { mode: 0o600 });
-		fs.renameSync(tmp, file);
+		writeState(path.join(stateDir, REFUSALS_FILE), `${JSON.stringify(all)}\n`);
 	} catch {}
 }

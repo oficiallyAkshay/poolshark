@@ -12,6 +12,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { writeState } from "../engine/state-file.mjs";
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -213,9 +214,6 @@ export async function tick({ stateDir, now = Date.now, settings = DEFAULTS, ...d
 	const due = !Number.isFinite(lastAt) || at - lastAt >= s.readEveryMs || expiredSince;
 	if (!due) return { read: false, readings: last.orgs, warnings: [] };
 	const result = await creditLeft({ ...deps, now: () => at, settings: s });
-	fs.mkdirSync(stateDir, { recursive: true });
-	const tmp = `${file}.tmp-${process.pid}`;
-	fs.writeFileSync(tmp, `${JSON.stringify(result, null, 2)}\n`, { mode: 0o600 });
-	fs.renameSync(tmp, file);
+	writeState(file, `${JSON.stringify(result, null, 2)}\n`);
 	return { read: true, readings: result.orgs, warnings: result.warnings };
 }

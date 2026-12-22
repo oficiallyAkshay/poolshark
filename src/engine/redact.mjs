@@ -51,8 +51,3 @@ export function redactSecrets(text, { values = [], patterns = [], longRuns = fal
 	return s;
 }
 
-/** True when the text holds a token shape; with `context`, also a value told by its lead words (a header, a bearer, a key assignment). */
-export function holdsSecret(text, { context = false } = {}) {
-	const s = String(text ?? "");
-	return TOKEN_SHAPES.some((re) => fresh(re).test(s)) || (context && CONTEXT_SHAPES.some((re) => fresh(re).test(s)));
-}

@@ -11,6 +11,7 @@ import crypto from "node:crypto";
 import { orderByBudget } from "./linear-groups.mjs";
 import { withLock } from "../engine/lock.mjs";
 import { EXIT } from "../engine/settings.mjs";
+import { writeState } from "../engine/state-file.mjs";
 
 export const MAX_LEASE_MS = 3_600_000;
 
@@ -52,13 +53,10 @@ function readState(fs, file) {
 	}
 }
 
-function writeState(fs, file, state, t) {
+function saveState(file, state, t) {
 	for (const [id, l] of Object.entries(state.leases)) if (l.end + MAX_LEASE_MS < t) delete state.leases[id];
 	// (a lease stays one more hour past its end so a late report is told "expired", not "unknown"; both exit 2)
-	fs.mkdirSync(path.dirname(file), { recursive: true });
-	const tmp = `${file}.${process.pid}.tmp`;
-	fs.writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
-	fs.renameSync(tmp, file);
+	writeState(file, JSON.stringify(state));
 }
 
 /** A reset time as epoch ms: an ISO string, epoch seconds or epoch milliseconds. NaN when it is none of them. */
@@ -94,7 +92,7 @@ export async function lend(column, { groups, secrets, stateFile, mint = (app) =>
 		await withLock(`${stateFile}.lock`, async () => {
 			const fresh = readState(fs, stateFile); // another lend may have written since
 			fresh.leases[lease] = { app, column: column || groups.defaultGroup(), end };
-			writeState(fs, stateFile, fresh, t);
+			saveState(stateFile, fresh, t);
 		});
 		return { app: app.toLowerCase(), secret: m.token, lease, lease_ends_at: new Date(end).toISOString() };
 	}
@@ -113,7 +111,7 @@ export async function report(lease, { remaining, resetAt }, { stateFile, fs = no
 		if (!l) throw new LendError(`unknown lease: ${lease}`, EXIT.USAGE);
 		if (l.end <= now()) throw new LendError(`expired lease: ${lease}`, EXIT.USAGE);
 		state.budgets[l.app] = { remaining: n, resetAt: reset, at: now() };
-		writeState(fs, stateFile, state, now());
+		saveState(stateFile, state, now());
 		return { name: l.app.toLowerCase(), remaining: n, resetAt: new Date(reset).toISOString() };
 	});
 }

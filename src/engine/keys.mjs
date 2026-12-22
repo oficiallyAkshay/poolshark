@@ -18,6 +18,7 @@ import path from "node:path";
 import { withLock } from "./lock.mjs";
 import { KEY_NAMES_FAILED_TTL_MS, KEY_NAMES_TTL_MS, VAULT_TIMEOUT_MS } from "./settings.mjs";
 import { redactSecrets } from "./redact.mjs";
+import { writeState } from "./state-file.mjs";
 
 export function withTimeout(promise, ms, what = "vault") {
 	let timer;
@@ -35,13 +36,6 @@ export function plainValue(v) {
 }
 
 const shortReason = (e) => String(e?.message ?? e ?? "error").replace(/\s+/g, " ").slice(0, 120);
-
-async function writeAtomic(file, text) {
-	await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-	const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-	await fs.writeFile(tmp, text, { mode: 0o600 });
-	await fs.rename(tmp, file);
-}
 
 /**
  * @param {object} o
@@ -93,7 +87,9 @@ export function createKeyWalk({ config, vault, env = process.env, now = Date.now
 					const again = await readNamesFile();
 					if (again) return again;
 					const rec = await listFromVault();
-					await writeAtomic(namesFile, JSON.stringify(rec)).catch(() => {});
+					try {
+						writeState(namesFile, JSON.stringify(rec));
+					} catch {}
 					return rec;
 				},
 				lockOpts,
@@ -156,7 +152,7 @@ export function createKeyWalk({ config, vault, env = process.env, now = Date.now
 						const rec = JSON.parse(await fs.readFile(turnFile, "utf8"));
 						if (Number.isSafeInteger(rec.n) && rec.n >= 0) n = rec.n;
 					} catch {}
-					await writeAtomic(turnFile, JSON.stringify({ n: n + 1 }));
+					writeState(turnFile, JSON.stringify({ n: n + 1 }));
 					return n;
 				},
 				lockOpts,

@@ -11,7 +11,7 @@
  */
 import { scrubKeys } from "../engine/keys.mjs";
 import { noteRefusal } from "../engine/marks.mjs";
-import { classifyReply, keyHeaders, messageText, readStream, SendError, send } from "../engine/messages.mjs";
+import { classifyReply, keyHeaders, messageText, readStream, SendError, send, vaultRetryValue } from "../engine/messages.mjs";
 import { API_ORIGIN } from "../engine/settings.mjs";
 
 /** The overall deadline for one credit job: a base plus a share per output token. */
@@ -97,13 +97,11 @@ export async function runCredit({ config, keys, keyWalk, job, fetch, marker, eve
 			}
 			const text = await res.text().catch(() => "");
 			const c = classifyReply(res.status, text);
-			if (c.kind === "rejected" && res.status === 401 && k.handed && !second) {
-				const fresh = await keyWalk.vaultValue(k.id);
-				if (fresh && fresh !== value) {
-					value = fresh;
-					values.push(fresh);
-					continue;
-				}
+			const fresh = await vaultRetryValue(keyWalk, { key: k, value, status: res.status, kind: c.kind, second });
+			if (fresh) {
+				value = fresh;
+				values.push(fresh);
+				continue;
 			}
 			if (c.kind === "spent" || c.kind === "rejected") {
 				noteRefusal(config.stateDir, k.id, scrubKeys(text.replace(/\s+/g, " ").slice(0, 300), values));
