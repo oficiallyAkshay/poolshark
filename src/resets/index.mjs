@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { appendState, writeState } from "../engine/state-file.mjs";
 
 const H = 3_600_000;
 export const API = "https://api.anthropic.com";
@@ -97,18 +98,10 @@ export function pickRule1(rows) {
 /** Writes one event line to <eventsDir>/<UTC day>.jsonl. A failed write never loses the answer. */
 export function appendEvent(eventsDir, event) {
 	try {
-		fs.mkdirSync(eventsDir, { recursive: true });
-		fs.appendFileSync(path.join(eventsDir, `${event.at.slice(0, 10)}.jsonl`), `${JSON.stringify(event)}\n`);
+		appendState(path.join(eventsDir, `${event.at.slice(0, 10)}.jsonl`), `${JSON.stringify(event)}\n`);
 	} catch {
 		// the log is secondary
 	}
-}
-
-function writeAtomic(file, value) {
-	fs.mkdirSync(path.dirname(file), { recursive: true });
-	const tmp = `${file}.tmp-${process.pid}`;
-	fs.writeFileSync(tmp, `${JSON.stringify(value)}\n`, { mode: 0o600 });
-	fs.renameSync(tmp, file);
 }
 
 const alive = (pid) => {
@@ -122,7 +115,7 @@ const alive = (pid) => {
 
 /** One claim lock per account: a file made with the exclusive flag, holding the owner's process id. A dead or old owner's lock is taken over once. */
 export async function withClaimLock(file, fn, now = Date.now) {
-	fs.mkdirSync(path.dirname(file), { recursive: true });
+	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
 	for (let attempt = 0; ; attempt++) {
 		try {
 			fs.writeFileSync(file, JSON.stringify({ pid: process.pid, at: now() }), { flag: "wx", mode: 0o600 });
@@ -229,17 +222,17 @@ export async function claimReset(ctx, a, { grant = null, rule = null } = {}) {
 			if (!org) return { outcome: "skipped", grant: g.id, reason: "no organization uuid" };
 			const request_id = randomUUID();
 			const record = { request_id, grant: g.id, rule, at: new Date(ctx.now()).toISOString(), outcome: null };
-			writeAtomic(file, record);
+			writeState(file, `${JSON.stringify(record)}\n`);
 			let r;
 			try {
 				r = await call(ctx, a, "POST", `/api/organizations/${org}/reset_rate_limits`, { program: "cedar_ember", grant_id: g.id, request_id });
 			} catch (e) {
 				const outcome = e.status ? "refused" : "unknown";
-				writeAtomic(file, { ...record, outcome });
+				writeState(file, `${JSON.stringify({ ...record, outcome })}\n`);
 				return { outcome, grant: g.id, request_id, reason: e.message };
 			}
 			const outcome = r?.result === "reset" ? "reset" : "refused";
-			writeAtomic(file, { ...record, outcome });
+			writeState(file, `${JSON.stringify({ ...record, outcome })}\n`);
 			return { outcome, grant: g.id, request_id, response: r };
 		}, ctx.now);
 	} catch (e) {

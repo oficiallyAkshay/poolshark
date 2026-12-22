@@ -21,7 +21,7 @@ import fs from "node:fs";
 import { appendEvent } from "./events.mjs";
 import { spreadKeys, scrubKeys } from "./keys.mjs";
 import { createPublisher } from "./running.mjs";
-import { classifyReply, keyHeaders, SendError, send } from "./messages.mjs";
+import { classifyReply, keyHeaders, SendError, send, vaultRetryValue } from "./messages.mjs";
 import { API_ORIGIN, API_PATHS, ENVELOPE_VERSION, ENVELOPE_VERSIONS, EXIT } from "./settings.mjs";
 
 const REPLY_HEADERS = /^(?:content-type|request-id|retry-after|anthropic-[a-z0-9-]+|x-should-retry)$/i;
@@ -136,14 +136,11 @@ export async function runApi({ config, keyWalk, input, fetch, write, marker, sig
 				const ok = res.status >= 200 && res.status < 300;
 				const text = ok ? null : await res.text().catch(() => "");
 				const c = ok ? { kind: "ok" } : classifyReply(res.status, text);
-				if (c.kind === "rejected" && res.status === 401 && k.handed && !second) {
-					// A stale handed value: ask the vault once for the current one before the next key.
-					const fresh = await keyWalk.vaultValue(k.id);
-					if (fresh && fresh !== value) {
-						value = fresh;
-						values.push(fresh);
-						continue;
-					}
+				const fresh = await vaultRetryValue(keyWalk, { key: k, value, status: res.status, kind: c.kind, second });
+				if (fresh) {
+					value = fresh;
+					values.push(fresh);
+					continue;
 				}
 				if (c.kind === "spent" || c.kind === "rejected") {
 					if (c.kind === "spent") spent++;
