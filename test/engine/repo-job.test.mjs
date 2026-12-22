@@ -8,8 +8,6 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { otherBranchPushRefusal } from "../../src/engine/remote.mjs";
-import { prePushHook } from "../../src/service/index.mjs";
 
 const CLI = fileURLToPath(new URL("../../src/cli.mjs", import.meta.url));
 const BRANCH = "of/T-1";
@@ -19,8 +17,8 @@ const ident = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "noreply@example.invalid
 const bare = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_CONFIG_")));
 const git = (cwd, ...a) => execFileSync("git", ["-c", "commit.gpgsign=false", ...a], { cwd, encoding: "utf8", env: { ...bare, ...ident } }).trim();
 
-// The fake agent: a claude stand-in. FAKE_AGENT ok commits a file (no push of its own), pushes its pictures branch and tries
-// to push main; fail exits 1; hang writes its pid and its child's pid, then never answers.
+// The fake agent: a claude stand-in. FAKE_AGENT ok commits a file (no push of its own) and tries to push main and another
+// branch; fail exits 1; hang writes its pid and its child's pid, then never answers.
 const AGENT = `#!/usr/bin/env node
 const { execFileSync, spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -33,14 +31,12 @@ if (mode === "hang") {
   fs.writeFileSync(process.env.FAKE_PIDS, process.pid + " " + child.pid);
   setInterval(() => {}, 1000);
 } else {
-  const branch = /Push branch: (\\S+?)\\./.exec(prompt)[1];
   const g = (...a) => execFileSync("git", a, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   log("cwd " + process.cwd());
   fs.writeFileSync("made-here.txt", "made by the job\\n");
   g("add", "made-here.txt");
   g("-c", "commit.gpgsign=false", "commit", "-q", "-m", "work of the job");
-  g("push", "-q", "origin", "HEAD:refs/heads/pictures/" + branch);
-  try { g("push", "-q", "origin", "HEAD:main"); log("main pushed"); } catch { log("main refused"); }
+  for (const other of ["main", "other"]) try { g("push", "-q", "origin", "HEAD:" + other); log(other + " pushed"); } catch { log(other + " refused"); }
   const events = [{ type: "system", subtype: "init", model: "model-test" }, { type: "result", result: "the job answer", is_error: false, modelUsage: { "model-test": {} } }];
   process.stdout.write(JSON.stringify(events));
 }
@@ -108,12 +104,22 @@ test("run: the answer on stdout, exit 0, and the branch pushed from a fresh chec
 	assert.ok(id, `a stderr line names the job: ${r.err}`);
 	assert.equal(git(w.origin, "show", `${BRANCH}:made-here.txt`), "made by the job", "the job's commit is on its branch");
 	assert.equal(git(w.origin, "rev-parse", "main"), git(w.clone, "rev-parse", "main"), "main did not move");
-	assert.match(w.said(), /main refused/, "a push to another branch is refused during the job");
-	assert.equal(git(w.origin, "rev-parse", `pictures/${BRANCH}`), git(w.origin, "rev-parse", BRANCH), "the pictures branch of the job's branch may be pushed");
+	assert.match(w.said(), /main refused\nother refused/, "a push to any other branch is refused during the job");
+	assert.equal(git(w.origin, "branch", "--list", "other"), "", "no other branch was made");
 	const ran = /cwd (\S+)/.exec(w.said())[1];
 	assert.notEqual(fs.realpathSync(path.dirname(ran)), fs.realpathSync(w.clone), "the agent ran in a fresh checkout, not the caller's folder");
 	assert.equal(fs.existsSync(ran), false, "the checkout is removed");
 	assert.equal(fs.existsSync(path.join(w.state, "jobs", `${id}.json`)), false, "the job record is removed");
+});
+
+test("run on the default branch: a read-only job, every push refused and nothing pushed after it", async () => {
+	const w = world();
+	const before = git(w.origin, "rev-parse", "main");
+	const r = await start(w, jobArgs("main")).done;
+	assert.equal(r.code, 0, r.err);
+	assert.equal(r.out, "the job answer\n");
+	assert.match(w.said(), /main refused\nother refused/);
+	assert.equal(git(w.origin, "rev-parse", "main"), before, "main did not move, though the job made a commit");
 });
 
 test("no room: every account full exits 3 with a reason line on stderr", async () => {
@@ -163,12 +169,4 @@ test("cancel: a running job's id ends its process group, and cancel exits 0", as
 	assert.ok(await until(() => !alive(agent) && !alive(grandchild)), "the agent and its child are gone");
 	const again = await start(w, ["cancel", id]).done;
 	assert.equal(again.code, 2, "a job that is gone is not on this machine any more, and no job service is set");
-});
-
-test("the engine's own brief is not refused: its picture push names the pictures branch of the job's branch", () => {
-	const picturePush = `I=$(git rev-parse --git-path of-pictures); GIT_INDEX_FILE="$I" git read-tree --empty; GIT_INDEX_FILE="$I" git add -f -- <the paths>; git push -q -f origin "$(git commit-tree "$(GIT_INDEX_FILE="$I" git write-tree)" -m pictures):refs/heads/pictures/${BRANCH}"`;
-	const brief = `Commit your work and push it with \`git push origin HEAD:${BRANCH}\` before you write the RESULT line.\nPush them with this command: \`${picturePush}\`.`;
-	assert.equal(otherBranchPushRefusal(brief, BRANCH), null);
-	assert.match(otherBranchPushRefusal(brief.replace(`pictures/${BRANCH}`, "main"), BRANCH), /push to branch main/);
-	assert.match(prePushHook(BRANCH), /refs\/heads\/pictures\/of\/T-1/);
 });
