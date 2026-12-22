@@ -91,7 +91,8 @@ export function isWrapper(file) {
 	} catch {
 		return false;
 	}
-	return head.startsWith("#!/bin/sh") && head.includes(REAL_NAME) && /pool ?shark/i.test(head);
+	// Any script (the real gh is a compiled program), so a hand-placed wrapper in another shell is never taken for the real gh.
+	return head.startsWith("#!") && head.includes(REAL_NAME) && /pool ?shark/i.test(head);
 }
 
 const exists = (file) => {
