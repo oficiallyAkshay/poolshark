@@ -173,7 +173,7 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 		const stray = rest.find((a) => a !== "--json" && a !== "--pool-only");
 		if (stray !== undefined) return usage(`unknown argument ${stray}`);
 		const d = routerDeps(ctx);
-		const status = await collectStatus({ ...d, readResets: deps.readResets }, { poolOnly: rest.includes("--pool-only") });
+		const status = await collectStatus({ ...d, readResets: deps.readResets, updateNotice: deps.updateNotice }, { poolOnly: rest.includes("--pool-only") });
 		await io.stdout(rest.includes("--json") ? `${JSON.stringify(status, null, 2)}\n` : `${renderStatus(status, config)}\n`);
 		return EXIT.OK;
 	}
