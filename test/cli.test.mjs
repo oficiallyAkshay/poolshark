@@ -534,3 +534,70 @@ test("plain status prints each warning, and plain credit gives the reason an org
 	assert.equal(await run(credit, { env, now: () => NOW }), 0, credit.err);
 	assert.match(credit.out, /org-a: not read left, state not read \(admin key not available\)/);
 });
+
+test("loadSetup: claims.mode is auto, ask or off; the older claims.enabled reads as auto or off, and mode wins", () => {
+	const modeOf = (claims) => loadSetup({ POOLSHARK_STATE_DIR: setup(claims === undefined ? {} : { claims }) }).claimsMode;
+	assert.deepEqual([undefined, { enabled: true }, { enabled: false }, { mode: "auto" }, { mode: "ask" }, { mode: "off" }, { mode: "ask", enabled: false }].map(modeOf), ["auto", "auto", "off", "auto", "ask", "off", "ask"]);
+	assert.equal(loadSetup({ POOLSHARK_STATE_DIR: setup({ claims: { mode: "off" } }) }).claimsEnabled, false);
+	assert.throws(() => modeOf({ mode: "maybe" }), /claims\.mode: "maybe" is not one of auto, ask, off/);
+	assert.throws(() => modeOf({}), /claims\.enabled/);
+	assert.throws(() => modeOf({ mode: "ask", enabled: "yes" }), /claims\.enabled/);
+	assert.throws(() => loadSetup({ POOLSHARK_STATE_DIR: setup({ sources: { a: { ...accountsSource, api: "http://claims.example.com" } } }) }), /api: must be an https address/);
+	assert.equal(loadSetup({ POOLSHARK_STATE_DIR: setup({ sources: { a: { ...accountsSource, api: "http://127.0.0.1:8123" } } }) }).accountsSource.api, "http://127.0.0.1:8123");
+});
+
+test("ask mode through the command: tick, the reset lane and resets claim send nothing without a yes; approve lets one claim go", async () => {
+	const posts = [];
+	const body = usageBody(97);
+	body.cedar_ember.grants[0].ends_at = new Date(NOW + 10 * 60_000).toISOString();
+	const fetch = async (url, o = {}) => (o.method === "POST" ? (posts.push(String(url)), { ok: true, status: 200, text: async () => JSON.stringify({ result: "reset" }) }) : { ok: true, status: 200, text: async () => JSON.stringify(body) });
+	const dir = setup({ sources: { a: accountsSource }, claims: { mode: "ask" } });
+	const env = { POOLSHARK_STATE_DIR: dir };
+	const base = { env, exec, now: () => NOW, fetch };
+	const go = async (...argv) => {
+		const proc = fakeProc(argv, env);
+		const code = await run(proc, base);
+		return { code, out: proc.out, err: proc.err };
+	};
+	// Rule 2 through tick: a request, no claim.
+	const first = JSON.parse((await go("tick", "--json")).out);
+	assert.equal(first.requested.length, 1);
+	assert.deepEqual(first.claimed, []);
+	// Rule 1 through the reset lane: its own request, no claim.
+	const { makeContext } = await import("../src/resets/index.mjs");
+	const lane = resetLane(makeContext({ beta: "beta-1", claudeVersion: "2.1.0", stateDir: dir, fetch, now: () => NOW, mode: "ask" }), async () => [account]);
+	const refused = await lane();
+	assert.equal(refused.outcome, "refused");
+	assert.match(refused.detail, /reset request [a-f0-9]{10} waits for an answer/);
+	// By hand: refused in ask mode.
+	const hand = await go("resets", "claim", "1", "--grant", "g1");
+	assert.equal(hand.code, 1);
+	assert.match(hand.out, /needs an approved request/);
+	assert.equal(posts.length, 0);
+
+	const listed = JSON.parse((await go("resets", "requests", "--json")).out);
+	assert.equal(listed.mode, "ask");
+	assert.deepEqual(listed.requests.map((q) => [q.rule, q.state]).sort(), [[1, "open"], [2, "open"]]);
+	assert.match((await go("resets", "requests")).out, /open  rule 2  account #1 .*\n.*\n.*poolshark resets approve [a-f0-9]{10} \| poolshark resets reject/);
+	const status = JSON.parse((await go("status", "--json", "--pool-only")).out);
+	assert.equal(status.reset_requests.length, 2);
+	assert.match((await go("status", "--pool-only")).out, /^reset request [a-f0-9]{10}: rule \d on account 1, answer before /m);
+
+	const two = listed.requests.find((q) => q.rule === 2).id;
+	const one = listed.requests.find((q) => q.rule === 1).id;
+	const yes = await go("resets", "approve", two);
+	assert.equal(yes.code, 0);
+	assert.match(yes.out, /approved: tick claims it in the reset's last 30 minutes/);
+	assert.equal((await go("resets", "reject", one)).code, 0);
+	assert.equal((await lane()).detail, `reset request ${one} was rejected`);
+	assert.equal(JSON.parse((await go("tick", "--json")).out).claimed.length, 1);
+	assert.equal(posts.length, 1);
+	const again = await go("resets", "approve", two);
+	assert.equal(again.code, 1);
+	assert.match(again.err, /is claimed; nothing is sent/);
+	await go("tick", "--json");
+	assert.equal(posts.length, 1);
+	assert.equal((await go("resets", "approve", "nope")).code, 1);
+	assert.equal((await go("resets", "approve")).code, 2);
+	assert.equal((await go("resets", "reject", two, "--nope")).code, 2);
+});

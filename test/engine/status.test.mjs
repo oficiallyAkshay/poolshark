@@ -24,7 +24,7 @@ test("status --json keeps the old shape with every field its readers use, and ho
 	const s = setup();
 	assert.equal(await s.run(["status", "--json"]), EXIT.OK);
 	const st = JSON.parse(s.out.stdout);
-	assert.deepEqual(Object.keys(st), ["credit_source", "credit", "browser_key", "pool", "remote", "active_login", "open_batches", "decisions_today", "recent_jobs", "date_utc", "agent", "last_tick_at", "head", "credit_orgs", "next_run_at", "resets", "warnings"]);
+	assert.deepEqual(Object.keys(st), ["credit_source", "credit", "browser_key", "pool", "remote", "active_login", "open_batches", "decisions_today", "recent_jobs", "date_utc", "agent", "last_tick_at", "head", "credit_orgs", "next_run_at", "resets", "reset_requests", "warnings"]);
 	assert.deepEqual([st.last_tick_at, st.head, st.next_run_at, st.credit_orgs, st.resets, st.warnings], [null, null, null, [], [], ["tick has never run"]]);
 	assert.deepEqual(st.active_login, { number: 2, email: "p…@….com" });
 	assert.deepEqual(st.pool[0], { number: 2, email: "p…@….com", room: true, headroom: 60, resets_at: "2026-11-20", usage_status: "ok" });
