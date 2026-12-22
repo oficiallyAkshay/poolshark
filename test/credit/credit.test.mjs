@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { allocate, computeOrg, creditLeft, grantsFor, keyRows, nextGrantAt, readSpend, tick } from "../../src/credit/index.mjs";
+import { allocate, computeOrg, creditLeft, grantsFor, keyHasBalance, keyRows, nextGrantAt, readAnalyticsSpend, readSpend, tick } from "../../src/credit/index.mjs";
 
 const NOW = Date.parse("2026-12-20T10:00:00Z");
 const DAY = 86_400_000;
@@ -158,4 +158,48 @@ test("tick reads spend once an hour and once just after a grant expires, and wri
 	now = justAfter;
 	const expiredRead = await tick({ ...base, stateDir: dir2, orgs: [{ ...org, grantDay: 12 }] });
 	assert.equal(expiredRead.read, true);
+});
+
+/** An Individual org: the cost report refuses it, the analytics endpoint answers, and the token count gives the balance. */
+function fakeIndividual({ low = false, refreshed = "2026-12-19T14:59:00Z" } = {}) {
+	const calls = [];
+	const res = (status, body) => ({ ok: status < 400, status, json: async () => body });
+	const fetch = async (url, opts) => {
+		const u = new URL(url);
+		calls.push({ path: u.pathname, key: opts.headers["x-api-key"], params: Object.fromEntries(u.searchParams) });
+		if (u.pathname.endsWith("/cost_report")) return res(403, { error: { message: "This is not available for an Individual organization" } });
+		if (u.pathname.endsWith("/count_tokens")) return low ? res(400, { error: { message: "Your credit balance is too low to access the Anthropic API." } }) : res(200, { input_tokens: 8 });
+		const { starting_at, ending_at, page } = Object.fromEntries(u.searchParams);
+		const rows = [["2026-12-13T03:00:00Z", "1000"], ["2026-12-13T09:00:00Z", "500"], ["2026-12-18T01:00:00Z", "250"]].filter(([t]) => ending_at && Date.parse(t) >= Date.parse(starting_at) && Date.parse(t) < Date.parse(ending_at));
+		const data = rows.map(([t, amount]) => ({ starting_at: t, cost: { amount } }));
+		if (data.length > 1 && !page) return res(200, { data: data.slice(0, 1), has_more: true, next_page: "p2", data_refreshed_at: refreshed });
+		return res(200, { data: page ? data.slice(1) : data, has_more: false, data_refreshed_at: refreshed });
+	};
+	return { fetch, calls };
+}
+
+test("an Individual org's spend is read from the analytics endpoint, by day, in spans of 30 days, to its last whole day", async () => {
+	const api = fakeIndividual();
+	const out = await readAnalyticsSpend(api.fetch, "ak", Date.parse("2026-10-12T00:00:00Z"), Date.parse("2026-12-20T00:00:00Z"));
+	assert.deepEqual(out, { buckets: [{ day: "2026-12-13", usd: 15 }, { day: "2026-12-18", usd: 2.5 }], readTo: Date.parse("2026-12-19T00:00:00Z") });
+	for (const c of api.calls.filter((x) => x.params.ending_at)) assert.ok(Date.parse(c.params.ending_at) - Date.parse(c.params.starting_at) <= 30 * DAY);
+});
+
+test("an Individual org gets a figure, with the monthly grant that is due counted in", async () => {
+	const secrets = { ADMIN_A: "admin", KEY_A1: "job" };
+	const api = fakeIndividual();
+	const { orgs: [row], warnings } = await creditLeft({ orgs: [org], readSecret: (n) => secrets[n], fetch: api.fetch, now: () => NOW });
+	assert.deepEqual([row.state, row.spend_usd, row.left_usd, row.spend_read_to], ["ok", 17.5, 197.5, "2026-12-19"]);
+	assert.deepEqual(warnings, []);
+	assert.equal(api.calls.find((c) => c.path.endsWith("/count_tokens")).key, "job", "the balance check uses the job key, never the admin key");
+});
+
+test("a key refused for a low balance shows 0; a working key with no credit counted is not known, never 0", async () => {
+	const readSecret = () => "k";
+	const low = await creditLeft({ orgs: [org], readSecret, fetch: fakeIndividual({ low: true }).fetch, now: () => NOW });
+	assert.deepEqual([low.orgs[0].state, low.orgs[0].left_usd], ["spent", 0]);
+	const works = await creditLeft({ orgs: [{ ...org, planUsd: 0 }], readSecret, fetch: fakeIndividual().fetch, now: () => NOW });
+	assert.deepEqual([works.orgs[0].state, works.orgs[0].left_usd], ["not known", null]);
+	assert.deepEqual(works.warnings.map((w) => w.kind), ["credit-not-read"]);
+	assert.equal(await keyHasBalance(async () => { throw new Error("offline"); }, "k"), null);
 });

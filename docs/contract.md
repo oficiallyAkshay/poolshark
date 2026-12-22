@@ -166,7 +166,7 @@ One JSON file. Path: `--config <file>` (any command), else the environment value
 | `agent` | `{not_covered_since, spent_today_usd, self_tested_claude}` |
 | `rows` | optional: the contents of `<stateDir>/status-rows.json`, passed through |
 | `next_run_at`, `head`, `last_tick_at` | `head` is the tick time (same as `last_tick_at`); `next_run_at` is the soonest `next_grant_at` of `credit_orgs`, or null; `last_tick_at` older than 1 hour adds the warning `tick has not run since <time>`, and no tick yet adds `tick has never run` |
-| `credit_orgs` | array, one per org, section 4.3; an org in state `not read` or `spend not read` adds the warning `credit not read: <org>` (`tick` gives it as a `credit-not-read` warning) |
+| `credit_orgs` | array, one per org, section 4.3; an org in state `not read`, `spend not read` or `not known` adds the warning `credit not read: <org>` (`tick` gives it as a `credit-not-read` warning) |
 | `resets` | array of `{account, grant, kind, ends_at, usable}` |
 | `warnings` | array of strings; empty when none |
 
@@ -177,9 +177,9 @@ One JSON file. Path: `--config <file>` (any command), else the environment value
 
 Per org: `{org, plan_usd, grant_day, next_grant_at, grants:[{at, expires_at, usd}], spend_usd, left_usd, spend_read_to (a whole UTC day), keys:[names], shared_with, state, warning}`.
 
-- C-CRD-1. The source is the Admin API: spend per org from the cost report in whole UTC days (the day is stated); grants from config (`planUsd` and `grantDay`). No Console browser session and no sign-in, ever.
+- C-CRD-1. The source is the Admin API: spend per org in whole UTC days (the day is stated), from the cost report, or from the analytics cost endpoint where the cost report refuses the org (an Individual org); grants from config (`planUsd` and `grantDay`). No Console browser session and no sign-in, ever.
 - C-CRD-2. Credit left = the grants the org holds minus the spend since each grant, the grant that expires first used first. A grant is added on its grant day and expires 33 days later; the next grant day is the expiry minus 3 days. Each reading checks it and replaces a mismatch.
-- C-CRD-3. `state` is one of `ok`, `spend not read` (an Individual org: the fix is to convert it to a team org), `not read` (key listed, org not yet read), `paused by limit` (the key refused with "specified API usage limits"; kept apart from `spent`).
+- C-CRD-3. `state` is one of `ok`, `spend not read` (an Individual org that neither spend source reads), `not known` (the key works but no credit is counted: `left_usd` is null, never 0), `spent` (no credit left, or the key is refused for a low balance), `not read` (key listed, org not yet read), `paused by limit` (the key refused with "specified API usage limits"; kept apart from `spent`).
 - C-CRD-4. One figure per org: a second key in the same org shows `shared_with` the first, never 0.
 - C-CRD-5. Output names what poolshark cannot see: credit bought or granted outside the plan, a first grant shorter than 33 days, a changed grant pattern.
 - C-CRD-6. Expiry warning: a grant or reset that will expire with value left is reported with the dollars at stake. A `paused by limit` warning appears when the credit that expires before the limit resets is more than the limit allows.

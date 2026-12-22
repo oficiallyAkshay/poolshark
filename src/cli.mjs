@@ -222,7 +222,7 @@ export async function run(proc = process, deps = {}) {
 			const result = { at: new Date(now()).toISOString(), claimed: [], warnings: [], readings: [] };
 			if (creditSource?.orgs?.length) {
 				const values = new Map();
-				for (const o of creditSource.orgs) values.set(o.adminKey, await secrets.get(o.adminKey));
+				for (const o of creditSource.orgs) for (const n of [o.adminKey, o.keys?.[0]]) if (n) values.set(n, await secrets.get(n).catch(() => null));
 				const c = await creditTick({ stateDir, now, settings: creditSource.settings, orgs: creditSource.orgs, readSecret: (n) => values.get(n), fetch: fetchFn, refusals: readRefusals(stateDir) });
 				result.readings = c.readings;
 				result.warnings.push(...c.warnings);
