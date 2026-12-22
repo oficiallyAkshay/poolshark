@@ -83,13 +83,11 @@ export function evaluate({ weekly, grants }, now) {
 }
 
 /**
- * Rule 2 is due when the reset's end, or the account's own weekly reset if that comes first, is no more than two ticks away:
- * one late or missed tick still leaves a check before the reset is lost.
+ * Rule 2 is due when the reset's own end is no more than two ticks away: one late or missed tick still leaves a check before
+ * the reset is lost. The account's own weekly reset does not count: the reset stays valid after it.
  */
-export function rule2Due(row, grant, now, tickMs = TICK_MS) {
-	const weeklyAt = Date.parse(row.weekly?.resetsAt ?? "");
-	const last = Math.min(endOf(grant), Number.isFinite(weeklyAt) && weeklyAt > now ? weeklyAt : Infinity);
-	return last - now <= 2 * tickMs;
+export function rule2Due(grant, now, tickMs = TICK_MS) {
+	return endOf(grant) - now <= 2 * tickMs;
 }
 
 /** Rule 1 for the pool: among the rows whose rule 1 holds, the account whose weekly reset is furthest away. Null when none. */
@@ -326,7 +324,7 @@ export async function tick(ctx, accounts, { dryRun = false } = {}) {
 			q = made.request;
 			if (made.created) requested.push(q.id);
 		}
-		if (!rule2Due(r, r.rule2, now, ctx.tickMs ?? TICK_MS)) {
+		if (!rule2Due(r.rule2, now, ctx.tickMs ?? TICK_MS)) {
 			warnings.push({ kind: "reset-expiry", detail: `#${r.number}: reset ${r.rule2.id} ends in ${span(endOf(r.rule2) - now)}; it is claimed when it ends within two ticks${q ? `; request ${q.id} ${stateWords(q)}` : ""}` });
 			continue;
 		}
