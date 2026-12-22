@@ -14,6 +14,7 @@ poolshark takes the place of an earlier private router. This list names every du
 | `keys [--json]` | Has it |
 | `status [--json] [--pool-only]` | Has it |
 | `self-test [--agent] [--role]` | Has it |
+| `doctor [--json] [--repo <name>]`: the no-lane checks without a job; each no-lane run names its reason code | Added here (C-EXIT-6) |
 | `collect <id>` for a batch, an intent or a detached job | Has it |
 | `wait <job-id>`, `cancel <job-id>` | Has it (client); the service routes are added here |
 | Exit codes 0, 1, 2, 3, 4, 5 and 10; exit 5 kept 24 hours by the request hash | Has it |

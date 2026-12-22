@@ -110,8 +110,14 @@ export async function gatherPlan(job, d, { dropSpent = false } = {}) {
 	let remoteBlock = remote ? remoteBlockReason(job) : null;
 	if (remote && !remoteBlock && localOnly(d.config, job.caller)) remoteBlock = `caller ${job.caller} runs only on this machine`;
 	// Ready, not only reachable: a draining service takes no job.
-	if (remote && !remoteBlock && !job.creditOnly && (await serviceHealth(d.config.remote.url, d.fetch)).draining) remoteBlock = "the job service is restarting";
-	return { ...planLanes({ config: d.config, job, keys, batchKeys, agentKeys, agentState: agentReady, poolList, remote, remoteBlock, resetReady: Boolean(d.lanes?.reset) }), poolList };
+	let remoteCode = null;
+	if (remote && !remoteBlock && !job.creditOnly && (await serviceHealth(d.config.remote.url, d.fetch)).draining) {
+		remoteBlock = "the job service is restarting";
+		remoteCode = "draining";
+	}
+	// A repository job with no job service to reach has no lane at all: no account is at fault.
+	if (job.repo && !remote) remoteCode = "unreachable";
+	return { ...planLanes({ config: d.config, job, keys, batchKeys, agentKeys, agentState: agentReady, poolList, remote, remoteBlock, resetReady: Boolean(d.lanes?.reset) }), poolList, remoteCode };
 }
 
 /** How many of the newest pool jobs the per-job use is the mean of. */
@@ -199,7 +205,8 @@ export function buildRecord({ job, model, final, attempts, startedMs, nowMs, exi
 /**
  * Run one job. `d` holds every edge: config, keyWalk, fetch, exec, env, now, sleep, marker, readPoolList, signal,
  * events, lanes (overrides for tests), agentState.
- * @returns {Promise<{ exitCode, record, result, reason, intentId }>}
+ * @returns {Promise<{ exitCode, record, result, reason, reasonCode, intentId }>}
+ * `reasonCode` (one of NO_LANE_REASONS) is set on exit 3, and on a job the service refused for a repository it does not hold.
  */
 /**
  * The model a job runs: its own `--model`, else the config's default for a mechanical job and for a board session's job (`--caller run:<id>`).
@@ -213,7 +220,7 @@ export async function runJob(job, d) {
 	const startedMs = now();
 	const model = jobModel(job, config);
 	const hash = requestHash({ ...job, model });
-	const finish = async ({ final = null, attempts = [], exitCode, reason = null, result = null, settled = false, warning }) => {
+	const finish = async ({ final = null, attempts = [], exitCode, reason = null, reasonCode = null, result = null, settled = false, warning }) => {
 		// Line 1 of a failed run that a SIGTERM reached: it names the signal and its time, and claims no sender. On the
 		// refused path (stopped before any send) it comes before the words already there.
 		if (exitCode !== EXIT.OK && exitCode !== EXIT.PENDING && d.signal?.aborted) {
@@ -225,11 +232,13 @@ export async function runJob(job, d) {
 		if (settled) await markSettled(config, hash, now(), reason);
 		// The run line also holds the job's permission mode (the program's default when it names none); the --json record keeps its fields.
 		await appendRun(config, { ...record, permission_mode: job.permissionMode ?? DEFAULT_MODE }, now());
-		return { exitCode, record, result, reason, intentId: record.intent_id, ...(warning ? { warning } : {}) };
+		return { exitCode, record, result, reason, reasonCode, intentId: record.intent_id, ...(warning ? { warning } : {}) };
 	};
 	const prior = await settledRecently(config, hash, startedMs);
 	if (prior) return finish({ exitCode: EXIT.SETTLED, reason: `an identical request settled at ${new Date(prior.at).toISOString()}` });
-	const { steps, skipped, poolList } = await gatherPlan(job, d);
+	const { steps, skipped, poolList, remoteCode } = await gatherPlan(job, d);
+	// Why the job service took no job, when it is the cause: it names the reason of a run that ends with no lane.
+	let serviceCode = remoteCode;
 	const event = (fields) => (d.events ?? appendEvent)(config.eventsDir, { caller: job.caller, ...fields }, now());
 	const lanes = { credit: runCreditStep, batch: runBatchStep, agent: runAgent, pool: runPoolStep, remote: runRemote, ...d.lanes };
 	const jobFull = { ...job, model, maxTokens: job.maxTokens ?? DEFAULT_MAX_TOKENS };
@@ -249,6 +258,7 @@ export async function runJob(job, d) {
 		}
 		const stepStartedMs = now();
 		let verdict = await lane({ step, job: jobFull, d, event });
+		if (step.lane === "remote" && verdict.code) serviceCode = verdict.code;
 		if (step.lane === "pool" && verdict.outcome === "ok" && !job.noTools) await recordPoolUse({ d, before: poolList, account: step.account, startedMs: stepStartedMs });
 		// A reply the caller cannot use: the pool asks once more, then the next lane gets the job. A key lane's reply was billed,
 		// so it is recorded as billed with its cause, never as refused, and the run ends as a rejected reply if no later lane answers.
@@ -284,7 +294,7 @@ export async function runJob(job, d) {
 		// A pool failure, or a job the service rejected, ends the run.
 		if ((step.lane === "pool" || step.lane === "remote") && verdict.outcome === "error") {
 			if (mayBeBilled) return finish({ final, attempts, exitCode: EXIT.SETTLED, reason: `${mayBeBilled.verdict.detail}; then ${verdict.detail}`, settled: true });
-			return finish({ final, attempts, exitCode: EXIT.FAILED, reason: verdict.detail });
+			return finish({ final, attempts, exitCode: EXIT.FAILED, reason: verdict.detail, reasonCode: verdict.code === "repo-not-listed" ? verdict.code : null });
 		}
 	}
 	if (mayBeBilled) return finish({ final: mayBeBilled, attempts, exitCode: EXIT.SETTLED, reason: mayBeBilled.verdict.detail, settled: true });
@@ -292,7 +302,7 @@ export async function runJob(job, d) {
 	if (rejected) return finish({ final: rejected, attempts, exitCode: EXIT.FAILED, reason: why });
 	if (d.signal?.aborted) return finish({ attempts, exitCode: EXIT.REFUSED, reason: `stopped before any billable send${why ? `; ${why}` : ""}` });
 	if (job.creditOnly) return finish({ attempts, exitCode: EXIT.FAILED, reason: why || "the credit could not serve this job" });
-	return finish({ attempts, exitCode: EXIT.NO_LANE, reason: why || "no lane available" });
+	return finish({ attempts, exitCode: EXIT.NO_LANE, reason: why || "no lane available", reasonCode: serviceCode ?? "accounts-full" });
 }
 
 /** The lanes that spend a credit key; each of their steps is published while it runs. */

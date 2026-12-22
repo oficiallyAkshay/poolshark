@@ -106,17 +106,24 @@ const headers = (remote, json = false) => ({ authorization: `Bearer ${remote.tok
 const requestSignal = (d) => (d.signal ? AbortSignal.any([d.signal, AbortSignal.timeout(POLL_TIMEOUT_MS)]) : AbortSignal.timeout(POLL_TIMEOUT_MS));
 const short = (e) => String(e?.cause?.code ?? e?.code ?? e?.name ?? "network error");
 
-/** A service answer (a /run reply, or a finished job's stored one) as a lane verdict. */
+/** True for the service's refusal of a repository it does not hold (an older service names it only in its words). */
+const repoNotListed = (status, json) => status === 422 && (json?.code === "repo-not-listed" || /^repo must be one of /.test(String(json?.error ?? "")));
+
+/**
+ * A service answer (a /run reply, or a finished job's stored one) as a lane verdict. A verdict that leaves the job with no
+ * lane there carries `code`, one of NO_LANE_REASONS.
+ */
 export function remoteVerdict(status, json) {
 	const said = typeof json?.error === "string" ? `: ${json.error.slice(0, 200)}` : "";
-	if (status === 426) return { outcome: "unavailable", detail: OUTDATED };
-	if (status === 401) return { outcome: "unavailable", detail: "the job service refused the token" };
-	if (status === 429) return { outcome: "unavailable", detail: "the job service is at capacity" };
+	if (status === 426) return { outcome: "unavailable", code: "unreachable", detail: OUTDATED };
+	if (status === 401) return { outcome: "unavailable", code: "no-token", detail: "the job service refused the token" };
+	if (status === 429) return { outcome: "unavailable", code: "accounts-full", detail: "the job service is at capacity" };
+	if (repoNotListed(status, json)) return { outcome: "error", code: "repo-not-listed", detail: `the job service rejected the job${said}` };
 	if ([400, 408, 413, 422].includes(status)) return { outcome: "error", detail: `the job service rejected the job${said}` };
-	if (status !== 200 || json === null || typeof json !== "object") return { outcome: "unavailable", detail: `the job service answered ${status}${said}` };
+	if (status !== 200 || json === null || typeof json !== "object") return { outcome: "unavailable", code: "unreachable", detail: `the job service answered ${status}${said}` };
 	const common = { account: json.account ?? null, jobId: json.jobId ?? null, usage: {} };
 	if (json.exitCode === 0) return { outcome: "ok", text: typeof json.result === "string" ? json.result : "", ...common };
-	if (json.exitCode === 3) return { outcome: "unavailable", detail: `the job service has no lane with room${json.reason ? ` (${String(json.reason).slice(0, 200)})` : ""}`, ...common };
+	if (json.exitCode === 3) return { outcome: "unavailable", code: "accounts-full", detail: `the job service has no lane with room${json.reason ? ` (${String(json.reason).slice(0, 200)})` : ""}`, ...common };
 	return { outcome: "error", detail: json.reason ? String(json.reason).slice(0, 300) : `the job failed on the service (exit ${json.exitCode})`, ...common };
 }
 
@@ -191,7 +198,7 @@ function abortableSleep(signal) {
  */
 export async function runRemote({ job, d }) {
 	const remote = await remoteFor(d);
-	if (!remote) return { outcome: "unavailable", detail: "the job service token could not be read" };
+	if (!remote) return { outcome: "unavailable", code: "no-token", detail: "the job service token could not be read" };
 	const sleep = d.sleep ?? abortableSleep(d.signal);
 	// The service took no job yet, so a stop during a wait sends nothing more.
 	const notSent = { outcome: "unavailable", detail: "stopped before the job was sent again" };
@@ -205,7 +212,7 @@ export async function runRemote({ job, d }) {
 			const res = await d.fetch(`${remote.url}/run`, { method: "POST", headers: headers(remote, true), body: JSON.stringify(body), signal: requestSignal(d) });
 			return { res, json: await res.json().catch(() => null) };
 		} catch (e) {
-			if (preSocketError(e)) return { early: { outcome: "unavailable", detail: `the job service is unreachable (${short(e)})` }, refused: short(e) === "ECONNREFUSED" };
+			if (preSocketError(e)) return { early: { outcome: "unavailable", code: "unreachable", detail: `the job service is unreachable (${short(e)})` }, refused: short(e) === "ECONNREFUSED" };
 			return { early: { outcome: "unknown", settled: true, jobId, detail: `no answer from the job service after the request left (${short(e)}); the job may be running there: read it with ${d.config.name} collect ${jobId}` } };
 		}
 	};
@@ -218,12 +225,12 @@ export async function runRemote({ job, d }) {
 	if (early) return early;
 	if (res.status === 503 && json?.draining === true) {
 		const waitS = Number.parseInt(res.headers.get("retry-after") ?? "", 10);
-		if (!(waitS >= 1 && waitS <= DRAIN_MAX_WAIT_S)) return { outcome: "unavailable", detail: "the job service is restarting" };
+		if (!(waitS >= 1 && waitS <= DRAIN_MAX_WAIT_S)) return { outcome: "unavailable", code: "draining", detail: "the job service is restarting" };
 		await sleep(waitS * 1000);
 		if (d.signal?.aborted) return notSent;
 		({ early, res, json } = await post());
 		if (early) return early;
-		if (res.status === 503) return { outcome: "unavailable", detail: "the job service is still restarting" };
+		if (res.status === 503) return { outcome: "unavailable", code: "draining", detail: "the job service is still restarting" };
 	}
 	for (let retry = 1; res.status === 429 && retry <= CAPACITY_RETRIES; retry++) {
 		await sleep(Math.min(Math.max(Number.parseInt(res.headers.get("retry-after") ?? "", 10) || 30, 1), 60) * 1000);
