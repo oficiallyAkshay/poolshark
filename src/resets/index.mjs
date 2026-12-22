@@ -77,11 +77,14 @@ export function evaluate({ weekly, grants }, now) {
 	return { rule1, rule2, hold };
 }
 
-/** Rule 2 is due when the reset's end, or the account's own weekly reset if that comes first, is no more than one tick away. */
+/**
+ * Rule 2 is due when the reset's end, or the account's own weekly reset if that comes first, is no more than two ticks away:
+ * one late or missed tick still leaves a check before the reset is lost.
+ */
 export function rule2Due(row, grant, now, tickMs = TICK_MS) {
 	const weeklyAt = Date.parse(row.weekly?.resetsAt ?? "");
 	const last = Math.min(endOf(grant), Number.isFinite(weeklyAt) && weeklyAt > now ? weeklyAt : Infinity);
-	return last - now <= tickMs;
+	return last - now <= 2 * tickMs;
 }
 
 /** Rule 1 for the pool: among the rows whose rule 1 holds, the account whose weekly reset is furthest away. Null when none. */
