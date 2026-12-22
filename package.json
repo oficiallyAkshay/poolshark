@@ -22,7 +22,8 @@
     "README.md"
   ],
   "scripts": {
-    "test": "node --test \"test/**/*.test.mjs\""
+    "test": "node --test \"test/**/*.test.mjs\"",
+    "acceptance:resets": "node --test test/acceptance/resets.test.mjs"
   },
   "engines": {
     "node": ">=22"
