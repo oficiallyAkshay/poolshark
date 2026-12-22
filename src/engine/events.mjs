@@ -33,7 +33,7 @@ export function alarmOutcome({ outcome, status, caller }) {
 }
 
 /** A checked event record, or a thrown TypeError naming the bad field. */
-export function makeEvent({ caller, lane, outcome, status = null, key = null, tokens = null, costUsd = null, detail = null }, nowMs) {
+export function makeEvent({ caller, lane, outcome, status = null, key = null, keySource = null, tokens = null, costUsd = null, detail = null }, nowMs) {
 	if (!EVENT_LANES.includes(lane)) throw new TypeError(`event lane ${lane} is not one of ${EVENT_LANES.join(", ")}`);
 	if (!EVENT_OUTCOMES.includes(outcome)) throw new TypeError(`event outcome ${outcome} is not known`);
 	const who = typeof caller === "string" && CALLER_RE.test(caller) ? caller : "unknown";
@@ -46,6 +46,7 @@ export function makeEvent({ caller, lane, outcome, status = null, key = null, to
 		result: outcome,
 		status: Number.isInteger(status) ? status : null,
 		key: typeof key === "string" ? key : null,
+		key_source: typeof keySource === "string" ? keySource : null,
 		input_tokens: tokens?.input_tokens ?? null,
 		output_tokens: tokens?.output_tokens ?? null,
 		reported_cost_usd: typeof costUsd === "number" ? costUsd : null,
