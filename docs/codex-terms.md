@@ -13,7 +13,7 @@ Checked on 2026-12-22, for one person who runs their own Codex logins with pools
 
 ## What poolshark does with a Codex login
 
-- It starts the official `codex` program with `codex exec`, the documented non-interactive mode. It sends no request to OpenAI itself and sets no User-Agent.
+- It starts the official `codex` program with `codex exec`, the documented non-interactive mode. For a job on a Codex login it sends no request to OpenAI itself and sets no User-Agent. (A job that asks for an OpenAI API key is another path: the key is the user's own paid key, used as the API documents; `docs/contract.md`, C-OAI-1 to C-OAI-6.)
 - It serves one person. It never proxies a login for another person and never moves a login to another machine.
 - It never reads, copies or refreshes a login's `auth.json`. It only checks that the file is there. You sign in with `codex login` yourself.
 - It removes `OPENAI_API_KEY` and `CODEX_API_KEY` from the job's environment, so a job is paid by the login it was given.
