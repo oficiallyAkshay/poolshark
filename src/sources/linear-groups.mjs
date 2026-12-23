@@ -5,6 +5,8 @@
  * The file is looked at most once a minute and read again only when its mtime changed, so an edit is live within a
  * minute with no deploy and no restart. A missing or invalid file means `fallback` (the same shape), else no groups.
  * An app in a worker group never serves a page: it is removed from every group that is not a worker group.
+ * A group named in "write" holds apps that can write (a GitHub App that merges): it is never the default, so a lend with no
+ * group name never returns it, and `lend` asks the caller to name the repositories (lend.mjs).
  * Names only, never a value. Nothing here throws.
  */
 import nodeFs from "node:fs";
@@ -31,12 +33,14 @@ export function parseGroups(raw) {
 		if (!Array.isArray(list) || list.length === 0 || !list.every((n) => typeof n === "string" && NAME.test(n.trim()))) return { why: `the group ${k} is not a non-empty list of app names` };
 		groups[k] = [...new Set(list.map((n) => n.trim().toUpperCase()))];
 	}
-	const def = typeof j.default === "string" && groups[j.default] ? j.default : Object.keys(groups)[0];
+	const write = Array.isArray(j.write) ? j.write.filter((k) => typeof k === "string" && groups[k]) : [];
+	const readable = Object.keys(groups).filter((k) => !write.includes(k));
+	const def = typeof j.default === "string" && readable.includes(j.default) ? j.default : (readable[0] ?? "");
 	const wg = Array.isArray(j.workerGroups) ? j.workerGroups.filter((k) => typeof k === "string" && groups[k]) : [];
-	return { groups, default: def, workerGroups: wg, by: text(j.by), reason: text(j.reason), at: text(j.at) };
+	return { groups, default: def, workerGroups: wg, write, by: text(j.by), reason: text(j.reason), at: text(j.at) };
 }
 
-const EMPTY = { groups: {}, default: "", workerGroups: [], by: "", reason: "", at: "" };
+const EMPTY = { groups: {}, default: "", workerGroups: [], write: [], by: "", reason: "", at: "" };
 
 export function createLinearGroups({ file, fallback = EMPTY, log = () => {}, fs = nodeFs, now = () => Date.now() } = {}) {
 	let checkedAt = -Infinity;
@@ -96,6 +100,8 @@ export function createLinearGroups({ file, fallback = EMPTY, log = () => {}, fs 
 		read,
 		/** The group to lend from when none is named. */
 		defaultGroup: () => read().default,
+		/** Is this group marked write in the group file? */
+		isWrite: (name) => Boolean(name) && (read().write ?? []).includes(name),
 		/** The app names of a group, in config order; null for an unknown group. Worker apps are left out of a non-worker group. */
 		apps(column) {
 			const s = read();
