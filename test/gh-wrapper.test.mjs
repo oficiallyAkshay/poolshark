@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { run } from "../src/cli.mjs";
 import { doctorLines } from "../src/engine/doctor.mjs";
-import { findGh, install, isWrapper, remove, wrapperRow, wrapperState } from "../src/gh-wrapper.mjs";
+import { findGh, install, isWrapper, remove, repair, wrapperRow, wrapperScript, wrapperSettings, wrapperState } from "../src/gh-wrapper.mjs";
 
 const FAKE_GH = `#!/bin/sh
 # stands in for the real gh
@@ -142,6 +142,38 @@ test("Homebrew: a gh-real left on a deleted version is a doctor warning, and ins
 	assert.equal(wrapperState(b.bin), "in place");
 	assert.equal(b.call(["--version"]).code, 0);
 	assert.equal(install(b.opts).changed, false);
+});
+
+test("Homebrew: a gh-real pinned to one gh version that still runs is a doctor warning, and repair runs install with the wrapper's own settings", () => {
+	const b = brewBox("1.0");
+	install(b.opts);
+	const text = fs.readFileSync(b.bin, "utf8");
+	// An install made before gh-real followed opt/gh: the link works today, and the next upgrade and cleanup break it.
+	fs.rmSync(b.real);
+	fs.symlinkSync("../Cellar/gh/1.0/bin/gh", b.real);
+	assert.equal(wrapperState(b.bin), "pinned to one gh version");
+	const row = wrapperRow(b.bin);
+	assert.equal(row.warn, true);
+	assert.match(doctorLines({ checks: [row] }), /^warn gh: the gh wrapper at .* works, but .*gh-real is pinned to one gh version \(.*Cellar\/gh\/1\.0\/bin\/gh\), which the next gh upgrade deletes; run `poolshark gh install`/);
+	assert.deepEqual(wrapperSettings(text), { poolshark: b.opts.poolshark, cache: b.opts.cache, group: b.opts.group });
+	const fixed = repair(b.bin);
+	assert.equal(fixed.changed, true);
+	assert.equal(fs.readlinkSync(b.real), b.opt);
+	assert.equal(fs.readFileSync(b.bin, "utf8"), text, "repair keeps the wrapper's poolshark, cache and group");
+	assert.equal(wrapperState(b.bin), "in place");
+	assert.equal(repair(b.bin).changed, false);
+	b.upgrade("1.0", "2.0");
+	assert.equal(b.call(["--version"]).code, 0, "a repaired gh still runs after the upgrade and cleanup");
+	assert.equal(repair(null), null);
+	fs.writeFileSync(b.bin, "#!/bin/sh\n# poolshark: keeps gh-real\nexec gh-real \"$@\"\n", { mode: 0o755 });
+	assert.equal(repair(b.bin), null, "a hand-placed wrapper has no settings to install with");
+	assert.equal(wrapperSettings("#!/bin/sh\n"), null);
+});
+
+test("wrapperSettings reads a poolshark path, cache and group that hold spaces and quotes", () => {
+	const opts = { real: "/x/gh-real", poolshark: ["/a b/it's poolshark", "--config", "/c d/my 'conf'.json"], cache: "/e f/to'ken", group: "github-reads" };
+	const { real, ...rest } = opts;
+	assert.deepEqual(wrapperSettings(wrapperScript(opts)), rest);
 });
 
 test("a gh that is a link outside Homebrew becomes a gh-real link to the absolute path it resolves to; a broken one is refused", () => {
@@ -368,6 +400,47 @@ test("poolshark gh install and gh remove: the command finds gh on PATH, the wrap
 	const named = await cli("gh", "install", "--bin", b.bin, "--group", "github-other");
 	assert.equal(named.code, 0, named.err);
 	assert.ok(fs.readFileSync(b.bin, "utf8").includes("pool lend 'github-other'"));
+});
+
+test("poolshark update and tick run gh install again for a wrapper in place, so a gh-real pinned to one gh version is repaired", async () => {
+	const b = brewBox("1.0");
+	const state = path.join(b.dir, "state");
+	fs.mkdirSync(state);
+	fs.writeFileSync(path.join(state, "linear-pools.json"), JSON.stringify({ groups: { "github-reads": ["READS_APP"] } }));
+	const env = { POOLSHARK_STATE_DIR: state, PATH: path.dirname(b.bin) };
+	const cli = async (...argv) => {
+		const proc = fakeProc(argv, env);
+		const code = await run(proc, { env, updateExec: async () => ({ code: 0, stdout: "[]", stderr: "" }) });
+		return { code, out: proc.out, err: proc.err };
+	};
+	assert.equal((await cli("gh", "install")).code, 0);
+	const pin = () => {
+		fs.rmSync(b.real);
+		fs.symlinkSync("../Cellar/gh/1.0/bin/gh", b.real);
+		assert.equal(wrapperState(b.bin), "pinned to one gh version");
+	};
+	pin();
+	const up = await cli("update", "--json");
+	assert.equal(up.code, 0, up.err);
+	assert.match(JSON.parse(up.out).gh, /^the gh wrapper is in place at /);
+	assert.equal(fs.readlinkSync(b.real), b.opt);
+	assert.equal(JSON.parse((await cli("update", "--json")).out).gh, undefined, "a second update changes nothing");
+	assert.equal(JSON.parse((await cli("update", "--check", "--json")).out).gh, undefined);
+	pin();
+	assert.equal(JSON.parse((await cli("tick", "--dry-run", "--json")).out).gh, undefined, "a dry run changes nothing");
+	assert.equal(wrapperState(b.bin), "pinned to one gh version");
+	const tick = JSON.parse((await cli("tick", "--json")).out);
+	assert.match(tick.gh, /^the gh wrapper is in place at /);
+	assert.equal(wrapperState(b.bin), "in place");
+	pin();
+	assert.match((await cli("update")).out, /\ngh: the gh wrapper is in place at .*\n$/, "plain update names the repair on its own line");
+	fs.rmSync(path.join(b.dir, "opt", "gh"));
+	fs.rmSync(b.real);
+	fs.symlinkSync("../Cellar/gh/0.9/bin/gh", b.real);
+	const broken = JSON.parse((await cli("tick", "--json")).out);
+	const fault = broken.warnings.filter((w) => w.kind === "gh-wrapper-not-repaired");
+	assert.equal(fault.length, 1, "a repair that cannot run is a tick warning, never a failed tick");
+	assert.match(fault[0].detail, /^gh wrapper not repaired: .*bin\/gh is a wrapper but .*gh-real/);
 });
 
 test("poolshark gh: a missing or unknown word, an unknown flag, a group name that is not a GitHub group and a group with no app in the group file exit 2 with the usage line and change nothing", async () => {
