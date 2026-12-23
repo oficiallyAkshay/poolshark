@@ -68,7 +68,7 @@ test("an exclusive writeState creates the file once and throws EEXIST the second
 	}
 });
 
-// The only writes in src outside state-file.mjs: a lock file (written and linked by the lock), an executable hook file, and the executable gh wrapper and the bin folder on PATH that holds it.
+// The only writes in src outside state-file.mjs: a lock file (written and linked by the lock), an executable hook file, the executable gh wrapper and the bin folder on PATH that holds it, and the one marked PATH line in the user's own shell profile (a file of the user, not of the state folder, kept at its usual mode).
 const ALLOWED = [
 	["engine/lock.mjs", "await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });"],
 	["engine/lock.mjs", "await fs.writeFile(tmp, record, { mode: 0o600 });"],
@@ -76,6 +76,8 @@ const ALLOWED = [
 	["service/index.mjs", 'fs.writeFileSync(path.join(hooks, "pre-push"), prePushHook(body.branch), { mode: 0o700 });'],
 	["gh-wrapper.mjs", "fs.mkdirSync(dir, { recursive: true, mode: 0o755 });"],
 	["gh-wrapper.mjs", "fs.writeFileSync(tmp, text, { mode: 0o755 });"],
+	["gh-wrapper.mjs", 'fs.writeFileSync(profile, `${kept}${kept && !kept.endsWith("\\n") ? "\\n" : ""}${pathLine(dir)}\\n`, { mode: 0o644 });'],
+	["gh-wrapper.mjs", 'fs.writeFileSync(profile, kept.join("\\n"));'],
 ];
 const WRITE_RE = /\b(writeFile|writeFileSync|appendFile|appendFileSync|mkdir|mkdirSync|createWriteStream|copyFile|copyFileSync|cp|cpSync)\s*\(/;
 
