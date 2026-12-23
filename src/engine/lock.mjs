@@ -64,6 +64,21 @@ async function readOwner(file) {
 let seq = 0;
 const unique = () => `${process.pid}-${Date.now()}-${++seq}`;
 
+/** Create `name` holding `record` with link(2): true when made, false when the name already exists. */
+async function linkNew(name, record, link) {
+	const tmp = `${name}.${unique()}.tmp`;
+	await fs.writeFile(tmp, record, { mode: 0o600 });
+	try {
+		await link(tmp, name);
+		return true;
+	} catch (e) {
+		if (e?.code !== "EEXIST") throw e;
+		return false;
+	} finally {
+		await fs.unlink(tmp).catch(() => {});
+	}
+}
+
 /**
  * Take the lock at `file`. Waits up to `waitMs` (polling every `pollMs`) and returns a release function, or null when
  * the lock stayed with a live owner. `self` is this process's identity (injected in tests).
@@ -74,20 +89,7 @@ export async function acquireLock(file, { waitMs = 5000, pollMs = 25, self, iden
 	await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
 	const giveUpAt = now() + waitMs;
 	for (;;) {
-		const tmp = `${file}.${unique()}.tmp`;
-		await fs.writeFile(tmp, record, { mode: 0o600 });
-		let held = false;
-		try {
-			await ops.link(tmp, file);
-			held = true;
-		} catch (e) {
-			if (e?.code !== "EEXIST") {
-				await fs.unlink(tmp).catch(() => {});
-				throw e;
-			}
-		}
-		await fs.unlink(tmp).catch(() => {});
-		if (held) return () => releaseLock(file, record);
+		if (await linkNew(file, record, ops.link)) return () => releaseLock(file, record);
 		const seen = await readOwner(file);
 		// Gone between the link and the read: the holder released it; try again at once.
 		if (seen === null) continue;
@@ -107,13 +109,7 @@ export async function acquireLock(file, { waitMs = 5000, pollMs = 25, self, iden
 async function takeOver(file, deadRaw, ops, { me, identifyFn, kill }) {
 	const guard = `${file}.take`;
 	const mine = JSON.stringify({ pid: me.pid, start: me.start, boot: me.boot });
-	const tmp = `${file}.${unique()}.tmp`;
-	await fs.writeFile(tmp, mine, { mode: 0o600 });
-	try {
-		await fs.link(tmp, guard);
-	} catch (e) {
-		await fs.unlink(tmp).catch(() => {});
-		if (e?.code !== "EEXIST") throw e;
+	if (!(await linkNew(guard, mine, fs.link))) {
 		// A taker that died holding the guard must not block the lock for good.
 		const g = await readOwner(guard);
 		if (g && (g.owner === null || !(await ownerAlive(g.owner, { identifyFn, kill })))) {
@@ -121,7 +117,6 @@ async function takeOver(file, deadRaw, ops, { me, identifyFn, kill }) {
 		}
 		return false;
 	}
-	await fs.unlink(tmp).catch(() => {});
 	try {
 		const again = await readOwner(file);
 		if (again === null) return true;
