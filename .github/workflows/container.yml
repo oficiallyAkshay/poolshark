@@ -42,7 +42,7 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' -H 'authorization: Bearer wrong' http://127.0.0.1:8000/repos)" = "401"
       - name: The same job id sent twice is taken once
         run: |
-          body='{"jobId":"container-check-1","kind":"mechanical","prompt":"Say ok"}'
+          body='{"jobId":"0123456789ab","kind":"mechanical","prompt":"Say ok"}'
           post() { curl -s -o /dev/null -w '%{http_code}' -X POST -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d "$body" http://127.0.0.1:8000/run; }
           first=$(post); second=$(post)
           echo "first $first, second $second"
