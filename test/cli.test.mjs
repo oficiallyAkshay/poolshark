@@ -521,7 +521,7 @@ test("C-CMD-3, C-CMD-4: an unknown argument on tick, credit, resets, lend and re
 		[["resets", "claim", "1", "--grant", "g1", "--nope"], /^usage: poolshark resets /m],
 		[["lend", "--nope"], /^usage: poolshark lend /m],
 		[["lend", "col-a", "col-b"], /^usage: poolshark lend /m],
-		[[...report, "--nope"], /^usage: poolshark lend .*\| report /m],
+		[[...report, "--nope"], /^usage: poolshark report /m],
 	];
 	const snapshot = (dir) => fs.readdirSync(dir, { recursive: true }).sort().map((f) => [f, fs.statSync(path.join(dir, f)).isFile() ? fs.readFileSync(path.join(dir, f), "utf8") : "dir"]);
 	for (const [argv, line] of cases) {
@@ -618,4 +618,17 @@ test("ask mode through the command: tick, the reset lane and resets claim send n
 	assert.equal((await go("resets", "approve", "nope")).code, 1);
 	assert.equal((await go("resets", "approve")).code, 2);
 	assert.equal((await go("resets", "reject", two, "--nope")).code, 2);
+});
+
+test("no line of the help or of an unknown-command usage is longer than 80 characters", async () => {
+	const longest = (t) => Math.max(...t.split("\n").map((l) => l.length));
+	const help = fakeProc(["--help"], { POOLSHARK_STATE_DIR: setup() });
+	assert.equal(await run(help, { env: help.env }), 0);
+	assert.ok(longest(help.out) <= 80, `help has a line of ${longest(help.out)} characters`);
+	const bogus = fakeProc(["bogus"], { POOLSHARK_STATE_DIR: setup() });
+	assert.equal(await run(bogus, { env: bogus.env }), 2);
+	assert.ok(longest(bogus.err) <= 80, `unknown command has a line of ${longest(bogus.err)} characters`);
+	const tick = fakeProc(["tick", "--bogus"], { POOLSHARK_STATE_DIR: setup() });
+	await run(tick, { env: tick.env });
+	assert.ok(longest(tick.err) <= 80, `tick usage has a line of ${longest(tick.err)} characters`);
 });
