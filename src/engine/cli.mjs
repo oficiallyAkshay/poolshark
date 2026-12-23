@@ -192,8 +192,13 @@ export function usageLine(config, command) {
 	if (!command || command.startsWith("-")) return null;
 	const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 	const re = new RegExp(`(?:${esc(config.name)}(?: \\[[^\\]]*\\])*|\\|) ${esc(command)}(?: |$)`);
-	const line = helpText(config).split("\n").find((l) => re.test(l));
-	return line ? `usage: ${line.replace(/^(usage:)?\s*/, "")}` : null;
+	const lines = helpText(config).split("\n");
+	const at = lines.findIndex((l) => re.test(l));
+	if (at < 0) return null;
+	// The command's wrapped lines (indented deeper than a command line) belong to it.
+	let end = at + 1;
+	while (end < lines.length && /^ {10,}\S/.test(lines[end])) end++;
+	return [`usage: ${lines[at].replace(/^(usage:)?\s*/, "")}`, ...lines.slice(at + 1, end)].join("\n");
 }
 
 /** The edges the router and status share. */
