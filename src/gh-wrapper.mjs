@@ -2,7 +2,7 @@
  * src/gh-wrapper.mjs: `poolshark gh install | remove`. The wrapper is a small shell script at `<stateDir>/bin/gh`, a folder
  * the user puts ahead of the real gh's folder on PATH; the real gh stays where its package manager put it, and the wrapper
  * runs it by that path. The wrapper sends the REST reads of a repository (`gh api repos/...` with no write flag, `gh run
- * view`, `gh run list`) to a GitHub App token that `poolshark lend <group>` gives, so these reads do not spend the login's
+ * view`, `gh run list`), pull request reads (`gh pr view`, `list`, `checks`, `diff`) and GraphQL queries to a GitHub App token that `poolshark lend <group>` gives, so these reads do not spend the login's
  * hourly budget. Every other call, and a read the lent token is refused, goes to the real gh with the login, unchanged. A
  * rate-limit answer is told to the pool with `poolshark report`. `GH_POOL=off` turns it off.
  *
@@ -37,23 +37,64 @@ pool() { ${poolshark.map(q).join(" ")} "$@"; }
 [ -n "\${GH_TOKEN:-}\${GITHUB_TOKEN:-}\${GH_ENTERPRISE_TOKEN:-}\${GH_HOST:-}" ] && exec "$REAL" "$@"
 [ "\${GH_POOL:-on}" = off ] && exec "$REAL" "$@"
 [ -t 1 ] && exec "$REAL" "$@"
-route=0
+# gh pr update-branch with no --rebase: the REST call of the same action, with the login (the GraphQL write spends the
+# login's GraphQL budget); anything it cannot read, or a refusal, goes to gh.
+ub() {
+  shift 2; repo=""; num=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -R|--repo) [ $# -ge 2 ] || return 1; repo="$2"; shift ;;
+      --repo=*) repo="\${1#--repo=}" ;;
+      -R?*) repo="\${1#-R}" ;;
+      -*) return 1 ;;
+      *) [ -z "$num" ] || return 1; num="$1" ;;
+    esac
+    shift
+  done
+  case "$num" in
+    https://*/*/*/pull/*) u="\${num#https://}"; u="\${u#*/}"; r="\${u%%/pull/*}"; num="\${u##*/pull/}"; num="\${num%%[/?#]*}"; [ -n "$repo" ] || repo="$r" ;;
+  esac
+  case "$num" in ''|*[!0-9]*) return 1 ;; esac
+  [ -n "$repo" ] || repo='{owner}/{repo}'
+  case "$repo" in */*/*|*//*|/*|*/) return 1 ;; esac
+  "$REAL" api -X PUT "repos/$repo/pulls/$num/update-branch" >/dev/null 2>&1
+}
+route=0; checks=0
 case "\${1:-}" in
   run) case "\${2:-}" in view|list) route=1 ;; esac ;;
+  pr)
+    case "\${2:-}" in
+      view|list|checks|diff)
+        route=1; [ "\${2:-}" = checks ] && checks=1
+        # A read that depends on who asks goes with the login.
+        for a in "$@"; do case "$a" in *@me*|*[Vv]iewer*) route=0 ;; esac; done ;;
+      update-branch) ub "$@" && { echo "✓ Pull request $num branch update scheduled" >&2; exit 0; } ;;
+    esac ;;
   api)
-    route=1; path=""; value=0; first=1
+    route=1; path=""; value=0; first=1; bad=0; fld=0; all=""
     for a in "$@"; do
       if [ $first = 1 ]; then first=0; continue; fi
       if [ $value = 1 ]; then value=0; continue; fi
+      all="$all $a"
       case "$a" in
-        -X*|--method*|-f*|-F*|--field*|--raw-field*|--input*|--hostname*) route=0 ;;
+        -X*|--method*|--input*|--hostname*) bad=1 ;;
+        -f*|-F*|--field*|--raw-field*) fld=1 ;;
         -H|--header|-q|--jq|-t|--template|--cache|-p|--preview) value=1 ;;
         -*) ;;
         *) [ -z "$path" ] && path="$a" ;;
       esac
     done
     case "$path" in
-      repos/*|/repos/*) ;;
+      repos/*|/repos/*) if [ $bad = 1 ] || [ $fld = 1 ]; then route=0; fi ;;
+      graphql|/graphql)
+        # A query goes to the lent token; a mutation, a viewer query, a query read from a file and any other call stay with the login.
+        route=0
+        if [ $bad = 0 ]; then
+          case "$all" in
+            *query=@*) ;;
+            *query=*) lc=$(printf '%s' "$all" | tr '[:upper:]' '[:lower:]'); case "$lc" in *mutation*|*viewer*|*@me*) ;; *) route=1 ;; esac ;;
+          esac
+        fi ;;
       *) route=0 ;;
     esac ;;
 esac
@@ -69,8 +110,8 @@ if [ "$exp" -le "$now" ]; then
   umask 077
   if [ -n "$tok" ] && [ -n "$lease" ]; then
     printf '%s %s %s\\n' "$((now + 3000))" "$lease" "$tok" > "$CACHE.$$" && mv -f "$CACHE.$$" "$CACHE"
-    # Tell the pool this App's budget, so the next lend takes the App with the most room.
-    ( b=$(GH_TOKEN="$tok" "$REAL" api rate_limit --jq '.resources.core|"\\(.remaining) \\(.reset)"' 2>/dev/null) && set -- $b && pool report "$lease" --remaining "$1" --reset-at "$2" ) >/dev/null 2>&1 &
+    # Tell the pool this App's budget, the REST one or the GraphQL one, whichever has less room, so the next lend takes the App with the most room.
+    ( b=$(GH_TOKEN="$tok" "$REAL" api rate_limit --jq '.resources|"\\(.core.remaining) \\(.core.reset) \\(.graphql.remaining) \\(.graphql.reset)"' 2>/dev/null) && set -- $b && { [ "$3" -lt "$1" ] 2>/dev/null && set -- "$3" "$4"; pool report "$lease" --remaining "$1" --reset-at "$2"; } ) >/dev/null 2>&1 &
   else
     tok=""; printf '%s none none\\n' "$((now + 60))" > "$CACHE.$$" && mv -f "$CACHE.$$" "$CACHE"
   fi
@@ -80,6 +121,10 @@ fi
 t=$(mktemp -d "\${TMPDIR:-/tmp}/gh-pool.XXXXXX") || exec "$REAL" "$@"
 GH_TOKEN="$tok" "$REAL" "$@" > "$t/o" 2> "$t/e" < /dev/null; rc=$?
 if [ $rc -eq 0 ]; then cat "$t/o"; cat "$t/e" >&2; rm -rf "$t"; exit 0; fi
+# gh pr checks exits 1 when a check failed and 8 when one still runs: that is the answer, not a refusal.
+if [ $checks = 1 ] && { [ $rc -eq 1 ] || [ $rc -eq 8 ]; } && ! grep -qiE 'rate limit|HTTP [0-9]{3}|Could not resolve|not accessible|Not Found|authentication|bad credentials' "$t/e" 2>/dev/null; then
+  cat "$t/o"; cat "$t/e" >&2; rm -rf "$t"; exit $rc
+fi
 if grep -qi 'rate limit' "$t/e" "$t/o" 2>/dev/null; then
   rm -f "$CACHE"
   ( pool report "$lease" --remaining 0 --reset-at "$((now + 1800))" ) >/dev/null 2>&1
