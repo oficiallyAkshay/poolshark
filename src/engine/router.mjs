@@ -19,10 +19,10 @@
  * - A credit, batch or agent step is published to credit-running.json (running.mjs) when it starts and when it ends. The step's
  *   key turn is taken here, once, so the published key is the one the step starts on.
  */
-import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { appendEvent, appendProviderEvent } from "./events.mjs";
+import { sha256 } from "./hash.mjs";
 import { plainValue, spreadKeys } from "./keys.mjs";
 import { runOpenAI } from "../runners/openai.mjs";
 import { createEnvSecrets } from "../secret-adapters/env.mjs";
@@ -61,8 +61,6 @@ export function resultFailure(config, job, verdict) {
 	if (mayWrite) return null;
 	return `the answer field is empty${verdict.wrotePath ? `; the run wrote ${verdict.wrotePath}` : ""}`;
 }
-
-export const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 
 /** The hash that names one request: what a second identical call would send. */
 export function requestHash(job) {
