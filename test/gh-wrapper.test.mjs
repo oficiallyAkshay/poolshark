@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { run } from "../src/cli.mjs";
 import { doctorLines } from "../src/engine/doctor.mjs";
-import { findGh, install, isWrapper, realOf, remove, repair, wrapperRow, wrapperScript, wrapperSettings, wrapperState } from "../src/gh-wrapper.mjs";
+import { findGh, install, isWrapper, loginProfile, realOf, remove, repair, wrapperRow, wrapperScript, wrapperSettings, wrapperState } from "../src/gh-wrapper.mjs";
 
 const FAKE_GH = `#!/bin/sh
 # stands in for the real gh
@@ -545,4 +545,96 @@ test("poolshark gh: a missing or unknown word, an unknown flag, a group name tha
 	const none = fakeProc(["gh", "install"], { ...env, PATH: "" });
 	assert.equal(await run(none, { env: none.env }), 1);
 	assert.match(none.err, /gh failed: no gh found on PATH; name it with --bin/);
+});
+
+/** The PATH a login shell has once it read `profile`, started with `PATH`. */
+const loginPATH = (profile, PATH) => spawnSync("/bin/sh", ["-c", '. "$1"; printf %s "$PATH"', "sh", profile], { encoding: "utf8", env: { PATH } }).stdout;
+
+test("loginProfile names the file each login shell reads: zsh .zprofile (in ZDOTDIR when set), bash the profile it reads first, sh .profile; none for fish or no home", () => {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), "poolshark-home-"));
+	assert.equal(loginProfile({ HOME: home, SHELL: "/bin/zsh" }), path.join(home, ".zprofile"));
+	assert.equal(loginProfile({ HOME: home, SHELL: "/bin/zsh", ZDOTDIR: path.join(home, "z") }), path.join(home, "z", ".zprofile"));
+	assert.equal(loginProfile({ HOME: home, SHELL: "/bin/bash" }), path.join(home, ".profile"));
+	fs.writeFileSync(path.join(home, ".bash_login"), "");
+	assert.equal(loginProfile({ HOME: home, SHELL: "/usr/local/bin/bash" }), path.join(home, ".bash_login"));
+	fs.writeFileSync(path.join(home, ".bash_profile"), "");
+	assert.equal(loginProfile({ HOME: home, SHELL: "/bin/bash" }), path.join(home, ".bash_profile"));
+	assert.equal(loginProfile({ HOME: home, SHELL: "/bin/sh" }), path.join(home, ".profile"));
+	assert.equal(loginProfile({ HOME: home }), path.join(home, ".profile"));
+	assert.equal(loginProfile({ HOME: home, SHELL: "/opt/homebrew/bin/fish" }), null);
+	assert.equal(loginProfile({ SHELL: "/bin/zsh" }), null);
+});
+
+test("install puts the wrapper's folder first on PATH with one marked line at the end of the login profile, after Homebrew's line; remove deletes only that line", () => {
+	const b = box();
+	const profile = path.join(b.dir, "home", ".zprofile");
+	fs.mkdirSync(path.dirname(profile));
+	const before = `# my profile\nexport PATH="${path.dirname(b.bin)}:$PATH"`;
+	fs.writeFileSync(profile, before);
+	const shell = path.join("/usr/bin");
+	const first = install({ ...b.opts, PATH: shell, profile });
+	assert.equal(first.changed, true);
+	assert.match(first.text, /; .*\.zprofile puts .*pool-bin first on PATH for each new login shell$/);
+	assert.doesNotMatch(first.text, /ahead of/, "no hand step is named");
+	const lines = fs.readFileSync(profile, "utf8").split("\n");
+	assert.deepEqual(lines.slice(0, 2), before.split("\n"), "the profile's own lines stay as they were");
+	assert.equal(lines[2], `export PATH='${b.wdir}':"$PATH" # added by poolshark gh install; poolshark gh remove deletes it`);
+	assert.equal(lines.length, 4, "one line, and the file ends with a new line");
+	assert.equal(loginPATH(profile, shell).split(path.delimiter)[0], b.wdir, "a login shell finds the wrapper's folder first, ahead of the real gh's");
+	assert.equal(wrapperState({ PATH: loginPATH(profile, shell), dir: b.wdir }), "in place");
+	const text = fs.readFileSync(profile, "utf8");
+	assert.deepEqual([install({ ...b.opts, PATH: shell, profile }).changed, fs.readFileSync(profile, "utf8")], [false, text], "a second install changes nothing");
+	const gone = remove({ bin: b.bin, dir: b.wdir, cache: b.cache, profile });
+	assert.match(gone.text, /; the PATH line in .*\.zprofile is deleted$/);
+	assert.equal(fs.readFileSync(profile, "utf8"), `${before}\n`, "remove leaves the profile as it was before install, with its last line ended");
+	assert.equal(remove({ bin: b.bin, dir: b.wdir, cache: b.cache, profile }).changed, false, "a second remove changes nothing");
+	// A profile that does not exist yet is made with the one line.
+	const fresh = path.join(b.dir, "home", ".profile");
+	install({ ...b.opts, PATH: shell, profile: fresh });
+	assert.equal(fs.readFileSync(fresh, "utf8"), `export PATH='${b.wdir}':"$PATH" # added by poolshark gh install; poolshark gh remove deletes it\n`);
+});
+
+test("repair moves a wrapper of the earlier layout only when the new one comes first on PATH: with no profile it keeps the old layout, with one it writes the line and moves", () => {
+	const b = box();
+	b.oldLayout();
+	const shell = path.dirname(b.bin);
+	assert.throws(() => repair({ PATH: shell, dir: b.wdir }), /the gh wrapper at .*bin\/gh is kept in the place of gh until .*pool-bin comes first on PATH/);
+	assert.ok(isWrapper(b.bin), "gh still goes through the wrapper of the earlier layout");
+	assert.equal(fs.existsSync(b.wrap), false);
+	const profile = path.join(b.dir, ".zprofile");
+	const moved = repair({ PATH: shell, dir: b.wdir, profile });
+	assert.equal(moved.changed, true);
+	assert.equal(isWrapper(b.bin), false, "the real gh is back at bin/gh");
+	assert.equal(wrapperState({ PATH: loginPATH(profile, shell), dir: b.wdir }), "in place", "a new login shell runs the wrapper in its own folder");
+});
+
+test("poolshark gh install writes the login profile line, every command puts the wrapper first on PATH for what it starts, doctor tells the shell's own PATH, and gh remove deletes the line", async () => {
+	const b = box();
+	const state = path.join(b.dir, "state");
+	const home = path.join(b.dir, "home");
+	fs.mkdirSync(state);
+	fs.mkdirSync(home);
+	fs.writeFileSync(path.join(state, "linear-pools.json"), JSON.stringify({ groups: { "github-reads": ["READS_APP"] } }));
+	const wrapDir = path.join(state, "bin");
+	const shell = { POOLSHARK_STATE_DIR: state, HOME: home, SHELL: "/bin/zsh", PATH: path.dirname(b.bin) };
+	const cli = async (...argv) => {
+		const env = { ...shell };
+		const proc = fakeProc(argv, env);
+		const code = await run(proc, { env });
+		return { code, out: proc.out, err: proc.err, PATH: env.PATH };
+	};
+	const before = await cli("doctor", "--json");
+	assert.equal(before.PATH, shell.PATH, "with no wrapper, PATH is left as it was");
+	const first = await cli("gh", "install");
+	assert.deepEqual([first.code, first.err], [0, ""]);
+	assert.equal(first.out, `the gh wrapper is in place at ${path.join(wrapDir, "gh")}; the real gh is ${b.bin}; ${path.join(home, ".zprofile")} puts ${wrapDir} first on PATH for each new login shell\n`);
+	assert.equal(wrapperState({ PATH: loginPATH(path.join(home, ".zprofile"), shell.PATH), dir: wrapDir }), "in place");
+	const doctor = await cli("doctor", "--json");
+	assert.equal(doctor.PATH, [wrapDir, shell.PATH].join(path.delimiter), "the jobs and ticks this command starts find the wrapper first");
+	assert.match(JSON.parse(doctor.out).checks.find((c) => c.name === "gh").detail, /comes first on PATH; put .* ahead of it on PATH: `poolshark gh install` adds that line to your login shell profile, then open a new shell$/, "doctor tells the PATH of the shell that ran it");
+	assert.equal((await cli("gh", "install")).out, `the gh wrapper is already in place at ${path.join(wrapDir, "gh")}\n`);
+	const gone = await cli("gh", "remove");
+	assert.equal(gone.out, `the gh wrapper is removed; gh is ${b.bin}; the PATH line in ${path.join(home, ".zprofile")} is deleted\n`);
+	assert.equal(fs.readFileSync(path.join(home, ".zprofile"), "utf8"), "");
+	assert.equal((await cli("doctor", "--json")).PATH, shell.PATH);
 });

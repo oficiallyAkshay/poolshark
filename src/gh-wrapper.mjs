@@ -10,7 +10,10 @@
  * beside it as gh-real; with Homebrew that made `brew upgrade gh` and `brew reinstall gh` fail their link step (bin/gh was
  * a file, not Homebrew's link) and leave the new version unlinked, so its completions and man pages were gone.
  * `poolshark gh install` moves such a wrapper: it puts Homebrew's own relative link back at bin/gh and runs `brew link gh`
- * for the rest. Install and remove are safe to run twice.
+ * for the rest, and moves it only once the wrapper's own folder comes first on PATH. Install puts that folder first with one
+ * marked line at the end of the login shell's profile (after the line that puts Homebrew's folder on PATH), and remove deletes
+ * that line; the Pool Shark command puts it first for every job and tick it starts (cli.mjs). Install and remove are safe to
+ * run twice.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -18,6 +21,7 @@ import { spawnSync } from "node:child_process";
 
 export const REAL_NAME = "gh-real";
 const MARK = "# poolshark gh wrapper";
+const LINE_MARK = "# added by poolshark gh install; poolshark gh remove deletes it";
 
 const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
@@ -178,6 +182,50 @@ const ahead = (PATH, dir, bin) => {
 	return at !== -1 && (own === -1 || at < own);
 };
 
+/** `PATH` with `dir` first, and no other copy of it. */
+export const firstOnPath = (dir, PATH = "") => [dir, ...PATH.split(path.delimiter).filter((d) => d && !same(d, dir))].join(path.delimiter);
+
+/**
+ * The profile file a login shell reads, by the user's shell: zsh `.zprofile` (in `ZDOTDIR` when set), bash the first of
+ * `.bash_profile` and `.bash_login` that exists, else `.profile`, as bash reads them; sh, dash and ksh `.profile`. Null with
+ * no home, or for a shell that reads none of these (fish).
+ */
+export function loginProfile({ HOME, SHELL = "", ZDOTDIR } = {}) {
+	if (!HOME) return null;
+	const shell = path.basename(SHELL);
+	if (shell === "zsh") return path.join(ZDOTDIR || HOME, ".zprofile");
+	if (shell === "bash") return [".bash_profile", ".bash_login"].map((f) => path.join(HOME, f)).find(exists) ?? path.join(HOME, ".profile");
+	return ["", "sh", "dash", "ksh"].includes(shell) ? path.join(HOME, ".profile") : null;
+}
+
+const pathLine = (dir) => `export PATH=${q(dir)}:"$PATH" ${LINE_MARK}`;
+const readText = (file) => {
+	try {
+		return fs.readFileSync(file, "utf8");
+	} catch {
+		return null;
+	}
+};
+
+/** Make the line that puts `dir` first on PATH the one marked line of `profile`, at its end; an older marked line is taken out. Returns true when the file changed. */
+function putLine(profile, dir) {
+	const lines = (readText(profile) ?? "").split("\n");
+	if (lines.includes(pathLine(dir))) return false;
+	const kept = lines.filter((l) => !l.endsWith(LINE_MARK)).join("\n");
+	// Written through any link, so a profile kept in a dotfiles folder stays there.
+	fs.writeFileSync(profile, `${kept}${kept && !kept.endsWith("\n") ? "\n" : ""}${pathLine(dir)}\n`, { mode: 0o644 });
+	return true;
+}
+
+/** Delete every marked line from `profile`. Returns true when the file changed. */
+function dropLine(profile) {
+	const lines = (readText(profile) ?? "").split("\n");
+	const kept = lines.filter((l) => !l.endsWith(LINE_MARK));
+	if (kept.length === lines.length) return false;
+	fs.writeFileSync(profile, kept.join("\n"));
+	return true;
+}
+
 /**
  * The wrapper's state, by PATH and its folder `dir`: "in place", "old layout" (a wrapper in the place of gh, with gh-real
  * beside it), "pinned to one gh version" (the wrapper runs <prefix>/Cellar/gh/<version>/bin/gh, which the next gh upgrade
@@ -207,7 +255,7 @@ export function wrapperRow({ PATH = "", dir }) {
 	if (state === "in place") return row(`the gh wrapper is in place at ${wrapper}; the real gh is ${realOf(wrapper)}`);
 	if (state === "old layout") return row(`the gh wrapper at ${first} is in the place of gh, so a gh upgrade cannot link gh; run \`poolshark gh install\` to move it to ${wrapper}`, true);
 	if (state === "pinned to one gh version") return row(`the gh wrapper at ${wrapper} works, but it runs ${realOf(wrapper)}, pinned to one gh version, which the next gh upgrade deletes; run \`poolshark gh install\``, true);
-	if (state === "not first on PATH") return row(`the gh wrapper is at ${wrapper}, but ${first ?? "no gh"} comes first on PATH; put ${dir} ahead of it on PATH`, true);
+	if (state === "not first on PATH") return row(`the gh wrapper is at ${wrapper}, but ${first ?? "no gh"} comes first on PATH; put ${dir} ahead of it on PATH: \`poolshark gh install\` adds that line to your login shell profile, then open a new shell`, true);
 	if (state === "broken: the real gh does not run") return row(`the gh wrapper at ${wrapper} cannot run: the real gh ${realOf(wrapper) ?? "it names"} does not run; run \`poolshark gh install\` to repair it`, true);
 	if (state === "removed by a gh upgrade") return row(`a gh upgrade removed the gh wrapper at ${first}; run \`poolshark gh install\` to put it in ${wrapper}`, true);
 	if (state === "not installed") return row(`the gh wrapper is not installed; gh is ${first}`);
@@ -241,23 +289,32 @@ function putBack(bin, run) {
 const runBrew = (file, args) => spawnSync(file, args, { encoding: "utf8", env: { ...process.env, HOMEBREW_NO_AUTO_UPDATE: "1" } });
 
 /**
- * Put the wrapper at `<dir>/gh`, running the real gh `bin`. A wrapper of the earlier layout at `bin` is moved: the real gh is
- * put back at `bin` first (`putBack`). A gh-real of the earlier layout left beside a gh that a package manager wrote again is
- * deleted. A wrapper already in `dir` is rewritten only when its text differs. `PATH` adds a hint when `dir` is not ahead of
- * the real gh's folder. Returns { changed, text }. Throws an Error with a plain message.
+ * Put the wrapper at `<dir>/gh`, running the real gh `bin`. `profile` (the login shell's, `loginProfile`) gets the marked line
+ * that puts `dir` first on PATH, once. A wrapper of the earlier layout at `bin` is moved: the real gh is put back at `bin` first
+ * (`putBack`); with no profile and `dir` not ahead on `PATH` it is kept, so gh does not lose its wrapper. A gh-real of the
+ * earlier layout left beside a gh that a package manager wrote again is deleted. A wrapper already in `dir` is rewritten only
+ * when its text differs. `PATH` adds a hint when `dir` is not ahead of the real gh's folder and no profile puts it there.
+ * Returns { changed, text }. Throws an Error with a plain message.
  */
-export function install({ bin, dir, PATH, poolshark, cache, group, run = runBrew }) {
+export function install({ bin, dir, PATH, profile = null, poolshark, cache, group, run = runBrew }) {
 	if (!bin) throw new Error("no gh found on PATH; name it with --bin <path of gh>");
 	const wrapper = path.join(dir, "gh");
+	const first = PATH === undefined || ahead(PATH, dir, bin);
+	if (inPlace(bin) && !profile && !first) throw new Error(`the gh wrapper at ${bin} is kept in the place of gh until ${dir} comes first on PATH; add export PATH="${dir}:$PATH" to your shell profile and run \`poolshark gh install\` again`);
+	// The line is written before an earlier-layout wrapper moves, and after the checks that refuse a gh that does not run.
+	const line = () => (profile && putLine(profile, dir) ? `; ${profile} puts ${dir} first on PATH for each new login shell` : "");
 	let changed = false;
 	let note = "";
 	if (inPlace(bin)) {
-		note = putBack(bin, run);
+		note = line();
+		note += putBack(bin, run);
 		changed = true;
 	} else if (isWrapper(bin)) throw new Error(`${bin} is a gh wrapper, not the real gh; name the real gh with --bin <path of gh>`);
 	else if (exists(path.join(path.dirname(bin), REAL_NAME)) && runs(bin)) fs.rmSync(path.join(path.dirname(bin), REAL_NAME));
 	if (!exists(bin)) throw new Error(`${bin} does not exist`);
 	if (!runs(bin)) throw new Error(`${bin} does not run; name the real gh with --bin <path of gh>`);
+	if (!changed) note = line();
+	if (note) changed = true;
 	const text = wrapperScript({ real: bin, poolshark, cache, group });
 	let old = null;
 	try {
@@ -271,7 +328,7 @@ export function install({ bin, dir, PATH, poolshark, cache, group, run = runBrew
 		fs.renameSync(tmp, wrapper);
 		changed = true;
 	}
-	const hint = PATH === undefined || ahead(PATH, dir, bin) ? "" : `; put ${dir} ahead of ${path.dirname(bin)} on PATH, for example with export PATH="${dir}:$PATH" in your shell profile`;
+	const hint = first || profile ? "" : `; put ${dir} ahead of ${path.dirname(bin)} on PATH, for example with export PATH="${dir}:$PATH" in your shell profile`;
 	if (!changed) return { changed, text: `the gh wrapper is already in place at ${wrapper}${hint}` };
 	return { changed, text: `the gh wrapper is in place at ${wrapper}; the real gh is ${bin}${note}${hint}` };
 }
@@ -293,7 +350,7 @@ export function wrapperSettings(text) {
  * the first gh on PATH past `dir`. Returns the `install` result, or null when no wrapper this version can read is in place.
  * Throws as `install` does.
  */
-export function repair({ PATH = "", dir, run = runBrew }) {
+export function repair({ PATH = "", dir, profile = null, run = runBrew }) {
 	const found = findGh(PATH, dir);
 	const wrapper = path.join(dir, "gh");
 	const source = inPlace(found) ? found : isWrapper(wrapper) ? wrapper : null;
@@ -304,16 +361,16 @@ export function repair({ PATH = "", dir, run = runBrew }) {
 		const real = realOf(wrapper);
 		bin = real && runs(real) && !pinnedTo(real) ? real : (found ?? pinnedTo(real));
 	}
-	return install({ bin, dir, PATH, ...settings, run });
+	return install({ bin, dir, PATH, profile, ...settings, run });
 }
 
-/** Delete the wrapper at `<dir>/gh` and the kept token; a wrapper of the earlier layout at `bin` gives the real gh back to `bin`. Returns { changed, text }. Throws when that wrapper is there but gh-real is not. */
-export function remove({ bin, dir, cache, run = runBrew }) {
+/** Delete the wrapper at `<dir>/gh`, the kept token and the marked PATH line of `profile`; a wrapper of the earlier layout at `bin` gives the real gh back to `bin`. Returns { changed, text }. Throws when that wrapper is there but gh-real is not. */
+export function remove({ bin, dir, cache, profile = null, run = runBrew }) {
 	const wrapper = path.join(dir, "gh");
-	let changed = false;
-	let note = "";
+	let changed = Boolean(profile) && dropLine(profile);
+	let note = changed ? `; the PATH line in ${profile} is deleted` : "";
 	if (bin && isWrapper(bin) && !same(bin, wrapper)) {
-		note = putBack(bin, run);
+		note += putBack(bin, run);
 		changed = true;
 	}
 	if (isWrapper(wrapper)) {
