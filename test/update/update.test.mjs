@@ -177,3 +177,10 @@ test("C-UPD-6 a copy run from a read-only folder is never changed", { skip: proc
 		fs.chmodSync(s.root, 0o755);
 	}
 });
+
+test("plan: after a go-back, update says the newer version is not tried again, not that the old one is the newest", () => {
+	const r = plan({ versions: ["0.5.2", "0.5.3"], running: "0.5.2", failed: ["0.5.3"] });
+	assert.equal(r.action, "none");
+	assert.match(r.reason, /0\.5\.3 is not tried again/);
+	assert.doesNotMatch(r.reason, /newest allowed/);
+});

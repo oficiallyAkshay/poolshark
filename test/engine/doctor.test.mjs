@@ -113,3 +113,16 @@ test("doctor: a stray argument is a usage error", async () => {
 	const r = await doctor(["--bogus"], { remote: false });
 	assert.equal(r.code, EXIT.USAGE);
 });
+
+test("doctor: a service that answers its health check as not ready names what is missing, not 'does not answer'", async (t) => {
+	const server = http.createServer((req, res) => {
+		res.writeHead(503, { "content-type": "application/json" });
+		res.end(JSON.stringify({ ok: false, draining: false, failed: ["git does not start"] }));
+	});
+	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	t.after(() => new Promise((resolve) => server.close(resolve)));
+	const r = await doctor([], { url: `http://127.0.0.1:${server.address().port}` });
+	assert.equal(r.code, EXIT.NO_LANE);
+	assert.match(r.lines[0], /^FAIL service: reason=unreachable .*answers but is not ready: git does not start/);
+	assert.doesNotMatch(r.lines[0], /does not answer/);
+});

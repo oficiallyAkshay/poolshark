@@ -359,6 +359,7 @@ export function requestsText(requests) {
 
 /** Text for `resets list`. */
 export function listText(rows) {
+	if (!rows.length) return "no login: the accounts command printed an empty list";
 	const lines = [];
 	for (const r of rows) {
 		const w = r.weekly ? `weekly ${r.weekly.pct == null ? "?" : `${Math.round(r.weekly.pct)}%`}, resets ${utc(r.weekly.resetsAt)}` : r.status;

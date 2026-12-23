@@ -31,7 +31,7 @@ npm install -g poolshark
 poolshark --version
 ```
 
-The Claude Code program is the one thing Pool Shark starts. Install it on every machine that runs jobs (the server, and a single machine):
+The Claude Code program is the one thing Pool Shark starts. A machine that serves jobs (part 3) also needs `git`: its health check answers 503 with `git does not start` until git is installed (`sudo apt-get install -y git` on Debian or Ubuntu). Install it on every machine that runs jobs (the server, and a single machine):
 
 ```sh on=client step=install-claude
 sudo npm install -g @anthropic-ai/claude-code
