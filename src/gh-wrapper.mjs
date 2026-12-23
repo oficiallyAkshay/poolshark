@@ -25,8 +25,33 @@ const LINE_MARK = "# added by poolshark gh install; poolshark gh remove deletes 
 
 const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
-/** The wrapper's text. `real`: the real gh; `poolshark`: the command words that run the installed poolshark; `cache`: the token cache file; `group`: the lend group. */
-export function wrapperScript({ real, poolshark, cache, group }) {
+/**
+ * The merge step, only when `merge` ({ caller, group }) is set: `gh pr merge` runs with a token lent from the write `group` for the
+ * one repository it names, but only when the environment says the caller is `caller` (POOLSHARK_CALLER). Any other caller, and a
+ * lend that gives nothing, runs the real gh with the login. The repository is -R/--repo, else GH_REPO, else the folder's own.
+ */
+const mergeStep = (merge) =>
+	merge
+		? `MERGE_CALLER=${q(merge.caller)}
+MERGE_GROUP=${q(merge.group)}
+if [ "\${1:-}" = pr ] && [ "\${2:-}" = merge ] && [ "\${POOLSHARK_CALLER:-}" = "$MERGE_CALLER" ]; then
+  repo="\${GH_REPO:-}"; take=0
+  for a in "$@"; do
+    if [ $take = 1 ]; then repo="$a"; take=0; continue; fi
+    case "$a" in -R|--repo) take=1 ;; --repo=*) repo="\${a#--repo=}" ;; -R?*) repo="\${a#-R}" ;; esac
+  done
+  [ -n "$repo" ] || repo=$("$REAL" repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null) || repo=""
+  out=""
+  [ -n "$repo" ] && out=$(pool lend "$MERGE_GROUP" --repo "$repo" --permissions contents=write,pull_requests=write --caller "$MERGE_CALLER" 2>/dev/null) || out=""
+  mtok=$(printf '%s' "$out" | sed -n 's/.*"secret":"\\([^"]*\\)".*/\\1/p')
+  [ -n "$mtok" ] && GH_TOKEN="$mtok" exec "$REAL" "$@"
+  exec "$REAL" "$@"
+fi
+`
+		: "";
+
+/** The wrapper's text. `real`: the real gh; `poolshark`: the command words that run the installed poolshark; `cache`: the token cache file; `group`: the lend group; `merge`: the merge step's { caller, group }, or none. */
+export function wrapperScript({ real, poolshark, cache, group, merge }) {
 	return `#!/bin/sh
 ${MARK}: written by \`poolshark gh install\`; \`poolshark gh remove\` puts the real gh back.
 # The REST reads of a repository go to a GitHub App token that Pool Shark lends (group ${group}); every other call, and a
@@ -59,7 +84,7 @@ ub() {
   case "$repo" in */*/*|*//*|/*|*/) return 1 ;; esac
   "$REAL" api -X PUT "repos/$repo/pulls/$num/update-branch" >/dev/null 2>&1
 }
-route=0; checks=0
+${mergeStep(merge)}route=0; checks=0
 case "\${1:-}" in
   run) case "\${2:-}" in view|list) route=1 ;; esac ;;
   pr)
@@ -341,7 +366,7 @@ const runBrew = (file, args) => spawnSync(file, args, { encoding: "utf8", env: {
  * when its text differs. `PATH` adds a hint when `dir` is not ahead of the real gh's folder and no profile puts it there.
  * Returns { changed, text }. Throws an Error with a plain message.
  */
-export function install({ bin, dir, PATH, profile = null, poolshark, cache, group, run = runBrew }) {
+export function install({ bin, dir, PATH, profile = null, poolshark, cache, group, merge, run = runBrew }) {
 	if (!bin) throw new Error("no gh found on PATH; name it with --bin <path of gh>");
 	const wrapper = path.join(dir, "gh");
 	const first = PATH === undefined || ahead(PATH, dir, bin);
@@ -360,7 +385,7 @@ export function install({ bin, dir, PATH, profile = null, poolshark, cache, grou
 	if (!runs(bin)) throw new Error(`${bin} does not run; name the real gh with --bin <path of gh>`);
 	if (!changed) note = line();
 	if (note) changed = true;
-	const text = wrapperScript({ real: bin, poolshark, cache, group });
+	const text = wrapperScript({ real: bin, poolshark, cache, group, merge });
 	let old = null;
 	try {
 		old = fs.readFileSync(wrapper, "utf8");
@@ -378,14 +403,16 @@ export function install({ bin, dir, PATH, profile = null, poolshark, cache, grou
 	return { changed, text: `the gh wrapper is in place at ${wrapper}; the real gh is ${bin}${note}${hint}` };
 }
 
-/** The settings a wrapper this version wrote was made with: { poolshark, cache, group }, or null for any other text. */
+/** The settings a wrapper this version wrote was made with: { poolshark, cache, group, merge? }, or null for any other text. */
 export function wrapperSettings(text) {
 	const words = (s) => [...s.matchAll(/'((?:[^']|'\\'')*)'/g)].map((m) => m[1].replace(/'\\''/g, "'"));
 	const cache = /^CACHE=('.*')$/m.exec(text);
 	const pool = /^pool\(\) \{ (.*) "\$@"; \}$/m.exec(text);
 	const group = /pool lend ('(?:[^']|'\\'')*')/.exec(text);
 	if (!text.includes(MARK) || !cache || !pool || !group) return null;
-	return { poolshark: words(pool[1]), cache: words(cache[1])[0], group: words(group[1])[0] };
+	const caller = /^MERGE_CALLER=('.*')$/m.exec(text);
+	const mergeGroup = /^MERGE_GROUP=('.*')$/m.exec(text);
+	return { poolshark: words(pool[1]), cache: words(cache[1])[0], group: words(group[1])[0], ...(caller && mergeGroup ? { merge: { caller: words(caller[1])[0], group: words(mergeGroup[1])[0] } } : {}) };
 }
 
 /**
