@@ -45,7 +45,8 @@ if [ "\${1:-}" = pr ] && [ "\${2:-}" = merge ] && [ "\${POOLSHARK_CALLER:-}" = "
   out=""
   [ -n "$repo" ] && out=$(pool lend "$MERGE_GROUP" --repo "$repo" --permissions contents=write,pull_requests=write --caller "$MERGE_CALLER" 2>/dev/null) || out=""
   mtok=$(printf '%s' "$out" | sed -n 's/.*"secret":"\\([^"]*\\)".*/\\1/p')
-  [ -n "$mtok" ] && GH_TOKEN="$mtok" exec "$REAL" "$@"
+  if [ -n "$mtok" ]; then lg merge merge ""; GH_TOKEN="$mtok" exec "$REAL" "$@"; fi
+  lg merge login nolend
   exec "$REAL" "$@"
 fi
 `
@@ -53,16 +54,76 @@ fi
 
 /** The wrapper's text. `real`: the real gh; `poolshark`: the command words that run the installed poolshark; `cache`: the token cache file; `group`: the lend group; `merge`: the merge step's { caller, group }, or none. */
 export function wrapperScript({ real, poolshark, cache, group, merge }) {
+	const logdir = path.join(path.dirname(cache), "gh-calls");
 	return `#!/bin/sh
 ${MARK}: written by \`poolshark gh install\`; \`poolshark gh remove\` puts the real gh back.
 # The REST reads of a repository go to a GitHub App token that Pool Shark lends (group ${group}); every other call, and a
 # read the lent token is refused, goes to the real gh with the login, unchanged. Turn off for one call: GH_POOL=off.
 REAL=${q(real)}
 CACHE=${q(cache)}
+LOGDIR=${q(logdir)}
 pool() { ${poolshark.map(q).join(" ")} "$@"; }
-[ -n "\${GH_TOKEN:-}\${GITHUB_TOKEN:-}\${GH_ENTERPRISE_TOKEN:-}\${GH_HOST:-}" ] && exec "$REAL" "$@"
-[ "\${GH_POOL:-on}" = off ] && exec "$REAL" "$@"
-[ -t 1 ] && exec "$REAL" "$@"
+# One line for each call: the time, the kind, the token that answered and why the login was used after an app was tried. No
+# token, argument, query text, repository or branch name goes in it; a log that cannot be written never fails or delays the call.
+lg() {
+  { d=$(date -u '+%s %Y%m%d'); f="$LOGDIR/\${d#* }"
+    [ -e "$f" ] || { mkdir -p "$LOGDIR" && find "$LOGDIR" -type f -mtime +7 -exec rm -f {} + ; }
+    printf '%s %s %s %s\\n' "\${d% *}" "$1" "$2" "\${3:--}" >> "$f"; } 2>/dev/null || :
+}
+# The kind of the call: rest, graphql, pr-read, update-branch, merge, write or other; route=1 sends it to the lent token.
+kind=other; route=0; checks=0
+case "\${1:-}" in
+  run)
+    case "\${2:-}" in
+      view|list) kind=rest; route=1 ;;
+      rerun|cancel|delete) kind=write ;;
+    esac ;;
+  pr)
+    case "\${2:-}" in
+      view|list|checks|diff)
+        kind=pr-read; route=1; [ "\${2:-}" = checks ] && checks=1
+        # A read that depends on who asks goes with the login.
+        for a in "$@"; do case "$a" in *@me*|*[Vv]iewer*) route=0 ;; esac; done ;;
+      update-branch) kind=update-branch ;;
+      merge) kind=merge ;;
+      create|edit|comment|close|reopen|ready|review|lock|unlock) kind=write ;;
+    esac ;;
+  issue|release|repo|gist|label|secret|variable|workflow|ruleset|project)
+    case "\${2:-}" in create|edit|comment|close|reopen|delete|lock|unlock|transfer|pin|unpin|upload|rename|archive|fork|sync|run|enable|disable|set|remove|add) kind=write ;; esac ;;
+  api)
+    kind=rest; route=1; path=""; value=0; first=1; bad=0; fld=0; all=""
+    for a in "$@"; do
+      if [ $first = 1 ]; then first=0; continue; fi
+      if [ $value = 1 ]; then value=0; continue; fi
+      all="$all $a"
+      case "$a" in
+        -X*|--method*|--input*|--hostname*) bad=1 ;;
+        -f*|-F*|--field*|--raw-field*) fld=1 ;;
+        -H|--header|-q|--jq|-t|--template|--cache|-p|--preview) value=1 ;;
+        -*) ;;
+        *) [ -z "$path" ] && path="$a" ;;
+      esac
+    done
+    case "$path" in
+      repos/*|/repos/*) if [ $bad = 1 ] || [ $fld = 1 ]; then route=0; kind=write; fi ;;
+      graphql|/graphql)
+        # A query goes to the lent token; a mutation, a viewer query, a query read from a file and any other call stay with the login.
+        kind=graphql; route=0
+        lc=$(printf '%s' "$all" | tr '[:upper:]' '[:lower:]')
+        case "$lc" in *mutation*) kind=write ;; esac
+        if [ $bad = 0 ]; then
+          case "$all" in
+            *query=@*) ;;
+            *query=*) case "$lc" in *mutation*|*viewer*|*@me*) ;; *) route=1 ;; esac ;;
+          esac
+        fi ;;
+      *) kind=other; route=0; if [ $bad = 1 ] || [ $fld = 1 ]; then kind=write; fi ;;
+    esac ;;
+esac
+[ -n "\${GH_TOKEN:-}\${GITHUB_TOKEN:-}\${GH_ENTERPRISE_TOKEN:-}" ] && { lg "$kind" own ""; exec "$REAL" "$@"; }
+[ -n "\${GH_HOST:-}" ] && { lg "$kind" login ""; exec "$REAL" "$@"; }
+[ "\${GH_POOL:-on}" = off ] && { lg "$kind" login ""; exec "$REAL" "$@"; }
+[ -t 1 ] && { lg "$kind" login ""; exec "$REAL" "$@"; }
 # gh pr update-branch with no --rebase: the REST call of the same action, with the login (the GraphQL write spends the
 # login's GraphQL budget); anything it cannot read, or a refusal, goes to gh.
 ub() {
@@ -85,75 +146,43 @@ ub() {
   case "$repo" in */*/*|*//*|/*|*/) return 1 ;; esac
   "$REAL" api -X PUT "repos/$repo/pulls/$num/update-branch" >/dev/null 2>&1
 }
-${mergeStep(merge)}route=0; checks=0
-case "\${1:-}" in
-  run) case "\${2:-}" in view|list) route=1 ;; esac ;;
-  pr)
-    case "\${2:-}" in
-      view|list|checks|diff)
-        route=1; [ "\${2:-}" = checks ] && checks=1
-        # A read that depends on who asks goes with the login.
-        for a in "$@"; do case "$a" in *@me*|*[Vv]iewer*) route=0 ;; esac; done ;;
-      update-branch) ub "$@" && { echo "✓ Pull request $num branch update scheduled" >&2; exit 0; } ;;
-    esac ;;
-  api)
-    route=1; path=""; value=0; first=1; bad=0; fld=0; all=""
-    for a in "$@"; do
-      if [ $first = 1 ]; then first=0; continue; fi
-      if [ $value = 1 ]; then value=0; continue; fi
-      all="$all $a"
-      case "$a" in
-        -X*|--method*|--input*|--hostname*) bad=1 ;;
-        -f*|-F*|--field*|--raw-field*) fld=1 ;;
-        -H|--header|-q|--jq|-t|--template|--cache|-p|--preview) value=1 ;;
-        -*) ;;
-        *) [ -z "$path" ] && path="$a" ;;
-      esac
-    done
-    case "$path" in
-      repos/*|/repos/*) if [ $bad = 1 ] || [ $fld = 1 ]; then route=0; fi ;;
-      graphql|/graphql)
-        # A query goes to the lent token; a mutation, a viewer query, a query read from a file and any other call stay with the login.
-        route=0
-        if [ $bad = 0 ]; then
-          case "$all" in
-            *query=@*) ;;
-            *query=*) lc=$(printf '%s' "$all" | tr '[:upper:]' '[:lower:]'); case "$lc" in *mutation*|*viewer*|*@me*) ;; *) route=1 ;; esac ;;
-          esac
-        fi ;;
-      *) route=0 ;;
-    esac ;;
-esac
-[ $route = 1 ] || exec "$REAL" "$@"
+if [ "$kind" = update-branch ] && ub "$@"; then lg update-branch login ""; echo "✓ Pull request $num branch update scheduled" >&2; exit 0; fi
+${mergeStep(merge)}[ $route = 1 ] || { lg "$kind" login ""; exec "$REAL" "$@"; }
 
 now=$(date +%s); exp=0; lease=""; tok=""
 [ -r "$CACHE" ] && IFS=' ' read -r exp lease tok < "$CACHE"
+# The cache keeps the lent app's pool name after the lease, for the call log.
+app=unknown; case "$lease" in *~*) app="\${lease#*~}"; lease="\${lease%%~*}" ;; esac
 case "$exp" in ''|*[!0-9]*) exp=0 ;; esac
 if [ "$exp" -le "$now" ]; then
   out=$(pool lend ${q(group)} 2>/dev/null) || out=""
   tok=$(printf '%s' "$out" | sed -n 's/.*"secret":"\\([^"]*\\)".*/\\1/p')
   lease=$(printf '%s' "$out" | sed -n 's/.*"lease":"\\([^"]*\\)".*/\\1/p')
+  app=$(printf '%s' "$out" | sed -n 's/.*"app":"\\([^"]*\\)".*/\\1/p' | tr -cd 'a-z0-9._-'); [ -n "$app" ] || app=unknown
   umask 077
   if [ -n "$tok" ] && [ -n "$lease" ]; then
-    printf '%s %s %s\\n' "$((now + 3000))" "$lease" "$tok" > "$CACHE.$$" && mv -f "$CACHE.$$" "$CACHE"
+    printf '%s %s~%s %s\\n' "$((now + 3000))" "$lease" "$app" "$tok" > "$CACHE.$$" && mv -f "$CACHE.$$" "$CACHE"
     # Tell the pool this App's budget, the REST one or the GraphQL one, whichever has less room, so the next lend takes the App with the most room.
     ( b=$(GH_TOKEN="$tok" "$REAL" api rate_limit --jq '.resources|"\\(.core.remaining) \\(.core.reset) \\(.graphql.remaining) \\(.graphql.reset)"' 2>/dev/null) && set -- $b && { [ "$3" -lt "$1" ] 2>/dev/null && set -- "$3" "$4"; pool report "$lease" --remaining "$1" --reset-at "$2"; } ) >/dev/null 2>&1 &
   else
     tok=""; printf '%s none none\\n' "$((now + 60))" > "$CACHE.$$" && mv -f "$CACHE.$$" "$CACHE"
   fi
 fi
-[ -z "$tok" ] || [ "$tok" = none ] && exec "$REAL" "$@"
+if [ -z "$tok" ] || [ "$tok" = none ]; then lg "$kind" login nolend; exec "$REAL" "$@"; fi
 
 t=$(mktemp -d "\${TMPDIR:-/tmp}/gh-pool.XXXXXX") || exec "$REAL" "$@"
 GH_TOKEN="$tok" "$REAL" "$@" > "$t/o" 2> "$t/e" < /dev/null; rc=$?
-if [ $rc -eq 0 ]; then cat "$t/o"; cat "$t/e" >&2; rm -rf "$t"; exit 0; fi
+if [ $rc -eq 0 ]; then lg "$kind" "app:$app" ""; cat "$t/o"; cat "$t/e" >&2; rm -rf "$t"; exit 0; fi
 # gh pr checks exits 1 when a check failed and 8 when one still runs: that is the answer, not a refusal.
 if [ $checks = 1 ] && { [ $rc -eq 1 ] || [ $rc -eq 8 ]; } && ! grep -qiE 'rate limit|HTTP [0-9]{3}|Could not resolve|not accessible|Not Found|authentication|bad credentials' "$t/e" 2>/dev/null; then
-  cat "$t/o"; cat "$t/e" >&2; rm -rf "$t"; exit $rc
+  lg "$kind" "app:$app" ""; cat "$t/o"; cat "$t/e" >&2; rm -rf "$t"; exit $rc
 fi
 if grep -qi 'rate limit' "$t/e" "$t/o" 2>/dev/null; then
+  lg "$kind" login ratelimit
   rm -f "$CACHE"
   ( pool report "$lease" --remaining 0 --reset-at "$((now + 1800))" ) >/dev/null 2>&1
+else
+  lg "$kind" login refused
 fi
 rm -rf "$t"
 exec "$REAL" "$@"
