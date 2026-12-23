@@ -10,6 +10,7 @@ import crypto from "node:crypto";
 import { orderByBudget } from "./linear-groups.mjs";
 import { withLock } from "../engine/lock.mjs";
 import { EXIT } from "../engine/settings.mjs";
+import { readFlags } from "../engine/flags.mjs";
 import { writeState } from "../engine/state-file.mjs";
 
 export const MAX_LEASE_MS = 3_600_000;
@@ -115,11 +116,6 @@ export async function report(lease, { remaining, resetAt }, { stateFile, fs = no
 	});
 }
 
-function flag(argv, name) {
-	const i = argv.indexOf(name);
-	return i >= 0 ? argv[i + 1] : undefined;
-}
-
 /** `poolshark lend [column]` -> one JSON line. `argv` is what follows `lend`. */
 export async function runLend(argv, deps) {
 	const column = argv.find((a) => !a.startsWith("--"));
@@ -128,9 +124,9 @@ export async function runLend(argv, deps) {
 
 /** `poolshark report <lease> --remaining <n> --reset-at <time>` -> one JSON line. `argv` is what follows `report`. */
 export async function runReport(argv, deps) {
-	const lease = argv.find((a) => !a.startsWith("--") && a !== flag(argv, "--remaining") && a !== flag(argv, "--reset-at"));
-	const remaining = flag(argv, "--remaining");
-	const resetAt = flag(argv, "--reset-at");
-	if (!lease || remaining === undefined || resetAt === undefined) throw new LendError("usage: poolshark report <lease> --remaining <n> --reset-at <time>", EXIT.USAGE);
+	const read = readFlags(argv, { values: ["remaining", "reset-at"], plain: 1 });
+	const [lease] = read.positionals ?? [];
+	const { remaining, "reset-at": resetAt } = read.flags ?? {};
+	if (read.error || !lease || remaining === undefined || resetAt === undefined) throw new LendError("usage: poolshark report <lease> --remaining <n> --reset-at <time>", EXIT.USAGE);
 	return JSON.stringify(await report(lease, { remaining, resetAt }, deps));
 }

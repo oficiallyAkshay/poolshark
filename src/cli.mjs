@@ -36,6 +36,7 @@ import { execFile, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { entry, usageLine, wantsHelp } from "./engine/cli.mjs";
 import { EXIT, loadConfig } from "./engine/settings.mjs";
+import { readFlags } from "./engine/flags.mjs";
 import { findClaude } from "./engine/find-claude.mjs";
 import { tick as creditTick } from "./credit/index.mjs";
 import { readBusy, readRefusals } from "./engine/marks.mjs";
@@ -258,43 +259,30 @@ export function resetLane(ctx, accountsOf) {
 	};
 }
 
-/** What each of this file's own commands takes: flags alone, flags with a value, and how many plain arguments. */
+/** What each of this file's own commands takes: flags alone, flags with a value, and how many plain words (a subcommand counts). */
 const OWN_ARGS = {
-	tick: { flags: ["--json", "--dry-run"] },
-	credit: { flags: ["--json"] },
-	"resets list": { flags: ["--json"], plain: 1 },
-	"resets claim": { flags: ["--json"], valued: ["--grant"], plain: 2 },
-	"resets requests": { flags: ["--json"], plain: 1 },
-	"resets approve": { flags: ["--json"], plain: 2 },
-	"resets reject": { flags: ["--json"], plain: 2 },
+	tick: { bools: ["json", "dry-run"] },
+	credit: { bools: ["json"] },
+	"resets list": { bools: ["json"], plain: 1 },
+	"resets claim": { bools: ["json"], values: ["grant"], plain: 2 },
+	"resets requests": { bools: ["json"], plain: 1 },
+	"resets approve": { bools: ["json"], plain: 2 },
+	"resets reject": { bools: ["json"], plain: 2 },
 	lend: { plain: 1 },
-	report: { valued: ["--remaining", "--reset-at"], plain: 1 },
-	"gh install": { valued: ["--bin", "--group"], plain: 1 },
-	"gh remove": { valued: ["--bin"], plain: 1 },
-	update: { flags: ["--json", "--check", "--back"] },
+	report: { values: ["remaining", "reset-at"], plain: 1 },
+	"gh install": { values: ["bin", "group"], plain: 1 },
+	"gh remove": { values: ["bin"], plain: 1 },
+	update: { bools: ["json", "check", "back"] },
 };
 
-/** The first fault in an own command's arguments, in words, or null. A fault stops the command before it runs anything (C-CMD-3). */
-export function ownArgsFault(command, rest) {
+/** An own command's arguments, read: `{ flags, positionals }`, or `{ error }` in words. A fault stops the command before it runs anything (C-CMD-3). */
+export function ownArgs(command, rest) {
 	const spec = OWN_ARGS[TWO_WORD[command] ? `${command} ${rest[0]}` : command];
-	if (!spec) return rest[0] === undefined ? `${command} needs ${TWO_WORD[command]}` : `unknown argument ${rest[0]}`;
-	let plain = 0;
-	for (let i = 0; i < rest.length; i++) {
-		const a = rest[i];
-		if (spec.flags?.includes(a)) continue;
-		if (spec.valued?.includes(a)) {
-			if (rest[i + 1] === undefined) return `${a} needs a value`;
-			i++;
-		} else if (a.startsWith("-") || ++plain > (spec.plain ?? 0)) return `unknown argument ${a}`;
-	}
-	return null;
+	if (!spec) return { error: rest[0] === undefined ? `${command} needs ${TWO_WORD[command]}` : `unknown argument ${rest[0]}` };
+	return readFlags(rest, spec);
 }
 
 const hasResets = (s, own = false) => Boolean(s?.beta && s?.claudeVersion && (s?.accountsCommand || own));
-const flagValue = (rest, name) => {
-	const i = rest.indexOf(name);
-	return i >= 0 ? rest[i + 1] : undefined;
-};
 
 function creditText(file) {
 	const j = JSON.parse(file);
@@ -387,9 +375,10 @@ export async function run(proc = process, deps = {}) {
 	}
 
 	const [command, ...rest] = argv;
-	const fault = ownArgsFault(command, rest);
-	if (fault) return fail(`${fault}\n${usageLine(raw, command)}`, EXIT.USAGE);
-	const json = rest.includes("--json");
+	const read = ownArgs(command, rest);
+	if (read.error) return fail(`${read.error}\n${usageLine(raw, command)}`, EXIT.USAGE);
+	const { flags, positionals } = read;
+	const json = flags.json === true;
 	// The update path runs `gh install` again for a wrapper in place (C-LND-9), so a wrapper of the earlier layout moves out of
 	// the path Homebrew owns, and one pinned to one gh version is repaired, with no step by hand. A tick runs it too.
 	const ghRepair = () => {
@@ -402,7 +391,7 @@ export async function run(proc = process, deps = {}) {
 	};
 	try {
 		if (command === "update") {
-			const mode = rest.includes("--back") ? "back" : rest.includes("--check") ? "check" : "install";
+			const mode = flags.back ? "back" : flags.check ? "check" : "install";
 			const r = await runUpdate({ home: versionsHome(env, deps.home), root: deps.root ?? ROOT, own: OWN_VERSION, setting: setup.updates, mode, stateDir, env, ...(deps.updateExec ? { exec: deps.updateExec } : {}), ...(deps.kill ? { kill: deps.kill } : {}) });
 			if (mode === "install") Object.assign(r, ghRepair());
 			await out(json ? `${JSON.stringify(r)}\n` : `${[`${r.action}: ${r.reason}${r.restarted ? " (the job service drains and starts again)" : ""}`, ...(r.gh ? [`gh: ${r.gh}`] : []), ...(r.ghFault ? [`warning: ${r.ghFault}`] : [])].join("\n")}\n`);
@@ -410,11 +399,11 @@ export async function run(proc = process, deps = {}) {
 		}
 		if (command === "gh") {
 			// The wrapper has a folder of its own, put ahead of the real gh's on PATH, so it takes no path a package manager owns.
-			const bin = flagValue(rest, "--bin") ? path.resolve(flagValue(rest, "--bin")) : findGh(shellPATH, ghDir);
+			const bin = flags.bin ? path.resolve(flags.bin) : findGh(shellPATH, ghDir);
 			const cache = path.join(stateDir, "gh-wrapper-token");
 			let r;
 			if (rest[0] === "install") {
-				const group = flagValue(rest, "--group") ?? "github-reads";
+				const group = flags.group ?? "github-reads";
 				// `lend` gives a GitHub App token only for a group whose name starts with "github".
 				if (!/^github[A-Za-z0-9_-]*$/i.test(group)) return fail(`--group must be a GitHub App group (a name that starts with github), not ${JSON.stringify(group)}\n${usageLine(raw, command)}`, EXIT.USAGE);
 				// A wrapper for a group with no app would only add a hop, so a clean machine's gh is left as it is.
@@ -429,7 +418,7 @@ export async function run(proc = process, deps = {}) {
 		if (command === "lend" || command === "report") {
 			const groups = createLinearGroups({ file: groupsSource?.file ?? path.join(stateDir, "linear-pools.json") });
 			// A group whose name starts with "github" holds GitHub Apps (sources/github-apps.mjs); any other group holds Linear apps.
-			const githubGroup = /^github/i.test(rest.find((a) => !a.startsWith("--")) ?? groups.defaultGroup() ?? "");
+			const githubGroup = /^github/i.test(positionals[0] ?? groups.defaultGroup() ?? "");
 			const lendDeps = { groups, secrets, stateFile: path.join(stateDir, "lend-state.json"), now, mint: (app) => (githubGroup ? mintGithubAppToken(app, { secrets, fetch: fetchFn, now }) : mintLinearToken(app, { secrets, fetch: fetchFn })) };
 			if (command === "lend") await out(`${await runLend(rest, lendDeps)}\n`);
 			else await runReport(rest, lendDeps);
@@ -455,7 +444,7 @@ export async function run(proc = process, deps = {}) {
 				result.readings = c.readings;
 				result.warnings.push(...c.warnings);
 			}
-			const dryRun = rest.includes("--dry-run");
+			const dryRun = flags["dry-run"] === true;
 			// A dry run plans whether claims are on or off, so the plan can be checked before claims are switched on.
 			if (ctx && (claimsEnabled || dryRun)) {
 				let accounts = null;
@@ -497,9 +486,9 @@ export async function run(proc = process, deps = {}) {
 			return (proc.exitCode = EXIT.OK);
 		}
 		if (rest[0] === "approve" || rest[0] === "reject") {
-			if (!rest[1] || rest[1].startsWith("--")) return fail(`resets ${rest[0]} needs a request id\n${usageLine(raw, command)}`, EXIT.USAGE);
+			if (!positionals[1]) return fail(`resets ${rest[0]} needs a request id\n${usageLine(raw, command)}`, EXIT.USAGE);
 			const yes = rest[0] === "approve";
-			const a = answerRequest(stateDir, rest[1], yes, now());
+			const a = answerRequest(stateDir, positionals[1], yes, now());
 			if (!a.ok) return fail(a.message, EXIT.FAILED);
 			const next = !yes || a.request.state !== "approved" ? "" : a.request.rule === 1 ? ": it is claimed the next time a job finds every credit key and account out of room, if the rule still holds" : ": tick claims it in the reset's last 30 minutes, if the rule still holds";
 			await out(json ? `${JSON.stringify(a.request)}\n` : `${a.message}${next}\n`);
@@ -512,10 +501,10 @@ export async function run(proc = process, deps = {}) {
 			await out(json ? `${JSON.stringify({ resets: resetsRows(rows) })}\n` : `${listText(rows)}\n`);
 			return (proc.exitCode = EXIT.OK);
 		}
-		if (rest[0] === "claim" && rest[1] && !rest[1].startsWith("--")) {
-			const a = accounts.find((x) => String(x.number) === rest[1]);
-			if (!a) return fail(`no login numbered ${rest[1]}`, EXIT.USAGE);
-			const res = await claimReset(ctx, a, { grant: flagValue(rest, "--grant") ?? null });
+		if (rest[0] === "claim" && positionals[1]) {
+			const a = accounts.find((x) => String(x.number) === positionals[1]);
+			if (!a) return fail(`no login numbered ${positionals[1]}`, EXIT.USAGE);
+			const res = await claimReset(ctx, a, { grant: flags.grant ?? null });
 			await out(json ? `${JSON.stringify(res)}\n` : `${res.outcome}${res.grant ? ` (grant ${res.grant})` : ""}${res.reason ? `: ${res.reason}` : ""}\n`);
 			return (proc.exitCode = res.outcome === "reset" ? EXIT.OK : EXIT.FAILED);
 		}
