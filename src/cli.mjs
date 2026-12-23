@@ -48,7 +48,7 @@ import { ONE_PASSWORD, onePasswordFault } from "./secret-adapters/onepassword.mj
 import { LendError, mintLinearToken, runLend, runReport } from "./sources/lend.mjs";
 import { mintGithubAppToken } from "./sources/github-apps.mjs";
 import { createLinearGroups } from "./sources/linear-groups.mjs";
-import { findGh, install as installGhWrapper, remove as removeGhWrapper, wrapperRow } from "./gh-wrapper.mjs";
+import { findGh, install as installGhWrapper, remove as removeGhWrapper, repair as repairGhWrapper, wrapperRow } from "./gh-wrapper.mjs";
 import { SETTINGS_FILE, hookRunner, loadPlugin, pluginFiles, setupDir } from "./setup/index.mjs";
 import { forwardTarget, noticeText, runUpdate, updatesFault, versionsHome } from "./update/index.mjs";
 
@@ -351,11 +351,22 @@ export async function run(proc = process, deps = {}) {
 	const fault = ownArgsFault(command, rest);
 	if (fault) return fail(`${fault}\n${usageLine(raw, command)}`, EXIT.USAGE);
 	const json = rest.includes("--json");
+	// The update path runs `gh install` again for a wrapper in place (C-LND-9), so a gh-real pinned to one gh version is
+	// repaired with no step by hand. A tick runs it too, so the first version that holds this repairs the Mac it lands on.
+	const ghRepair = () => {
+		try {
+			const r = repairGhWrapper(findGh(env.PATH));
+			return r?.changed ? { gh: r.text } : {};
+		} catch (e) {
+			return { ghFault: `gh wrapper not repaired: ${String(e?.message ?? e)}`.slice(0, 200) };
+		}
+	};
 	try {
 		if (command === "update") {
 			const mode = rest.includes("--back") ? "back" : rest.includes("--check") ? "check" : "install";
 			const r = await runUpdate({ home: versionsHome(env, deps.home), root: deps.root ?? ROOT, own: OWN_VERSION, setting: setup.updates, mode, stateDir, env, ...(deps.updateExec ? { exec: deps.updateExec } : {}), ...(deps.kill ? { kill: deps.kill } : {}) });
-			await out(json ? `${JSON.stringify(r)}\n` : `${r.action}: ${r.reason}${r.restarted ? " (the job service drains and starts again)" : ""}\n`);
+			if (mode === "install") Object.assign(r, ghRepair());
+			await out(json ? `${JSON.stringify(r)}\n` : `${[`${r.action}: ${r.reason}${r.restarted ? " (the job service drains and starts again)" : ""}`, ...(r.gh ? [`gh: ${r.gh}`] : []), ...(r.ghFault ? [`warning: ${r.ghFault}`] : [])].join("\n")}\n`);
 			return (proc.exitCode = r.ok ? EXIT.OK : EXIT.FAILED);
 		}
 		if (command === "gh") {
@@ -425,6 +436,11 @@ export async function run(proc = process, deps = {}) {
 			const u = await runUpdate({ home: versionsHome(env, deps.home), root: deps.root ?? ROOT, own: OWN_VERSION, setting: setup.updates, mode: dryRun ? "check" : "install", stateDir, env, ...(deps.updateExec ? { exec: deps.updateExec } : {}), ...(deps.kill ? { kill: deps.kill } : {}) }).catch((e) => ({ ok: false, action: "none", reason: String(e?.message ?? e) }));
 			if (u.action !== "none" || !u.ok) result.update = { action: u.action, ...(u.version ? { version: u.version } : {}), reason: u.reason };
 			if (!u.ok) result.warnings.push({ kind: "update-failed", detail: u.reason.slice(0, 200) });
+			if (!dryRun) {
+				const g = ghRepair();
+				if (g.gh) result.gh = g.gh;
+				if (g.ghFault) result.warnings.push({ kind: "gh-wrapper-not-repaired", detail: g.ghFault });
+			}
 			// A dry run deletes nothing: old batch intents go on the next real tick.
 			if (!dryRun) await pruneIntents(raw, now());
 			// A warning is also an event line (C-EVT-4); a dry run writes no event.
