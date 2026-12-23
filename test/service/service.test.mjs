@@ -181,3 +181,43 @@ test("serve needs a service block and its token", async () => {
 	ac.abort();
 	assert.equal(await running, 0);
 });
+
+test("a job whose final record write fails frees its slot, takes a new job and drains", async () => {
+	const dir = tmpDir("svc");
+	const base = fakeExec();
+	const exec = async (cmd, args, opts) => {
+		const r = await base(cmd, args, opts);
+		if (cmd !== "git") {
+			const f = path.join(dir, "state", "service", "jobs", `${ID}.json`);
+			fs.rmSync(f, { force: true });
+			fs.mkdirSync(f);
+		}
+		return r;
+	};
+	exec.runs = base.runs;
+	const svc = await start({ exec, dir });
+	assert.equal((await svc.call("POST", "/run", { jobId: ID, kind: "judgment", prompt: "x" })).status, 202);
+	for (let i = 0; i < 200 && svc.s.jobs.size; i++) await new Promise((r) => setTimeout(r, 5));
+	assert.equal(svc.s.jobs.size, 0);
+	assert.equal((await svc.call("POST", "/run", { jobId: "00000000000b", kind: "judgment", prompt: "y" })).status, 202);
+	await svc.s.drain();
+	await svc.stop();
+});
+
+test("done job records older than the retention age are removed at startup and by prune", async () => {
+	const { JOB_RECORD_KEEP_MS } = await import("../../src/service/index.mjs");
+	const dir = tmpDir("svc");
+	const jobs = path.join(dir, "state", "service", "jobs");
+	fs.mkdirSync(jobs, { recursive: true });
+	const at = Date.now();
+	const rec = (ago) => JSON.stringify({ state: "done", status: 200, body: {}, endedAt: new Date(at - ago).toISOString() });
+	fs.writeFileSync(path.join(jobs, "00000000000c.json"), rec(JOB_RECORD_KEEP_MS + 1000));
+	fs.writeFileSync(path.join(jobs, "00000000000d.json"), rec(1000));
+	const config = testConfig({ service: { port: 1, tokenField: "T", maxConcurrent: 1, repos: {} } }, dir);
+	let t = at;
+	const s = createService({ config, token: TOKEN, command: ["node"], env: {}, exec: fakeExec(), now: () => t });
+	assert.deepEqual(fs.readdirSync(jobs).sort(), ["00000000000d.json"]);
+	t = at + JOB_RECORD_KEEP_MS + 5000;
+	assert.equal(s.prune(), 1);
+	assert.deepEqual(fs.readdirSync(jobs), []);
+});
