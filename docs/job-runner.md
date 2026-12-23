@@ -25,6 +25,8 @@ poolshark cancel <id>
 
 With a `remote` block in the settings (one `url`, or `urls` for several service machines), `run --repo --branch` goes to the job service on the other machine instead, and `cancel` asks that service ([Two machines](job-service.md)).
 
+The job service keeps a job's record, and so the id it has seen, for 14 days after the job ends. It removes older done records when it starts and every 6 hours. After that, a call with the same id is a new job, so a caller must not retry an id for longer than 14 days.
+
 ## A settings example
 
 poolshark's settings (`~/.poolshark/config.json`) need only the agent and the pool:
