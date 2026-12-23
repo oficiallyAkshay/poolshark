@@ -14,7 +14,9 @@ import { findGh, install, isWrapper, loginProfile, realOf, remove, repair, wrapp
 const FAKE_GH = `#!/bin/sh
 # stands in for the real gh
 printf '%s|%s\\n' "\${GH_TOKEN:-login}" "$*" >> "$CALLS"
-if [ "$*" = "api rate_limit --jq .resources.core|\\"\\\\(.remaining) \\\\(.reset)\\"" ]; then echo "4999 1900000000"; exit 0; fi
+case "$*" in "api rate_limit --jq"*) echo "4999 1900000000 \${GQL_LEFT:-100} 1900000500"; exit 0 ;; esac
+if [ -n "\${FAIL_PUT:-}" ] && [ -z "\${GH_TOKEN:-}" ]; then case "$*" in "api -X PUT"*) echo "gh: boom (HTTP 422)" >&2; exit 1 ;; esac; fi
+if [ -n "\${GH_TOKEN:-}" ] && [ -n "\${EXIT_RC:-}" ]; then echo "checks table"; echo "\${EXIT_ERR:-}" >&2; exit "$EXIT_RC"; fi
 if [ -n "\${GH_TOKEN:-}" ] && [ -n "\${REFUSE:-}" ]; then echo "half an answer"; echo "$REFUSE" >&2; exit 1; fi
 echo "answer for \${GH_TOKEN:-login}"
 `;
@@ -325,7 +327,7 @@ test("wrapper: a REST read of a repository, run view and run list go to the lent
 	}
 	// The budget of the lent token is told to the pool, in the background, once.
 	await seen(b, b.poolCalls, /^--config .* report /);
-	assert.deepEqual(b.lines(b.poolCalls), [`--config ${path.join(b.dir, "my config.json")} lend github-reads`, `--config ${path.join(b.dir, "my config.json")} report lease-1 --remaining 4999 --reset-at 1900000000`]);
+	assert.deepEqual(b.lines(b.poolCalls), [`--config ${path.join(b.dir, "my config.json")} lend github-reads`, `--config ${path.join(b.dir, "my config.json")} report lease-1 --remaining 100 --reset-at 1900000500`]);
 	assert.equal(fs.statSync(b.cache).mode & 0o777, 0o600, "the kept token is readable by its owner only");
 	assert.deepEqual(fs.readdirSync(path.join(b.dir, "tmp")), [], "no temporary file is left");
 });
@@ -349,8 +351,21 @@ test("wrapper: a call with a token or host set, a write flag, graphql, rate_limi
 		["api", "rate_limit"],
 		["api", "user"],
 		["api", "-H", "repos/o/r", "user"],
-		["pr", "list"],
-		["pr", "view", "7", "--json", "title"],
+		["pr", "list", "--author", "@me"],
+		["pr", "view", "7", "--json", "viewerCanUpdate"],
+		["pr", "status"],
+		["pr", "merge", "7"],
+		["pr", "create"],
+		["api", "graphql", "-f", "query=mutation { addComment }"],
+		["api", "graphql", "-f", "query=query { Viewer { login } }"],
+		["api", "graphql", "-f", "query={ search(query: \"involves:@me\") { issueCount } }"],
+		["api", "graphql", "-F", "query=@q.graphql"],
+		["api", "graphql", "--input", "q.json"],
+		["api", "graphql", "-X", "POST", "-f", "query={ repository { id } }"],
+		["api", "graphql", "-f", "owner=o"],
+		["pr", "update-branch", "7", "--rebase"],
+		["pr", "update-branch", "feature-branch"],
+		["pr", "update-branch"],
 		["auth", "status"],
 		["run", "watch", "5"],
 		["run", "rerun", "5"],
@@ -368,6 +383,73 @@ test("wrapper: a call with a token or host set, a write flag, graphql, rate_limi
 	for (const env of [{ GITHUB_TOKEN: "mine" }, { GH_ENTERPRISE_TOKEN: "mine" }, { GH_HOST: "git.example.invalid" }]) assert.deepEqual(b.call(read, env).gh, ["login|api repos/o/r"], Object.keys(env)[0]);
 	assert.deepEqual(b.lines(b.poolCalls), [], "no token was lent for any of them");
 	assert.equal(fs.existsSync(b.cache), false);
+});
+
+test("wrapper: pr view, list, checks and diff and a GraphQL query go to the lent token", () => {
+	const b = box();
+	install(b.opts);
+	const routed = [
+		["pr", "view", "7", "--json", "state"],
+		["pr", "list", "--state", "open"],
+		["pr", "checks", "7"],
+		["pr", "diff", "7"],
+		["api", "graphql", "-f", "query={ repository(owner: \"o\", name: \"r\") { id } }"],
+		["api", "graphql", "-f", "query=query($n: Int!) { repository { pullRequest(number: $n) { state } } }", "-F", "n=7", "--jq", ".data"],
+	];
+	for (const args of routed) {
+		const r = b.call(args);
+		assert.deepEqual(r.gh, [`tok-lent|${args.join(" ")}`], args.join(" "));
+		assert.deepEqual([r.code, r.out], [0, "answer for tok-lent\n"], args.join(" "));
+	}
+	assert.equal(b.lines(b.poolCalls).filter((l) => / lend /.test(l)).length, 1, "lent once");
+});
+
+test("wrapper: with the login's GraphQL budget spent, a pull request's state and checks are still read", () => {
+	const b = box();
+	install(b.opts);
+	// A stand-in login: any call with the login that reaches GraphQL answers with the budget error.
+	fs.writeFileSync(b.bin, FAKE_GH.replace('echo "answer for', 'if [ -z "${GH_TOKEN:-}" ]; then echo "gh: API rate limit already exceeded for user ID 1. (HTTP 403)" >&2; echo "GraphQL budget spent" >&2; exit 1; fi\necho "answer for'), { mode: 0o755 });
+	for (const args of [["pr", "view", "7", "--json", "state"], ["pr", "checks", "7", "--json", "state"]]) {
+		const r = b.call(args);
+		assert.deepEqual([r.code, r.out], [0, "answer for tok-lent\n"], args.join(" "));
+		assert.deepEqual(r.gh, [`tok-lent|${args.join(" ")}`]);
+	}
+});
+
+test("wrapper: pr checks that exits 1 or 8 is an answer and is not asked again with the login; a refusal is", () => {
+	const b = box();
+	install(b.opts);
+	for (const rc of ["1", "8"]) {
+		const r = b.call(["pr", "checks", "7"], { EXIT_RC: rc });
+		assert.deepEqual(r.gh, ["tok-lent|pr checks 7"], `exit ${rc}`);
+		assert.deepEqual([r.code, r.out], [Number(rc), "checks table\n"]);
+	}
+	const refused = b.call(["pr", "checks", "7"], { EXIT_RC: "1", EXIT_ERR: "GraphQL: Could not resolve to a Repository with the name 'o/p'. (HTTP 404)" });
+	assert.deepEqual(refused.gh, ["tok-lent|pr checks 7", "login|pr checks 7"], "a repository the app cannot see is asked again with the login");
+	const limited = b.call(["pr", "checks", "7"], { EXIT_RC: "1", EXIT_ERR: "API rate limit exceeded (HTTP 403)" });
+	assert.deepEqual(limited.gh, ["tok-lent|pr checks 7", "login|pr checks 7"]);
+	// Another pr read that fails is asked again with the login.
+	assert.deepEqual(b.call(["pr", "view", "7"], { EXIT_RC: "1", EXIT_ERR: "boom" }).gh, ["tok-lent|pr view 7", "login|pr view 7"]);
+});
+
+test("wrapper: pr update-branch with no --rebase goes over REST with the login and falls back to gh when REST refuses", () => {
+	const b = box();
+	install(b.opts);
+	const cases = [
+		[["pr", "update-branch", "7"], "api -X PUT repos/{owner}/{repo}/pulls/7/update-branch"],
+		[["pr", "update-branch", "7", "-R", "o/r"], "api -X PUT repos/o/r/pulls/7/update-branch"],
+		[["pr", "update-branch", "7", "--repo=o/r"], "api -X PUT repos/o/r/pulls/7/update-branch"],
+		[["pr", "update-branch", "https://github.com/o/r/pull/7"], "api -X PUT repos/o/r/pulls/7/update-branch"],
+	];
+	for (const [args, call] of cases) {
+		const r = b.call(args);
+		assert.deepEqual(r.gh, [`login|${call}`], args.join(" "));
+		assert.equal(r.code, 0);
+		assert.match(r.err, /branch update scheduled/);
+	}
+	const failed = b.call(["pr", "update-branch", "7"], { FAIL_PUT: "1" });
+	assert.deepEqual(failed.gh, ["login|api -X PUT repos/{owner}/{repo}/pulls/7/update-branch", "login|pr update-branch 7"]);
+	assert.deepEqual(b.lines(b.poolCalls), [], "no token was lent");
 });
 
 test("wrapper: arguments with spaces and quotes reach gh as they were given", () => {
