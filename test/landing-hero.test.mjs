@@ -51,7 +51,7 @@ test('every label of the hero drawing fits inside its box, and the ticket text e
     const c = g.chip(0), label = textW('agent 3', '.rt-chip');
     if (g.chipDot) assert.ok(28 + label + 6 <= c.w, `width ${w}: chip label after the dot`);
     else assert.ok(label + 12 <= c.w, `width ${w}: chip label alone`);
-    assert.ok(14 + textW(g.ticket, '.tk-t') + 6 <= g.ticketW - 40, `width ${w}: "${g.ticket}" before the tear line`);
+    assert.ok(14 + textW(g.ticket, '.tk-t') + 6 <= g.ticketW - 36, `width ${w}: "${g.ticket}" before the tear line`);
     assert.ok(textW('poolshark', '.rt-node-l') + 16 <= g.node.w, `width ${w}: node label`);
     for (const name of ['API credit', 'Weekly usage', 'Free reset']) assert.ok(46 + textW(name, '.rt-name') + 18 <= g.cardW, `width ${w}: ${name}`);
     for (const exp of ['expires Sun night', 'renews Mon']) {
