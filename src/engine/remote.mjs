@@ -10,6 +10,7 @@
  * repository, --allowed-tools, --add-dir) are refused here, never dropped.
  */
 import { randomBytes } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { preSocketError } from "./messages.mjs";
 
 export const PROTOCOL_VERSION = 1;
@@ -213,17 +214,7 @@ export async function pollJob(d, remote, jobId, deadline, { onRunning } = {}) {
 
 /** A sleep that ends early when the signal aborts. */
 function abortableSleep(signal) {
-	return (ms) =>
-		new Promise((resolve) => {
-			if (signal?.aborted) return resolve();
-			const done = () => {
-				clearTimeout(timer);
-				signal?.removeEventListener("abort", done);
-				resolve();
-			};
-			const timer = setTimeout(done, ms);
-			signal?.addEventListener("abort", done, { once: true });
-		});
+	return (ms) => delay(ms, undefined, { signal }).catch(() => {});
 }
 
 /**

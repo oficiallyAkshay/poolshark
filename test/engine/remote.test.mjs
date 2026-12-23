@@ -291,10 +291,14 @@ test("an abort stops polling before a fetch and after a sleep, and a sleep that 
 	assert.equal(v.aborted, true);
 	assert.equal(fetchMid.calls.length, 1, "no request after the sleep that the abort cut");
 	const slow = new AbortController();
-	// The timer never fires here, so only the abort can end the sleep.
+	// The sleep is a long poll wait, so only the abort can end it before the test times out. It starts when it listens for the abort.
 	let asleep;
 	const sleeping = new Promise((resolve) => (asleep = resolve));
-	t.mock.method(globalThis, "setTimeout", () => asleep());
+	const listen = slow.signal.addEventListener.bind(slow.signal);
+	t.mock.method(slow.signal, "addEventListener", (type, ...rest) => {
+		listen(type, ...rest);
+		if (type === "abort") asleep();
+	});
 	const poll = pollJob({ fetch: running(), signal: slow.signal }, remote, JOB, Date.now() + 120_000);
 	await sleeping;
 	slow.abort();

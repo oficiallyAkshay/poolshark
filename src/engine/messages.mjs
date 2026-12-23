@@ -7,6 +7,7 @@
  *   answer; a reset or timeout after the request was sent is never retried, because it may be billed.
  * - readStream() assembles a streamed reply with an idle limit per chunk.
  */
+import { setTimeout as delay } from "node:timers/promises";
 import { API_VERSION } from "./settings.mjs";
 
 const CREDIT_LOW_RE = /credit balance (?:is )?too low/i;
@@ -93,7 +94,7 @@ export class SendError extends Error {
  * `onRefused()` after a failure that sent nothing. `mayRetry()` is asked before every new attempt (the deadline rule).
  * Returns the Response; throws SendError.
  */
-export async function send({ fetch, url, init, signal, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), delays = RETRY_DELAYS_MS, onSend = () => {}, onRefused = () => {}, mayRetry = () => true }) {
+export async function send({ fetch, url, init, signal, sleep = delay, delays = RETRY_DELAYS_MS, onSend = () => {}, onRefused = () => {}, mayRetry = () => true }) {
 	for (let attempt = 0; ; attempt++) {
 		if (signal?.aborted) throw new SendError("aborted before the send", { sent: false });
 		onSend();
