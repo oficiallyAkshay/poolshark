@@ -342,7 +342,7 @@ export async function run(proc = process, deps = {}) {
 		const readResets = ctx ? async () => resetsRows(await readRows(ctx, await accountsOf())) : undefined;
 		const selfCommand = [process.execPath, self, ...(dir ? ["--setup", dir] : []), ...(configFile ? ["--config", configFile] : [])];
 		const updateNotice = () => noticeText(versionsHome(env, deps.home));
-		const providers = { updateNotice, vault: makeVault(secrets, raw.keyPattern, env, ownSecrets?.list ? () => ownSecrets.list() : null, vaultId(setup, ownSecrets)), secrets, env, now, readResets, selfCommand, doctorRows: () => [wrapperRow(findGh(env.PATH))], hook, ...(ownGuard ? { callerGuard: ownGuard } : {}), ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
+		const providers = { updateNotice, vault: makeVault(secrets, raw.keyPattern, env, ownSecrets?.list ? () => ownSecrets.list() : null, vaultId(setup, ownSecrets)), secrets, env, now, readResets, selfCommand, doctorRows: () => [wrapperRow({ PATH: env.PATH, dir: path.join(stateDir, "bin") })], hook, ...(ownGuard ? { callerGuard: ownGuard } : {}), ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
 		proc.argv = [...proc.argv.slice(0, 2), ...argv];
 		return entry(raw, providers, proc);
 	}
@@ -351,11 +351,11 @@ export async function run(proc = process, deps = {}) {
 	const fault = ownArgsFault(command, rest);
 	if (fault) return fail(`${fault}\n${usageLine(raw, command)}`, EXIT.USAGE);
 	const json = rest.includes("--json");
-	// The update path runs `gh install` again for a wrapper in place (C-LND-9), so a gh-real pinned to one gh version is
-	// repaired with no step by hand. A tick runs it too, so the first version that holds this repairs the Mac it lands on.
+	// The update path runs `gh install` again for a wrapper in place (C-LND-9), so a wrapper of the earlier layout moves out of
+	// the path Homebrew owns, and one pinned to one gh version is repaired, with no step by hand. A tick runs it too.
 	const ghRepair = () => {
 		try {
-			const r = repairGhWrapper(findGh(env.PATH));
+			const r = repairGhWrapper({ PATH: env.PATH, dir: path.join(stateDir, "bin") });
 			return r?.changed ? { gh: r.text } : {};
 		} catch (e) {
 			return { ghFault: `gh wrapper not repaired: ${String(e?.message ?? e)}`.slice(0, 200) };
@@ -370,7 +370,9 @@ export async function run(proc = process, deps = {}) {
 			return (proc.exitCode = r.ok ? EXIT.OK : EXIT.FAILED);
 		}
 		if (command === "gh") {
-			const bin = flagValue(rest, "--bin") ? path.resolve(flagValue(rest, "--bin")) : findGh(env.PATH);
+			// The wrapper has a folder of its own, put ahead of the real gh's on PATH, so it takes no path a package manager owns.
+			const ghDir = path.join(stateDir, "bin");
+			const bin = flagValue(rest, "--bin") ? path.resolve(flagValue(rest, "--bin")) : findGh(env.PATH, ghDir);
 			const cache = path.join(stateDir, "gh-wrapper-token");
 			let r;
 			if (rest[0] === "install") {
@@ -381,8 +383,8 @@ export async function run(proc = process, deps = {}) {
 				const groupFile = groupsSource?.file ?? path.join(stateDir, "linear-pools.json");
 				if (!createLinearGroups({ file: groupFile }).apps(group)?.length) return fail(`gh install: the group ${group} holds no GitHub App, so the gh wrapper is not installed; name its apps in ${groupFile} first (docs/github-reads.md)`, EXIT.USAGE);
 				// The wrapper calls this installed command by the path it was run as, so a later upgrade of the package is used at once.
-				r = installGhWrapper({ bin, poolshark: [path.resolve(proc.argv[1]), ...(dir ? ["--setup", dir] : []), ...(configFile ? ["--config", configFile] : [])], cache, group });
-			} else r = removeGhWrapper({ bin, cache });
+				r = installGhWrapper({ bin, dir: ghDir, PATH: env.PATH, poolshark: [path.resolve(proc.argv[1]), ...(dir ? ["--setup", dir] : []), ...(configFile ? ["--config", configFile] : [])], cache, group });
+			} else r = removeGhWrapper({ bin, dir: ghDir, cache });
 			await out(`${r.text}\n`);
 			return (proc.exitCode = EXIT.OK);
 		}
