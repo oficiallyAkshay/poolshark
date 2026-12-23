@@ -88,18 +88,75 @@ test("gh remove puts the real gh back and deletes the kept token; a second remov
 	assert.deepEqual(tree(path.dirname(b.bin)), [["gh", FAKE_GH, 0o755]]);
 });
 
-test("a gh upgrade that wrote gh again is named, and install then keeps the new gh as gh-real", () => {
+/** A Homebrew layout: Cellar/gh/<version>/bin/gh, opt/gh -> ../Cellar/gh/<version>, and bin/gh -> ../Cellar/gh/<version>/bin/gh. */
+function brewBox(version = "1.0") {
 	const b = box();
-	install(b.opts);
-	fs.writeFileSync(b.bin, `${FAKE_GH}# upgraded\n`, { mode: 0o755 });
-	assert.equal(wrapperState(b.bin), "removed by a gh upgrade");
-	const row = wrapperRow(b.bin);
-	assert.deepEqual([row.name, row.ok, row.warn], ["gh", true, true]);
-	assert.match(row.detail, /a gh upgrade removed the gh wrapper .*run `poolshark gh install`/);
-	assert.match(doctorLines({ checks: [row] }), /^warn gh: a gh upgrade removed the gh wrapper/);
+	fs.rmSync(b.bin);
+	b.brew = (v) => {
+		fs.mkdirSync(path.join(b.dir, "Cellar", "gh", v, "bin"), { recursive: true });
+		fs.writeFileSync(path.join(b.dir, "Cellar", "gh", v, "bin", "gh"), `${FAKE_GH}# ${v}\n`, { mode: 0o755 });
+		fs.mkdirSync(path.join(b.dir, "opt"), { recursive: true });
+		fs.rmSync(path.join(b.dir, "opt", "gh"), { force: true });
+		fs.symlinkSync(`../Cellar/gh/${v}`, path.join(b.dir, "opt", "gh"));
+	};
+	// `brew upgrade gh`: the new version is installed and opt/gh moves to it; bin/gh is a real file (the wrapper), so the
+	// link step reports a conflict and leaves it; cleanup then deletes the old version.
+	b.upgrade = (from, to) => {
+		b.brew(to);
+		fs.rmSync(path.join(b.dir, "Cellar", "gh", from), { recursive: true });
+	};
+	b.brew(version);
+	fs.symlinkSync(`../Cellar/gh/${version}/bin/gh`, b.bin);
+	b.opt = path.join(b.dir, "opt", "gh", "bin", "gh");
+	return b;
+}
+
+test("Homebrew: gh-real points at the opt link Homebrew keeps current, so gh still runs after brew upgrade and cleanup", () => {
+	const b = brewBox("1.0");
 	assert.equal(install(b.opts).changed, true);
-	assert.equal(fs.readFileSync(b.real, "utf8"), `${FAKE_GH}# upgraded\n`, "the upgraded gh replaces the older gh-real");
-	assert.match(doctorLines({ checks: [wrapperRow(b.bin)] }), /^ok {3}gh: the gh wrapper is in place at /);
+	assert.equal(fs.readlinkSync(b.real), b.opt, "gh-real follows opt/gh, not one version");
+	assert.ok(isWrapper(b.bin));
+	b.upgrade("1.0", "2.0");
+	assert.ok(isWrapper(b.bin), "the upgrade leaves the wrapper in place");
+	assert.equal(wrapperState(b.bin), "in place");
+	const r = b.call(["--version"]);
+	assert.deepEqual([r.code, r.gh], [0, ["login|--version"]]);
+	assert.equal(fs.readFileSync(b.real, "utf8"), `${FAKE_GH}# 2.0\n`, "gh-real is the new version");
+	assert.match(install(b.opts).text, /already in place/);
+});
+
+test("Homebrew: a gh-real left on a deleted version is a doctor warning, and install points it at the opt link", () => {
+	const b = brewBox("1.0");
+	install(b.opts);
+	// An install made before gh-real followed opt/gh kept the relative link to one version.
+	fs.rmSync(b.real);
+	fs.symlinkSync("../Cellar/gh/1.0/bin/gh", b.real);
+	b.upgrade("1.0", "2.0");
+	assert.equal(wrapperState(b.bin), "broken: gh-real does not run");
+	const row = wrapperRow(b.bin);
+	assert.equal(row.warn, true);
+	assert.match(doctorLines({ checks: [row] }), /^warn gh: the gh wrapper at .* cannot run: .*gh-real does not run.*run `poolshark gh install`/);
+	const fixed = install(b.opts);
+	assert.equal(fixed.changed, true);
+	assert.equal(fs.readlinkSync(b.real), b.opt);
+	assert.equal(wrapperState(b.bin), "in place");
+	assert.equal(b.call(["--version"]).code, 0);
+	assert.equal(install(b.opts).changed, false);
+});
+
+test("a gh that is a link outside Homebrew becomes a gh-real link to the absolute path it resolves to; a broken one is refused", () => {
+	const b = box();
+	const lib = path.join(b.dir, "lib");
+	fs.mkdirSync(lib);
+	fs.renameSync(b.bin, path.join(lib, "gh"));
+	fs.symlinkSync("../lib/gh", b.bin);
+	assert.equal(install(b.opts).changed, true);
+	assert.equal(fs.readlinkSync(b.real), path.join(lib, "gh"));
+	assert.equal(b.call(["--version"]).code, 0);
+	fs.rmSync(path.join(lib, "gh"));
+	assert.equal(wrapperState(b.bin), "broken: gh-real does not run");
+	assert.throws(() => install(b.opts), /gh-real does not run; put the real gh there first/);
+	assert.ok(isWrapper(b.bin), "a refused install leaves the wrapper");
 });
 
 test("the doctor row tells every state, and install and remove refuse what they cannot do safely", () => {
@@ -112,6 +169,11 @@ test("the doctor row tells every state, and install and remove refuse what they 
 	assert.throws(() => install({ ...b.opts, bin: path.join(b.dir, "bin", "other") }), /does not exist/);
 	assert.equal(remove({ bin: null }).changed, false);
 	assert.equal(remove({ bin: path.join(b.dir, "bin", "other") }).changed, false);
+	install(b.opts);
+	fs.writeFileSync(b.bin, FAKE_GH, { mode: 0o755 });
+	assert.equal(wrapperState(b.bin), "removed by a gh upgrade", "a package manager that writes gh again");
+	assert.match(wrapperRow(b.bin).detail, /a gh upgrade removed the gh wrapper .*run `poolshark gh install`/);
+	assert.equal(wrapperRow(b.bin).warn, true);
 	install(b.opts);
 	fs.rmSync(b.real);
 	assert.equal(wrapperState(b.bin), "broken: gh-real is missing");
