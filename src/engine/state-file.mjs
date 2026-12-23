@@ -7,7 +7,7 @@
  * `appendState` adds text to the end of a file (an event log line). `stateFolder` makes a folder of the state (a job's
  * scratch home). Each throws; a caller that must not fail catches.
  *
- * Only lock files (src/engine/lock.mjs) and executable hook files are written outside this file:
+ * Only lock files (src/engine/lock.mjs), executable hook files and the gh wrapper with its bin folder are written outside this file:
  * test/engine/state-file.test.mjs holds that allow-list.
  */
 import fs from "node:fs";
