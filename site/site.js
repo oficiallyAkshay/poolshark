@@ -51,7 +51,7 @@
   // for its name and expiry on one line puts the expiry on a second line. A chip too narrow
   // for its dot and label shows the label alone, centred; a ticket too narrow for its whole
   // text before the tear line shows the short text. MIN_W is the drawn width at a 320 px window.
-  var WIDE_MIN = 820, TALL_BELOW = 340, MIN_W = 254, CHIP_DOT_MIN = 98, TICKET_FULL_MIN = 236;
+  var WIDE_MIN = 820, TALL_BELOW = 340, MIN_W = 254, CHIP_DOT_MIN = 98, TICKET_FULL_MIN = 244;
   var TICKET = ['reset · ends Sun 12:00', 'ends Sun 12:00'];
   function geometry(width) {
     var W = Math.max(MIN_W, Math.round(width)), g;
@@ -93,7 +93,7 @@
       g.divert = [[bus, 176], [bus, g.trayY], [g.cardX, g.trayY]];
     }
     g.chipDot = g.chip(0).w >= CHIP_DOT_MIN;
-    g.ticketW = Math.min(240, g.cardW - 32);
+    g.ticketW = Math.min(248, g.cardW - 32);
     g.ticket = TICKET[g.ticketW >= TICKET_FULL_MIN ? 0 : 1];
     return g;
   }
@@ -256,7 +256,7 @@
         } else {
           var tg = mk('g', { 'class': 'tk-held' }, cg), tx = x + 20, ty = y + R.bar - 6, tw = G.ticketW, th = 26;
           mk('rect', { x: tx, y: ty, width: tw, height: th, rx: 6, 'class': 'tk-r' }, tg);
-          mk('line', { x1: tx + tw - 40, x2: tx + tw - 40, y1: ty + 3, y2: ty + th - 3, 'class': 'tk-s' }, tg);
+          mk('line', { x1: tx + tw - 36, x2: tx + tw - 36, y1: ty + 3, y2: ty + th - 3, 'class': 'tk-s' }, tg);
           mk('circle', { cx: tx, cy: ty + th / 2, r: 4.5, fill: '#fff' }, tg);
           mk('circle', { cx: tx + tw, cy: ty + th / 2, r: 4.5, fill: '#fff' }, tg);
           txt(tg, 'tk-t', tx + 14, ty + 17.5, G.ticket);
