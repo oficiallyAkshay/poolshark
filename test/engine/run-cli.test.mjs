@@ -56,6 +56,16 @@ test("run flags are checked", () => {
 	assert.equal(parseDuration("5m"), 300_000);
 });
 
+test("a value flag given twice is refused by name, so a second tool list never replaces the first", () => {
+	assert.equal(parse("--kind", "mechanical", "--disallowed-tools", "Bash", "--disallowed-tools", "WebFetch", "--", "p").error, "--disallowed-tools is given twice; give it once");
+	assert.equal(parse("--kind", "mechanical", "--model=m1", "--model", "m2", "--", "p").error, "--model is given twice; give it once");
+	assert.equal(parse("--kind", "mechanical", "--json", "--json", "--", "p").json, true);
+	assert.equal(parse("--kind", "mechanical", "--json=yes", "--", "p").error, "--json takes no value");
+	assert.equal(parse("--kind", "mechanical", "stray", "--", "p").error, "unknown argument stray");
+	assert.equal(parse("--kind", "mechanical", "--system", "-be brief", "--", "a", "--b").system, "-be brief");
+	assert.equal(parse("--kind", "mechanical", "--", "a", "--b").prompt, "a --b");
+});
+
 test("a deny-settings file holds only a permissions block", () => {
 	assert.equal(denySettingsError('{"permissions":{"deny":["Bash"]}}'), null);
 	assert.match(denySettingsError("{bad"), /not JSON/);
