@@ -31,6 +31,12 @@ test('engines.node is the floor of the node-version every workflow uses, and CI 
   assert.match(workflows.find((w) => w.f === 'ci.yml').yml, /run: npm test/);
 });
 
+test('CI refuses a change to a shipped changeset, with the tags it needs to see one', () => {
+  const ci = workflows.find((w) => w.f === 'ci.yml').yml;
+  assert.match(ci, /fetch-depth: 0/);
+  assert.match(ci, /run: node scripts\/release\.mjs check\n/);
+});
+
 test('every workflow that runs node sets up its Node version first', () => {
   for (const w of workflows) {
     const at = w.yml.search(/^[^#\n]*\bnode [\w./-]+\.m?js\b/m);
