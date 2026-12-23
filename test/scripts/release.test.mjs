@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  parseChangeset, nextVersion, baseVersion, planRelease, pendingChangesets, applyRelease, scanText, scanFolder, writeNotes,
+  parseChangeset, nextVersion, baseVersion, planRelease, pendingChangesets, shippedChangesetEdits, applyRelease, scanText, scanFolder, writeNotes,
 } from '../../scripts/release.mjs';
 
 const cs = (bump, text = 'A change users can see.') => `---\n"poolshark": ${bump}\n---\n\n${text}\n`;
@@ -75,6 +75,21 @@ test('a merge with no changeset releases nothing', () => {
   const again = run(dir);
   assert.equal(again.release, false);
   assert.match(again.reason, /no pending changeset/);
+});
+
+test('an edit or a deletion of a changeset that already shipped is named, so CI refuses it', () => {
+  const dir = repo();
+  merge(dir, 'one', 'patch');
+  merge(dir, 'two', 'patch');
+  assert.equal(run(dir).version, '0.1.1');
+  assert.deepEqual(shippedChangesetEdits(dir), []);
+  merge(dir, 'one', 'minor');
+  sh(dir, 'rm', '-q', '.changeset/two.md');
+  sh(dir, 'commit', '-q', '-m', 'drop two');
+  assert.match(run(dir).reason, /no pending changeset/);
+  assert.deepEqual(shippedChangesetEdits(dir), ['.changeset/one.md', '.changeset/two.md']);
+  merge(dir, 'three', 'patch');
+  assert.deepEqual(shippedChangesetEdits(dir), ['.changeset/one.md', '.changeset/two.md']);
 });
 
 test('two merges close together make one or two correct releases, never a clash', () => {

@@ -4,6 +4,7 @@
 //   apply  write the version and the changelog into the working copy before packing
 //   smoke  install a packed file in an empty folder and start its command
 //   scan   public leak scan of a folder
+//   check  refuse an edit or a deletion of a changeset that already shipped (CI runs it)
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, readdirSync, statSync, mkdtempSync, appendFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -89,6 +90,16 @@ export function pendingChangesets(cwd, packageVersion) {
   return { base, changesets };
 }
 
+// A changeset in the latest v* tag already shipped. The plan reads only changesets added since that tag,
+// so an edit or a deletion of a shipped one releases nothing: name each such file, to refuse it.
+export function shippedChangesetEdits(cwd) {
+  const tags = git(cwd, 'tag', '--list', 'v*').split('\n').filter(Boolean);
+  if (!tags.length) return [];
+  const tag = `v${baseVersion(tags, '0.0.0')}`;
+  return git(cwd, 'diff', '--no-renames', '--diff-filter=MD', '--name-only', tag, '--', '.changeset/*.md')
+    .split('\n').filter((n) => n && n !== '.changeset/README.md');
+}
+
 // Generic public leak scan: nothing private reaches a published file.
 export const LEAK_PATTERNS = [
   ['home folder path', /(?:\/Users\/|\/home\/(?!node\b)|[A-Za-z]:\\Users\\)[A-Za-z0-9._-]+/],
@@ -166,8 +177,16 @@ function main(argv) {
     const hits = scanFolder(rest[0]);
     if (hits.length) { console.error(`leak scan found ${hits.length} hit(s):\n${hits.join('\n')}`); process.exit(1); }
     console.log('leak scan clean');
+  } else if (cmd === 'check') {
+    const edits = shippedChangesetEdits(cwd);
+    if (edits.length) {
+      console.error(`these changesets already shipped, so a change to them releases nothing:\n${edits.join('\n')}\n`
+        + 'Put them back as the release tag has them, and add a new changeset for the new change.');
+      process.exit(1);
+    }
+    console.log('no shipped changeset changed');
   } else {
-    console.error('usage: release.mjs plan <dir> | apply <version> <notes> | smoke <tgz> <version> | scan <dir>');
+    console.error('usage: release.mjs plan <dir> | apply <version> <notes> | smoke <tgz> <version> | scan <dir> | check');
     process.exit(2);
   }
 }
