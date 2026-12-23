@@ -9,7 +9,8 @@
  * it reports a link conflict for bin/gh, leaves the wrapper in place, and its cleanup then deletes the old version. So
  * gh-real is a link to the opt link Homebrew keeps current (<prefix>/opt/gh/bin/gh), never to one version; any other link
  * becomes a link to the absolute path it resolves to. `wrapperRow` names a gh-real that does not run (a link to a deleted
- * version, made before this) and a package manager that writes `gh` again; `poolshark gh install` repairs both.
+ * version, made before this), a gh-real still pinned to one version that runs now, and a package manager that writes `gh`
+ * again; `poolshark gh install` repairs each, and `repair` runs that same install on update with the wrapper's own settings.
  * Install and remove are safe to run twice.
  */
 import fs from "node:fs";
@@ -154,12 +155,18 @@ export function findGh(PATH = "") {
 	return null;
 }
 
-/** The wrapper's state at `bin`: "in place", "broken: gh-real does not run" (a link to a deleted gh), "broken: gh-real is missing", "removed by a gh upgrade" (gh is a real program again and gh-real is still beside it), "not installed", or "no gh". */
+/** Is the gh-real link `file` pinned to one Homebrew version (<prefix>/Cellar/gh/<version>/bin/gh) while the opt link runs? */
+const pinned = (file) => {
+	const to = linkTarget(file);
+	return to !== null && realTarget(file) !== to;
+};
+
+/** The wrapper's state at `bin`: "in place", "pinned to one gh version" (gh-real runs now, but a gh upgrade and cleanup delete it), "broken: gh-real does not run" (a link to a deleted gh), "broken: gh-real is missing", "removed by a gh upgrade" (gh is a real program again and gh-real is still beside it), "not installed", or "no gh". */
 export function wrapperState(bin) {
 	if (!bin || (!exists(bin) && !exists(path.join(path.dirname(bin), REAL_NAME)))) return "no gh";
 	const file = path.join(path.dirname(bin), REAL_NAME);
 	const real = exists(file);
-	if (isWrapper(bin)) return !real ? "broken: gh-real is missing" : runs(file) ? "in place" : "broken: gh-real does not run";
+	if (isWrapper(bin)) return !real ? "broken: gh-real is missing" : !runs(file) ? "broken: gh-real does not run" : pinned(file) ? "pinned to one gh version" : "in place";
 	return real ? "removed by a gh upgrade" : "not installed";
 }
 
@@ -169,6 +176,7 @@ export function wrapperRow(bin) {
 	const row = (detail, warn) => ({ name: "gh", ok: true, code: null, detail, ...(warn ? { warn: true } : {}) });
 	if (state === "in place") return row(`the gh wrapper is in place at ${bin}`);
 	if (state === "removed by a gh upgrade") return row(`a gh upgrade removed the gh wrapper at ${bin}; run \`poolshark gh install\` to put it back`, true);
+	if (state === "pinned to one gh version") return row(`the gh wrapper at ${bin} works, but ${path.join(path.dirname(bin), REAL_NAME)} is pinned to one gh version (${linkTarget(path.join(path.dirname(bin), REAL_NAME))}), which the next gh upgrade deletes; run \`poolshark gh install\``, true);
 	if (state === "not installed") return row(`the gh wrapper is not installed at ${bin}`);
 	if (state === "no gh") return row("no gh found on PATH; the gh wrapper is not installed");
 	const real = path.join(path.dirname(bin), REAL_NAME);
@@ -203,6 +211,27 @@ export function install({ bin, poolshark, cache, group }) {
 	fs.chmodSync(tmp, 0o755);
 	fs.renameSync(tmp, bin);
 	return { changed: true, text: `the gh wrapper is in place at ${bin}; the real gh is ${real}` };
+}
+
+/** The settings a wrapper this version wrote was made with: { poolshark, cache, group }, or null for any other text. */
+export function wrapperSettings(text) {
+	const words = (s) => [...s.matchAll(/'((?:[^']|'\\'')*)'/g)].map((m) => m[1].replace(/'\\''/g, "'"));
+	const cache = /^CACHE=('.*')$/m.exec(text);
+	const pool = /^pool\(\) \{ (.*) "\$@"; \}$/m.exec(text);
+	const group = /pool lend ('(?:[^']|'\\'')*')/.exec(text);
+	if (!text.includes(MARK) || !cache || !pool || !group) return null;
+	return { poolshark: words(pool[1]), cache: words(cache[1])[0], group: words(group[1])[0] };
+}
+
+/**
+ * On update: run `install` again, with the settings the wrapper at `bin` was written with, so a gh-real pinned to one gh
+ * version follows the opt link and the wrapper text is this version's. Returns the `install` result, or null when no
+ * wrapper of this kind is in place at `bin` (none, not installed, or gh-real missing). Throws as `install` does.
+ */
+export function repair(bin) {
+	if (!bin || !isWrapper(bin) || !exists(path.join(path.dirname(bin), REAL_NAME))) return null;
+	const settings = wrapperSettings(fs.readFileSync(bin, "utf8"));
+	return settings ? install({ bin, ...settings }) : null;
 }
 
 /** Put the real gh back at `bin`. Returns { changed, text }. Throws when the wrapper is there but gh-real is not. */
