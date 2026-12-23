@@ -6,10 +6,11 @@ import { BUILT_IN_KINDS } from "./planner.mjs";
 import { codexRefusal } from "../runners/codex.mjs";
 import { openaiRefusal } from "../runners/openai.mjs";
 import { columnProvider, MAX_RUN_MINUTES, PROVIDERS } from "./settings.mjs";
+import { readFlags } from "./flags.mjs";
 
 export const MAX_BATCH_TIMEOUT_MS = 12 * 60 * 60 * 1000;
-const VALUE_FLAGS = new Set(["--kind", "--model", "--cwd", "--permission-mode", "--allowed-tools", "--add-dir", "--system", "--max-tokens", "--batch-timeout", "--timeout", "--repo", "--branch", "--caller", "--deny-settings", "--disallowed-tools", "--env-allow", "--batch-jobs", "--column", "--job-id", "--provider"]);
-const BOOL_FLAGS = new Set(["--batchable", "--credit-only", "--text-only", "--dry-run", "--json"]);
+const VALUE_FLAGS = ["kind", "model", "cwd", "permission-mode", "allowed-tools", "add-dir", "system", "max-tokens", "batch-timeout", "timeout", "repo", "branch", "caller", "deny-settings", "disallowed-tools", "env-allow", "batch-jobs", "column", "job-id", "provider"];
+const BOOL_FLAGS = ["batchable", "credit-only", "text-only", "dry-run", "json"];
 const PERMISSION_MODE_RE = /^[A-Za-z][A-Za-z-]*$/;
 const REPO_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const BRANCH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/;
@@ -27,25 +28,11 @@ export function parseDuration(text) {
 
 /** Parse `run` flags (the words after `run`). Returns the options or `{ error }`. */
 export function parseRunArgs(rest, config) {
-	const out = { batchable: false, creditOnly: false, textOnly: false, dryRun: false, json: false, prompt: null };
-	for (let i = 0; i < rest.length; i++) {
-		const arg = rest[i];
-		if (arg === "--") {
-			out.prompt = rest.slice(i + 1).join(" ");
-			break;
-		}
-		const [flag, inline] = arg.includes("=") ? [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)] : [arg, undefined];
-		if (flag === "--lane") return { error: "--lane is gone: the lanes are chosen from the job (the cloud lane was removed)" };
-		if (VALUE_FLAGS.has(flag)) {
-			const value = inline ?? rest[++i];
-			if (value === undefined) return { error: `${flag} needs a value` };
-			out[camel(flag)] = value;
-		} else if (BOOL_FLAGS.has(flag)) {
-			out[camel(flag)] = true;
-		} else {
-			return { error: `unknown argument ${arg}` };
-		}
-	}
+	const read = readFlags(rest, { values: VALUE_FLAGS, bools: BOOL_FLAGS, prompt: true });
+	if (/^unknown argument --lane(=|$)/.test(read.error ?? "")) return { error: "--lane is gone: the lanes are chosen from the job (the cloud lane was removed)" };
+	if (read.error) return { error: read.error };
+	const out = { batchable: false, creditOnly: false, textOnly: false, dryRun: false, json: false, prompt: read.prompt };
+	for (const [name, value] of Object.entries(read.flags)) out[camel(`--${name}`)] = value;
 	const kinds = [...BUILT_IN_KINDS, ...Object.keys(config.kinds).filter((k) => !BUILT_IN_KINDS.includes(k))];
 	if (!kinds.includes(out.kind)) return { error: `--kind must be one of ${kinds.join(", ")}` };
 	if (out.column !== undefined && !(out.column in config.columns)) return { error: `--column must be one of ${Object.keys(config.columns).join(", ")}` };
