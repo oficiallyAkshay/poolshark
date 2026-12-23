@@ -10,6 +10,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 /** This process's identity on Linux from /proc, else from `ps` and `sysctl` (macOS). Never throws: unknown fields are null. */
 export async function identify(pid, { readFile = fs.readFile, run = runText } = {}) {
@@ -83,7 +84,7 @@ async function linkNew(name, record, link) {
  * Take the lock at `file`. Waits up to `waitMs` (polling every `pollMs`) and returns a release function, or null when
  * the lock stayed with a live owner. `self` is this process's identity (injected in tests).
  */
-export async function acquireLock(file, { waitMs = 5000, pollMs = 25, self, identifyFn = identify, kill, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now, ops = fs } = {}) {
+export async function acquireLock(file, { waitMs = 5000, pollMs = 25, self, identifyFn = identify, kill, sleep = delay, now = Date.now, ops = fs } = {}) {
 	const me = self ?? (await identifyFn(process.pid));
 	const record = JSON.stringify({ pid: me.pid, start: me.start, boot: me.boot, at: now() });
 	await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });

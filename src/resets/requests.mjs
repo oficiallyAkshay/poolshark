@@ -10,9 +10,9 @@
  * `not-claimed` (the rule stopped holding; `why` says how). Only `approved` lets a claim go, once: every later state is final,
  * but a `not-claimed` request opens again when its rule holds again.
  */
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { sha256 as hash } from "../engine/hash.mjs";
 import { writeState } from "../engine/state-file.mjs";
 
 const H = 3_600_000;
@@ -23,7 +23,6 @@ const WAITING = new Set(["open", "approved"]);
 
 export const requestsDir = (stateDir) => path.join(stateDir, "claims", "requests");
 const fileOf = (stateDir, id) => path.join(requestsDir(stateDir), `${id}.json`);
-const hash = (text) => createHash("sha256").update(text).digest("hex");
 
 /** The id of the request for one rule on one account's reset: the same on every machine that reads the same account. */
 export function requestId({ rule, account, grant, resetsLeft, windowEndsAt }) {

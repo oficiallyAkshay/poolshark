@@ -21,6 +21,6 @@ Removed text: dated internal-history comments (`router.mjs`, `run-cli.test.mjs`)
 
 Joined: `src/cli.mjs` is the `poolshark` command. It reads the settings file (`--config`, `POOLSHARK_CONFIG`, or `<state dir>/config.json`), builds the secret chain (env, keychain, 1Password), wires the reset lane into the engine, and adds `tick`, `credit`, `resets`, `lend` and `report`. `scripts/consumer-run.mjs` packs the tarball and runs a consumer's suites on an offline install.
 
-Open differences from `docs/contract.md`: `seed` and `credit-running` are still in the engine (C-CMD-2).
+Open differences from `docs/contract.md`: none for C-CMD-2; only the `credit-running.json` state file remains, with no command.
 
 Added: columns (`columns` setting, `--column` flag, the reset tier and the router's claim step). The default column is `claude-text`: credit, then the pool, then a reset.

@@ -13,6 +13,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { newJobId } from "./remote.mjs";
 import { pidAlive } from "./running.mjs";
 import { stateFolder, writeState } from "./state-file.mjs";
@@ -96,7 +97,7 @@ function signal(pid, sig) {
  * `cancel <id>` of a job on this machine. Returns null when no such job is recorded here, else `{ state }`:
  * "cancelled" (its process stopped: SIGTERM, then SIGKILL after the wait) or "already-done".
  */
-export async function cancelRepoJob(config, id, { waitMs = CANCEL_WAIT_MS, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+export async function cancelRepoJob(config, id, { waitMs = CANCEL_WAIT_MS, sleep = delay } = {}) {
 	let rec;
 	try {
 		rec = JSON.parse(fs.readFileSync(jobFile(config, id), "utf8"));
