@@ -80,7 +80,7 @@ export function otherBranchPushRefusal(prompt, branch) {
 	return null;
 }
 
-/** The job service's /health: `{ reachable, draining }`. A draining service answers 200 but takes no job. A stop (`signal`) ends the request at once. */
+/** The job service's /health: `{ reachable, draining, failed? }`. A draining service answers 200 but takes no job; one that is not ready answers 503 with what failed. A stop (`signal`) ends the request at once. */
 export async function serviceHealth(url, fetch, signal) {
 	try {
 		const timeout = AbortSignal.timeout(4000);
@@ -88,7 +88,8 @@ export async function serviceHealth(url, fetch, signal) {
 		const json = await res.json();
 		const reachable = res.status === 200 && json?.ok === true;
 		// `providers` is the service's own word: one that names none runs Claude jobs only.
-		return { reachable, draining: reachable && json.draining === true, providers: reachable && Array.isArray(json.providers) ? json.providers : ["claude"] };
+		const failed = !reachable && Array.isArray(json?.failed) ? json.failed.filter((f) => typeof f === "string") : [];
+		return { reachable, draining: reachable && json.draining === true, providers: reachable && Array.isArray(json.providers) ? json.providers : ["claude"], ...(failed.length ? { failed } : {}) };
 	} catch {
 		// No answer, or one that is not the service's JSON: the caller reports it as not reachable.
 		return { reachable: false, draining: false };

@@ -71,7 +71,8 @@ export async function doctor(d, { repo } = {}) {
 		return { ok: checks.every((c) => c.ok), checks };
 	}
 	const health = await serviceHealth(target.url, d.fetch, d.signal);
-	if (!health.reachable) checks.push(fail("service", "unreachable", `the job service at ${target.url} does not answer`));
+	if (health.failed) checks.push(fail("service", "unreachable", `the job service at ${target.url} answers but is not ready: ${health.failed.join("; ")}`));
+	else if (!health.reachable) checks.push(fail("service", "unreachable", `the job service at ${target.url} does not answer`));
 	else if (health.draining) checks.push(fail("service", "draining", `the job service at ${target.url} is restarting and takes no new job`));
 	else checks.push(pass("service", `the job service at ${target.url} answers`));
 	const token = await d.keyWalk.named(target.tokenField);
