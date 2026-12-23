@@ -37,6 +37,14 @@ test('CI refuses a change to a shipped changeset, with the tags it needs to see 
   assert.match(ci, /run: node scripts\/release\.mjs check\n/);
 });
 
+test('the required check runs Spillproof as one step, pinned to a full commit, and no workflow runs it as its own job', () => {
+  const ci = workflows.find((w) => w.f === 'ci.yml').yml;
+  assert.match(ci, /^\s+uses: oficiallyAkshay\/spillproof@[0-9a-f]{40} # v\d+\.\d+\.\d+$/m);
+  assert.doesNotMatch(ci, /spillproof@[0-9a-f]{40}[^\n]*\n\s+with:/);
+  assert.deepEqual([...ci.matchAll(/^  ([\w-]+):\n    runs-on:/gm)].map((m) => m[1]), ['ci']);
+  for (const w of workflows.filter((x) => x.f !== 'ci.yml')) assert.doesNotMatch(w.yml, /spillproof/i, w.f);
+});
+
 test('every workflow that runs node sets up its Node version first', () => {
   for (const w of workflows) {
     const at = w.yml.search(/^[^#\n]*\bnode [\w./-]+\.m?js\b/m);

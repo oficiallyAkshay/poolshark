@@ -1,6 +1,7 @@
 # The required status check is the job named `ci`. It runs the repository tests with npm test, refuses a change to a
 # changeset the latest release tag holds (scripts/release.mjs check: the full history gives it the tags), then the leak
-# scan on the tracked files and on the packed file (scripts/leak-scan.mjs). Read-only token, no secrets, no publish.
+# scan on the tracked files and on the packed file (scripts/leak-scan.mjs), and the Spillproof step, which screens the
+# commits the change adds with the general rules only. Read-only token, no secrets, no publish.
 name: ci
 
 on:
@@ -25,6 +26,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+      - name: Refuse a key or private file in the new commits
+        uses: oficiallyAkshay/spillproof@f111f517e6447d79d2fe1494180a2c7cb52fae0e # v0.2.0
       - run: npm test
       - name: Refuse a change to a changeset that already shipped
         run: node scripts/release.mjs check
