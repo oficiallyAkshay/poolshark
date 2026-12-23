@@ -660,3 +660,13 @@ test("no line of the help or of an unknown-command usage is longer than 80 chara
 	await run(tick, { env: tick.env });
 	assert.ok(longest(tick.err) <= 80, `tick usage has a line of ${longest(tick.err)} characters`);
 });
+
+test("the help and the run usage line name every run flag that takes a value", async () => {
+	const flags = ["--kind", "--model", "--cwd", "--permission-mode", "--allowed-tools", "--add-dir", "--system", "--max-tokens", "--batch-timeout", "--timeout", "--repo", "--branch", "--caller", "--deny-settings", "--disallowed-tools", "--env-allow", "--batch-jobs", "--column", "--job-id", "--provider"];
+	const bad = fakeProc(["run", "--kind", "mechanical", "--bogus"], { POOLSHARK_STATE_DIR: setup() });
+	assert.equal(await run(bad, { env: bad.env }), 2);
+	for (const flag of flags) {
+		assert.match(HELP, new RegExp(`${flag} [<a-z]`), flag);
+		assert.match(bad.err, new RegExp(`${flag} [<a-z]`), `run usage: ${flag}`);
+	}
+});
