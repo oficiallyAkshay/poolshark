@@ -264,7 +264,7 @@ export function install({ bin, dir, PATH, poolshark, cache, group, run = runBrew
 		old = fs.readFileSync(wrapper, "utf8");
 	} catch {}
 	if (old !== text) {
-		fs.mkdirSync(dir, { recursive: true });
+		fs.mkdirSync(dir, { recursive: true, mode: 0o755 });
 		const tmp = `${wrapper}.poolshark-${process.pid}`;
 		fs.writeFileSync(tmp, text, { mode: 0o755 });
 		fs.chmodSync(tmp, 0o755);
