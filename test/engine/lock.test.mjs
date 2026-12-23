@@ -162,3 +162,34 @@ test("a dead lock that vanished before the takeover leaves the name free", async
 	assert.equal(renames, 1);
 	await release();
 });
+
+test("a takeover raced by two more acquirers never leaves two holders", async () => {
+	const file = lockFile();
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	const dead = { pid: 2 ** 22 + 21, start: "s0", boot: "b1", at: 0 };
+	fs.writeFileSync(file, JSON.stringify(dead));
+	const kill = (pid) => {
+		if (pid === dead.pid) throw Object.assign(new Error("gone"), { code: "ESRCH" });
+	};
+	let inner = false;
+	let b = false;
+	let c = false;
+	const ops = {
+		link: (x, y) => fs.promises.link(x, y),
+		rename: async (from, to) => {
+			if (!inner) {
+				inner = true;
+				b = Boolean(await acquireLock(file, { ...lockOpts, kill, waitMs: 20 }));
+				c = Boolean(await acquireLock(file, { ...lockOpts, kill, waitMs: 20 }));
+			}
+			return fs.promises.rename(from, to);
+		},
+	};
+	const a = await acquireLock(file, { ...lockOpts, kill, ops });
+	assert.ok(a);
+	console.log("B holds:", b, "C holds:", c);
+	assert.equal(b, false);
+	assert.equal(c, false, "C holds: false");
+	await a();
+	assert.equal(fs.existsSync(`${file}.take`), false);
+});

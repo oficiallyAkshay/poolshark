@@ -4,8 +4,8 @@
  *
  * The lock file is created with link(2), which fails when the name exists, so two processes never both hold it.
  * A lock whose owner is gone (no such process, or a process with the same ID but another start or boot time) is moved
- * aside under a unique name and checked: only the record that was read as dead is dropped; a live record moved by a
- * race is linked back. Nothing here blocks the event loop.
+ * aside under a unique name, by one taker at a time and only after the record is read again and still matches the dead
+ * one, so a live record is never moved and the name is never freed under it. Nothing here blocks the event loop.
  */
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
@@ -92,29 +92,51 @@ export async function acquireLock(file, { waitMs = 5000, pollMs = 25, self, iden
 		// Gone between the link and the read: the holder released it; try again at once.
 		if (seen === null) continue;
 		if (seen.owner === null || !(await ownerAlive(seen.owner, { identifyFn, kill }))) {
-			if (await takeOver(file, seen.raw, ops)) continue;
+			if (await takeOver(file, seen.raw, ops, { me, identifyFn, kill })) continue;
 		}
 		if (now() >= giveUpAt) return null;
 		await sleep(pollMs);
 	}
 }
 
-/** Move a dead owner's lock aside. A record that changed under us (a live owner) is put back. True when the name is free. */
-async function takeOver(file, deadRaw, ops) {
-	const aside = `${file}.${unique()}.dead`;
+/**
+ * Drop a dead owner's lock. Takers go through a second name (`<file>.take`, made with link(2) like the lock), and the
+ * record is read again under it, so the lock name is only ever freed while it still holds the dead record: a live
+ * record that replaced it is never moved aside. False when the name is not free (a changed record, or another taker).
+ */
+async function takeOver(file, deadRaw, ops, { me, identifyFn, kill }) {
+	const guard = `${file}.take`;
+	const mine = JSON.stringify({ pid: me.pid, start: me.start, boot: me.boot });
+	const tmp = `${file}.${unique()}.tmp`;
+	await fs.writeFile(tmp, mine, { mode: 0o600 });
 	try {
-		await ops.rename(file, aside);
-	} catch {
-		return true;
-	}
-	const moved = await readOwner(aside);
-	if (moved?.raw !== deadRaw) {
-		await fs.link(aside, file).catch(() => {});
-		await fs.unlink(aside).catch(() => {});
+		await fs.link(tmp, guard);
+	} catch (e) {
+		await fs.unlink(tmp).catch(() => {});
+		if (e?.code !== "EEXIST") throw e;
+		// A taker that died holding the guard must not block the lock for good.
+		const g = await readOwner(guard);
+		if (g && (g.owner === null || !(await ownerAlive(g.owner, { identifyFn, kill })))) {
+			if ((await readOwner(guard))?.raw === g.raw) await fs.unlink(guard).catch(() => {});
+		}
 		return false;
 	}
-	await fs.unlink(aside).catch(() => {});
-	return true;
+	await fs.unlink(tmp).catch(() => {});
+	try {
+		const again = await readOwner(file);
+		if (again === null) return true;
+		if (again.raw !== deadRaw) return false;
+		const aside = `${file}.${unique()}.dead`;
+		try {
+			await ops.rename(file, aside);
+		} catch {
+			return true;
+		}
+		await fs.unlink(aside).catch(() => {});
+		return true;
+	} finally {
+		await releaseLock(guard, mine);
+	}
 }
 
 /** Remove the lock only while it still holds this holder's record. */
