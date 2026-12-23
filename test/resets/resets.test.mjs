@@ -410,3 +410,7 @@ test("ask mode: a dry run makes no request and plans only an approved, due claim
 	assert.equal(out.claimed.length, 1);
 	assert.deepEqual(listRequests(auto.dir, NOW), []);
 });
+
+test("listText with no login says so, never an empty line", () => {
+	assert.match(listText([]), /no login/);
+});

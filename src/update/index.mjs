@@ -87,6 +87,8 @@ export function plan({ versions, running, setting = "auto", failed = [] }) {
 	const waiting = newer.filter((v) => major(v) > major(running)).at(-1) ?? null;
 	if (next) return { action: "install", version: next, waiting, reason: `${running} -> ${next}` };
 	if (waiting) return { action: "notice", version: waiting, waiting, reason: `version ${waiting} is a major version: it waits for a person (npm install -g ${PACKAGE}@${waiting})` };
+	const skipped = versions.filter((v) => SEMVER.test(v) && compareVersions(v, running) > 0 && failed.includes(v) && major(v) === major(running)).sort(compareVersions).at(-1);
+	if (skipped) return { action: "none", reason: `${running} stays: ${skipped} is not tried again (it was rolled back or did not start); a newer version is installed when one comes out` };
 	return { action: "none", reason: `${running} is the newest allowed version` };
 }
 
