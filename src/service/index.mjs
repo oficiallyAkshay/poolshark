@@ -128,6 +128,10 @@ export async function machineHealth({ config, stateDir = config.stateDir, env = 
 	return failed;
 }
 
+/** A done job record is kept this long after it ended; after that its id is no longer seen (docs/job-runner.md). */
+export const JOB_RECORD_KEEP_MS = 14 * 24 * 3600 * 1000;
+const JOB_PRUNE_EVERY_MS = 6 * 3600 * 1000;
+
 /**
  * The service. `deps`: config (with `service`), token, stateDir, command ([program, ...args] that starts this package's
  * command), env, exec, now, health (an async function that lists what a job would lack here; none means healthy) and
@@ -222,11 +226,32 @@ export function createService({ config, token, stateDir = config.stateDir, comma
 		} finally {
 			await work?.cleanup?.().catch(() => {});
 		}
-		step(id, done.exitCode === 0 ? "done" : `ended: ${String(done.reason ?? `exit ${done.exitCode}`).slice(0, 200)}`);
-		write(id, { ...read(id), state: "done", status: 200, body: done, endedAt: new Date(now()).toISOString() });
-		live.delete(id);
-		if (live.size === 0) onIdle?.();
+		// The slot is freed whatever the final write does: a throwing write must not leave the id in `live`.
+		try {
+			step(id, done.exitCode === 0 ? "done" : `ended: ${String(done.reason ?? `exit ${done.exitCode}`).slice(0, 200)}`);
+			write(id, { ...read(id), state: "done", status: 200, body: done, endedAt: new Date(now()).toISOString() });
+		} finally {
+			live.delete(id);
+			if (live.size === 0) onIdle?.();
+		}
 	}
+
+	/** Removes done records that ended more than JOB_RECORD_KEEP_MS ago; returns how many. A record in `live` is never touched. */
+	const prune = () => {
+		let removed = 0;
+		for (const name of fs.readdirSync(jobsDir)) {
+			const id = name.replace(/\.json$/, "");
+			if (!JOB_ID_RE.test(id) || live.has(id)) continue;
+			const rec = read(id);
+			const ended = Date.parse(rec?.endedAt ?? "");
+			if (rec?.state === "done" && now() - ended > JOB_RECORD_KEEP_MS) {
+				fs.rmSync(file(id), { force: true });
+				removed++;
+			}
+		}
+		return removed;
+	};
+	prune();
 
 	const send = (res, status, json, headers = {}) => {
 		res.writeHead(status, { "content-type": "application/json", ...headers });
@@ -315,7 +340,7 @@ export function createService({ config, token, stateDir = config.stateDir, comma
 		draining = true;
 		return live.size === 0 ? Promise.resolve() : new Promise((resolve) => (onIdle = resolve));
 	};
-	return { server, handle, drain, jobs: live };
+	return { server, handle, drain, prune, jobs: live };
 }
 
 /** `serve`: listen until the signal aborts, then drain and close. Resolves with the exit code. */
@@ -329,6 +354,12 @@ export async function serve({ config, token, command, signal, stderr, env, exec,
 		return 1;
 	}
 	const s = createService({ config, token, command, env, exec, readPoolList, health });
+	const pruning = setInterval(() => {
+		try {
+			s.prune();
+		} catch {}
+	}, JOB_PRUNE_EVERY_MS);
+	pruning.unref();
 	await new Promise((resolve, reject) => {
 		s.server.once("error", reject);
 		s.server.listen(config.service.port, config.service.host, resolve);
@@ -339,6 +370,7 @@ export async function serve({ config, token, command, signal, stderr, env, exec,
 	stderr(`[${config.name}] job service listening on ${config.service.host}:${s.server.address().port}\n`);
 	await new Promise((resolve) => (signal?.aborted ? resolve() : signal?.addEventListener("abort", resolve, { once: true })));
 	stderr(`[${config.name}] job service draining\n`);
+	clearInterval(pruning);
 	await s.drain();
 	await new Promise((resolve) => s.server.close(resolve));
 	fs.rmSync(pidFile, { force: true });
