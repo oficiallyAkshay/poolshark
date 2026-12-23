@@ -1,20 +1,20 @@
 /**
- * src/gh-wrapper.mjs: `poolshark gh install | remove`. The wrapper is a small shell script put in the place of `gh`; the
- * real program is kept beside it as `gh-real`. The wrapper sends the REST reads of a repository (`gh api repos/...` with no
- * write flag, `gh run view`, `gh run list`) to a GitHub App token that `poolshark lend <group>` gives, so these reads do
- * not spend the login's hourly budget. Every other call, and a read the lent token is refused, goes to the real gh with
- * the login, unchanged. A rate-limit answer is told to the pool with `poolshark report`. `GH_POOL=off` turns it off.
+ * src/gh-wrapper.mjs: `poolshark gh install | remove`. The wrapper is a small shell script at `<stateDir>/bin/gh`, a folder
+ * the user puts ahead of the real gh's folder on PATH; the real gh stays where its package manager put it, and the wrapper
+ * runs it by that path. The wrapper sends the REST reads of a repository (`gh api repos/...` with no write flag, `gh run
+ * view`, `gh run list`) to a GitHub App token that `poolshark lend <group>` gives, so these reads do not spend the login's
+ * hourly budget. Every other call, and a read the lent token is refused, goes to the real gh with the login, unchanged. A
+ * rate-limit answer is told to the pool with `poolshark report`. `GH_POOL=off` turns it off.
  *
- * Homebrew keeps gh as a link, bin/gh -> ../Cellar/gh/<version>/bin/gh. `brew upgrade gh` does not write over the wrapper:
- * it reports a link conflict for bin/gh, leaves the wrapper in place, and its cleanup then deletes the old version. So
- * gh-real is a link to the opt link Homebrew keeps current (<prefix>/opt/gh/bin/gh), never to one version; any other link
- * becomes a link to the absolute path it resolves to. `wrapperRow` names a gh-real that does not run (a link to a deleted
- * version, made before this), a gh-real still pinned to one version that runs now, and a package manager that writes `gh`
- * again; `poolshark gh install` repairs each, and `repair` runs that same install on update with the wrapper's own settings.
- * Install and remove are safe to run twice.
+ * The wrapper takes no path a package manager owns. An earlier layout wrote it in the place of gh and kept the real gh
+ * beside it as gh-real; with Homebrew that made `brew upgrade gh` and `brew reinstall gh` fail their link step (bin/gh was
+ * a file, not Homebrew's link) and leave the new version unlinked, so its completions and man pages were gone.
+ * `poolshark gh install` moves such a wrapper: it puts Homebrew's own relative link back at bin/gh and runs `brew link gh`
+ * for the rest. Install and remove are safe to run twice.
  */
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 
 export const REAL_NAME = "gh-real";
 const MARK = "# poolshark gh wrapper";
@@ -85,7 +85,7 @@ exec "$REAL" "$@"
 `;
 }
 
-/** Is this file a Pool Shark gh wrapper (this one, or an earlier hand-placed one that keeps the real gh as gh-real)? */
+/** Is this file a Pool Shark gh wrapper (this one, an in-place one of the earlier layout, or a hand-placed one that keeps the real gh as gh-real)? */
 export function isWrapper(file) {
 	let head;
 	try {
@@ -97,7 +97,7 @@ export function isWrapper(file) {
 		return false;
 	}
 	// Any script (the real gh is a compiled program), so a hand-placed wrapper in another shell is never taken for the real gh.
-	return head.startsWith("#!") && head.includes(REAL_NAME) && /pool ?shark/i.test(head);
+	return head.startsWith("#!") && /pool ?shark/i.test(head) && (head.includes(REAL_NAME) || head.includes(MARK));
 }
 
 const exists = (file) => {
@@ -127,14 +127,6 @@ const linkTarget = (link) => {
 	}
 };
 
-/** What gh-real links to for the link `link`: Homebrew's opt link for a link into its Cellar (when it runs), else the absolute path `link` points at; null when `link` is no link. */
-function realTarget(link) {
-	const to = linkTarget(link);
-	const brew = to && /^(.*)\/Cellar\/gh\/[^/]+\/bin\/gh$/.exec(to);
-	const opt = brew && path.join(brew[1], "opt", "gh", "bin", "gh");
-	return opt && runs(opt) ? opt : to;
-}
-
 /** Make `file` a link to `target`, in one rename. */
 function relink(file, target) {
 	const tmp = `${file}.poolshark-${process.pid}`;
@@ -143,9 +135,12 @@ function relink(file, target) {
 	fs.renameSync(tmp, file);
 }
 
-/** The first executable `gh` on PATH, or null. */
-export function findGh(PATH = "") {
+const same = (a, b) => path.resolve(a) === path.resolve(b);
+
+/** The first executable `gh` on PATH, or null; a folder that is `skip` (the wrapper's own folder) is passed over. */
+export function findGh(PATH = "", skip = null) {
 	for (const dir of PATH.split(path.delimiter).filter(Boolean)) {
+		if (skip && same(dir, skip)) continue;
 		const file = path.join(dir, "gh");
 		try {
 			fs.accessSync(file, fs.constants.X_OK);
@@ -155,62 +150,130 @@ export function findGh(PATH = "") {
 	return null;
 }
 
-/** Is the gh-real link `file` pinned to one Homebrew version (<prefix>/Cellar/gh/<version>/bin/gh) while the opt link runs? */
-const pinned = (file) => {
-	const to = linkTarget(file);
-	return to !== null && realTarget(file) !== to;
-};
-
-/** The wrapper's state at `bin`: "in place", "pinned to one gh version" (gh-real runs now, but a gh upgrade and cleanup delete it), "broken: gh-real does not run" (a link to a deleted gh), "broken: gh-real is missing", "removed by a gh upgrade" (gh is a real program again and gh-real is still beside it), "not installed", or "no gh". */
-export function wrapperState(bin) {
-	if (!bin || (!exists(bin) && !exists(path.join(path.dirname(bin), REAL_NAME)))) return "no gh";
-	const file = path.join(path.dirname(bin), REAL_NAME);
-	const real = exists(file);
-	if (isWrapper(bin)) return !real ? "broken: gh-real is missing" : !runs(file) ? "broken: gh-real does not run" : pinned(file) ? "pinned to one gh version" : "in place";
-	return real ? "removed by a gh upgrade" : "not installed";
+/** The real gh a wrapper at `file` runs (its REAL line), or null. */
+export function realOf(file) {
+	try {
+		const m = /^REAL='((?:[^']|'\\'')*)'$/m.exec(fs.readFileSync(file, "utf8"));
+		return m ? m[1].replace(/'\\''/g, "'") : null;
+	} catch {
+		return null;
+	}
 }
 
-/** The `gh` line of `poolshark doctor`: the wrapper's state. It only tells (`ok` is always true); `warn` marks a state that `poolshark gh install` repairs. */
-export function wrapperRow(bin) {
-	const state = wrapperState(bin);
+/** The opt link Homebrew keeps current, for a real gh `real` pinned to one version (<prefix>/Cellar/gh/<version>/bin/gh) while that opt link runs; else null. */
+const pinnedTo = (real) => {
+	const brew = real && /^(.*)\/Cellar\/gh\/[^/]+\/bin\/gh$/.exec(real);
+	const opt = brew && path.join(brew[1], "opt", "gh", "bin", "gh");
+	return opt && runs(opt) ? opt : null;
+};
+
+/** Is `bin` a wrapper of the earlier layout: in the place of gh, with the real gh beside it as gh-real? */
+const inPlace = (bin) => Boolean(bin) && isWrapper(bin) && exists(path.join(path.dirname(bin), REAL_NAME));
+
+/** Is `dir` ahead of the folder of `bin` on PATH? */
+const ahead = (PATH, dir, bin) => {
+	const dirs = (PATH ?? "").split(path.delimiter).filter(Boolean);
+	const at = dirs.findIndex((d) => same(d, dir));
+	const own = dirs.findIndex((d) => same(d, path.dirname(bin)));
+	return at !== -1 && (own === -1 || at < own);
+};
+
+/**
+ * The wrapper's state, by PATH and its folder `dir`: "in place", "old layout" (a wrapper in the place of gh, with gh-real
+ * beside it), "pinned to one gh version" (the wrapper runs <prefix>/Cellar/gh/<version>/bin/gh, which the next gh upgrade
+ * and cleanup delete), "not first on PATH" (the wrapper is in `dir`, but another gh comes first), "broken: the real gh does not run",
+ * "removed by a gh upgrade" (gh-real of the earlier layout is still beside a gh that a package manager wrote again), "not
+ * installed", or "no gh".
+ */
+export function wrapperState({ PATH = "", dir }) {
+	const first = findGh(PATH);
+	if (inPlace(first)) return "old layout";
+	const wrapper = path.join(dir, "gh");
+	if (isWrapper(wrapper)) {
+		if (!runs(realOf(wrapper) ?? "")) return "broken: the real gh does not run";
+		if (pinnedTo(realOf(wrapper))) return "pinned to one gh version";
+		return first && same(first, wrapper) ? "in place" : "not first on PATH";
+	}
+	if (!first) return "no gh";
+	return exists(path.join(path.dirname(first), REAL_NAME)) ? "removed by a gh upgrade" : "not installed";
+}
+
+/** The `gh` line of `poolshark doctor`: the wrapper's state. It only tells (`ok` is always true); `warn` marks a state the user repairs. */
+export function wrapperRow({ PATH = "", dir }) {
+	const state = wrapperState({ PATH, dir });
 	const row = (detail, warn) => ({ name: "gh", ok: true, code: null, detail, ...(warn ? { warn: true } : {}) });
-	if (state === "in place") return row(`the gh wrapper is in place at ${bin}`);
-	if (state === "removed by a gh upgrade") return row(`a gh upgrade removed the gh wrapper at ${bin}; run \`poolshark gh install\` to put it back`, true);
-	if (state === "pinned to one gh version") return row(`the gh wrapper at ${bin} works, but ${path.join(path.dirname(bin), REAL_NAME)} is pinned to one gh version (${linkTarget(path.join(path.dirname(bin), REAL_NAME))}), which the next gh upgrade deletes; run \`poolshark gh install\``, true);
-	if (state === "not installed") return row(`the gh wrapper is not installed at ${bin}`);
-	if (state === "no gh") return row("no gh found on PATH; the gh wrapper is not installed");
-	const real = path.join(path.dirname(bin), REAL_NAME);
-	if (state === "broken: gh-real does not run") return row(`the gh wrapper at ${bin} cannot run: ${real} does not run (it points at ${linkTarget(real) ?? "no program"}); run \`poolshark gh install\` to repair it`, true);
-	return row(`the gh wrapper at ${bin} cannot run: ${path.join(path.dirname(bin), REAL_NAME)} is missing`, true);
+	const wrapper = path.join(dir, "gh");
+	const first = findGh(PATH);
+	if (state === "in place") return row(`the gh wrapper is in place at ${wrapper}; the real gh is ${realOf(wrapper)}`);
+	if (state === "old layout") return row(`the gh wrapper at ${first} is in the place of gh, so a gh upgrade cannot link gh; run \`poolshark gh install\` to move it to ${wrapper}`, true);
+	if (state === "pinned to one gh version") return row(`the gh wrapper at ${wrapper} works, but it runs ${realOf(wrapper)}, pinned to one gh version, which the next gh upgrade deletes; run \`poolshark gh install\``, true);
+	if (state === "not first on PATH") return row(`the gh wrapper is at ${wrapper}, but ${first ?? "no gh"} comes first on PATH; put ${dir} ahead of it on PATH`, true);
+	if (state === "broken: the real gh does not run") return row(`the gh wrapper at ${wrapper} cannot run: the real gh ${realOf(wrapper) ?? "it names"} does not run; run \`poolshark gh install\` to repair it`, true);
+	if (state === "removed by a gh upgrade") return row(`a gh upgrade removed the gh wrapper at ${first}; run \`poolshark gh install\` to put it in ${wrapper}`, true);
+	if (state === "not installed") return row(`the gh wrapper is not installed; gh is ${first}`);
+	return row("no gh found on PATH; the gh wrapper is not installed");
 }
 
 /**
- * Put the wrapper at `bin`. A real gh there becomes gh-real (an upgraded gh replaces the older gh-real); a gh that is a link
- * makes gh-real a link to `realTarget`. A wrapper already there is rewritten only when its text differs, and its gh-real
- * link is pointed at `realTarget` when it points elsewhere. Returns { changed, text }. Throws an Error with a plain message.
+ * Put the real gh back at `bin` from the gh-real beside it, and delete gh-real. A gh-real that points into a Homebrew
+ * prefix gives bin/gh Homebrew's own relative link to the version opt/gh names, and `brew link gh` then links the rest of
+ * that version (completions, man pages) that a failed link step left out. Returns a note on brew, or "".
  */
-export function install({ bin, poolshark, cache, group }) {
-	if (!bin) throw new Error("no gh found on PATH; name it with --bin <path of gh>");
+function putBack(bin, run) {
 	const real = path.join(path.dirname(bin), REAL_NAME);
-	const text = wrapperScript({ real, poolshark, cache, group });
-	if (isWrapper(bin)) {
-		if (!exists(real)) throw new Error(`${bin} is a wrapper but ${real} is missing; put the real gh there first`);
-		const target = realTarget(real);
-		const moved = target !== null && target !== linkTarget(real);
-		if (moved) relink(real, target);
-		if (!runs(real)) throw new Error(`${bin} is a wrapper but ${real} does not run; put the real gh there first`);
-		if (!moved && fs.readFileSync(bin, "utf8") === text) return { changed: false, text: `the gh wrapper is already in place at ${bin}` };
-	} else {
-		if (!exists(bin)) throw new Error(`${bin} does not exist`);
-		const target = realTarget(bin);
-		if (target) relink(real, target);
-		else fs.renameSync(bin, real);
+	if (!exists(real)) throw new Error(`${real} is missing, so the real gh cannot be put back at ${bin}`);
+	const to = linkTarget(real);
+	const brew = to && /^(.*)\/(?:opt\/gh|Cellar\/gh\/[^/]+)\/bin\/gh$/.exec(to);
+	const opt = brew && path.join(brew[1], "opt", "gh", "bin", "gh");
+	if (opt && runs(opt)) {
+		relink(bin, path.relative(fs.realpathSync(path.dirname(bin)), fs.realpathSync(opt)));
+		fs.rmSync(real);
+		const brewBin = path.join(brew[1], "bin", "brew");
+		if (!runs(brewBin)) return "";
+		const r = run(brewBin, ["link", "gh"]);
+		return r.status === 0 ? "; Homebrew's links for gh are back" : `; \`brew link gh\` failed, so run it yourself: ${String(r.stderr ?? "").trim().split("\n")[0]}`;
 	}
-	const tmp = `${bin}.poolshark-${process.pid}`;
-	fs.writeFileSync(tmp, text, { mode: 0o755 });
-	fs.chmodSync(tmp, 0o755);
-	fs.renameSync(tmp, bin);
-	return { changed: true, text: `the gh wrapper is in place at ${bin}; the real gh is ${real}` };
+	if (!runs(real)) throw new Error(`${real} does not run, so the real gh cannot be put back at ${bin}`);
+	fs.renameSync(real, bin);
+	return "";
+}
+
+const runBrew = (file, args) => spawnSync(file, args, { encoding: "utf8", env: { ...process.env, HOMEBREW_NO_AUTO_UPDATE: "1" } });
+
+/**
+ * Put the wrapper at `<dir>/gh`, running the real gh `bin`. A wrapper of the earlier layout at `bin` is moved: the real gh is
+ * put back at `bin` first (`putBack`). A gh-real of the earlier layout left beside a gh that a package manager wrote again is
+ * deleted. A wrapper already in `dir` is rewritten only when its text differs. `PATH` adds a hint when `dir` is not ahead of
+ * the real gh's folder. Returns { changed, text }. Throws an Error with a plain message.
+ */
+export function install({ bin, dir, PATH, poolshark, cache, group, run = runBrew }) {
+	if (!bin) throw new Error("no gh found on PATH; name it with --bin <path of gh>");
+	const wrapper = path.join(dir, "gh");
+	let changed = false;
+	let note = "";
+	if (inPlace(bin)) {
+		note = putBack(bin, run);
+		changed = true;
+	} else if (isWrapper(bin)) throw new Error(`${bin} is a gh wrapper, not the real gh; name the real gh with --bin <path of gh>`);
+	else if (exists(path.join(path.dirname(bin), REAL_NAME)) && runs(bin)) fs.rmSync(path.join(path.dirname(bin), REAL_NAME));
+	if (!exists(bin)) throw new Error(`${bin} does not exist`);
+	if (!runs(bin)) throw new Error(`${bin} does not run; name the real gh with --bin <path of gh>`);
+	const text = wrapperScript({ real: bin, poolshark, cache, group });
+	let old = null;
+	try {
+		old = fs.readFileSync(wrapper, "utf8");
+	} catch {}
+	if (old !== text) {
+		fs.mkdirSync(dir, { recursive: true });
+		const tmp = `${wrapper}.poolshark-${process.pid}`;
+		fs.writeFileSync(tmp, text, { mode: 0o755 });
+		fs.chmodSync(tmp, 0o755);
+		fs.renameSync(tmp, wrapper);
+		changed = true;
+	}
+	const hint = PATH === undefined || ahead(PATH, dir, bin) ? "" : `; put ${dir} ahead of ${path.dirname(bin)} on PATH, for example with export PATH="${dir}:$PATH" in your shell profile`;
+	if (!changed) return { changed, text: `the gh wrapper is already in place at ${wrapper}${hint}` };
+	return { changed, text: `the gh wrapper is in place at ${wrapper}; the real gh is ${bin}${note}${hint}` };
 }
 
 /** The settings a wrapper this version wrote was made with: { poolshark, cache, group }, or null for any other text. */
@@ -224,26 +287,40 @@ export function wrapperSettings(text) {
 }
 
 /**
- * On update: run `install` again, with the settings the wrapper at `bin` was written with, so a gh-real pinned to one gh
- * version follows the opt link and the wrapper text is this version's. Returns the `install` result, or null when no
- * wrapper of this kind is in place at `bin` (none, not installed, or gh-real missing). Throws as `install` does.
+ * On update and tick: run `install` again with the settings the wrapper was written with, so a wrapper of the earlier
+ * layout moves to `<dir>/gh` (and Homebrew gets its links back), a wrapper pinned to one gh version runs the gh on PATH,
+ * and the wrapper text is this version's. The real gh is the one the wrapper runs, when that runs and is not pinned; else
+ * the first gh on PATH past `dir`. Returns the `install` result, or null when no wrapper this version can read is in place.
+ * Throws as `install` does.
  */
-export function repair(bin) {
-	if (!bin || !isWrapper(bin) || !exists(path.join(path.dirname(bin), REAL_NAME))) return null;
-	const settings = wrapperSettings(fs.readFileSync(bin, "utf8"));
-	return settings ? install({ bin, ...settings }) : null;
+export function repair({ PATH = "", dir, run = runBrew }) {
+	const found = findGh(PATH, dir);
+	const wrapper = path.join(dir, "gh");
+	const source = inPlace(found) ? found : isWrapper(wrapper) ? wrapper : null;
+	const settings = source && wrapperSettings(fs.readFileSync(source, "utf8"));
+	if (!settings) return null;
+	let bin = found;
+	if (source === wrapper) {
+		const real = realOf(wrapper);
+		bin = real && runs(real) && !pinnedTo(real) ? real : (found ?? pinnedTo(real));
+	}
+	return install({ bin, dir, PATH, ...settings, run });
 }
 
-/** Put the real gh back at `bin`. Returns { changed, text }. Throws when the wrapper is there but gh-real is not. */
-export function remove({ bin, cache }) {
-	if (!bin) return { changed: false, text: "no gh found on PATH; nothing to remove" };
-	const real = path.join(path.dirname(bin), REAL_NAME);
-	if (exists(bin) && !isWrapper(bin)) return { changed: false, text: `the gh wrapper is not installed at ${bin}` };
-	if (!exists(real)) {
-		if (!exists(bin)) return { changed: false, text: `no gh at ${bin}; nothing to remove` };
-		throw new Error(`${real} is missing, so the real gh cannot be put back at ${bin}`);
+/** Delete the wrapper at `<dir>/gh` and the kept token; a wrapper of the earlier layout at `bin` gives the real gh back to `bin`. Returns { changed, text }. Throws when that wrapper is there but gh-real is not. */
+export function remove({ bin, dir, cache, run = runBrew }) {
+	const wrapper = path.join(dir, "gh");
+	let changed = false;
+	let note = "";
+	if (bin && isWrapper(bin) && !same(bin, wrapper)) {
+		note = putBack(bin, run);
+		changed = true;
 	}
-	fs.renameSync(real, bin);
+	if (isWrapper(wrapper)) {
+		fs.rmSync(wrapper);
+		changed = true;
+	}
+	if (!changed) return { changed, text: "the gh wrapper is not installed" };
 	if (cache) fs.rmSync(cache, { force: true });
-	return { changed: true, text: `the real gh is back at ${bin}` };
+	return { changed, text: `the gh wrapper is removed${bin ? `; gh is ${bin}` : ""}${note}` };
 }
