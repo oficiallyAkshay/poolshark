@@ -734,3 +734,25 @@ test("the help and the run usage line name every run flag that takes a value", a
 		assert.match(bad.err, new RegExp(`${flag} [<a-z]`), `run usage: ${flag}`);
 	}
 });
+
+test("gh calls prints the totals of the call log, the login's share and the first line, and says when the window is longer than the log", async () => {
+	const dir = setup({});
+	const env = { POOLSHARK_STATE_DIR: dir, PATH: "/usr/bin:/bin" };
+	const logs = path.join(dir, "gh-calls");
+	fs.mkdirSync(logs);
+	const now = Date.now();
+	const at = (s) => Math.floor((now - s * 1000) / 1000);
+	fs.writeFileSync(path.join(logs, "20300101"), [`${at(1000)} rest login -`, `${at(300)} rest app:reader -`, `${at(200)} pr-read login refused`, `${at(100)} merge merge -`, `${at(50)} write own -`].join("\n") + "\n");
+	const plain = fakeProc(["gh", "calls", "--since", "10m"], env);
+	assert.equal(await run(plain, { env, now: () => now }), 0, plain.err);
+	assert.match(plain.out, /: 4\n/);
+	assert.match(plain.out, /rest: 1/);
+	assert.match(plain.out, /login share: 25%/);
+	assert.match(plain.out, /the log's first line is at /);
+	assert.doesNotMatch(plain.out, /incomplete/);
+	const json = fakeProc(["gh", "calls", "--since", "24h", "--json"], env);
+	assert.equal(await run(json, { env, now: () => now }), 0, json.err);
+	const j = JSON.parse(json.out);
+	assert.deepEqual([j.total, j.complete, j.loginPercent, j.byToken], [5, false, 40, { "app:reader": 1, login: 2, merge: 1, own: 1 }]);
+	for (const args of [["gh", "calls", "--since", "soon"], ["gh", "calls", "--bin", "x"]]) assert.equal(await run(fakeProc(args, env), { env }), 2, args.join(" "));
+});

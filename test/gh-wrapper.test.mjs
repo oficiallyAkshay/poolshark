@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { run } from "../src/cli.mjs";
+import { readCalls } from "../src/gh-calls.mjs";
 import { doctorLines } from "../src/engine/doctor.mjs";
 import { findGh, install, isWrapper, loginProfile, realOf, remove, repair, wrapperRow, wrapperScript, wrapperSettings, wrapperState } from "../src/gh-wrapper.mjs";
 
@@ -610,7 +611,7 @@ test("poolshark update and tick run gh install again for a wrapper in place, so 
 test("poolshark gh: a missing or unknown word, an unknown flag, a group name that is not a GitHub group and a group with no app in the group file exit 2 with the usage line and change nothing", async () => {
 	const b = box();
 	const env = { POOLSHARK_STATE_DIR: path.join(b.dir, "state"), PATH: path.dirname(b.bin) };
-	for (const [argv, why] of [[["gh"], /gh needs install or remove/], [["gh", "upgrade"], /unknown argument upgrade/], [["gh", "install", "--nope"], /unknown argument --nope/], [["gh", "remove", "--group", "github-reads"], /unknown argument --group/], [["gh", "install", "--group", "pages"], /--group must be a GitHub App group/]]) {
+	for (const [argv, why] of [[["gh"], /gh needs install, remove or calls/], [["gh", "upgrade"], /unknown argument upgrade/], [["gh", "install", "--nope"], /unknown argument --nope/], [["gh", "remove", "--group", "github-reads"], /unknown argument --group/], [["gh", "install", "--group", "pages"], /--group must be a GitHub App group/]]) {
 		const proc = fakeProc(argv, env);
 		assert.equal(await run(proc, { env }), 2, argv.join(" "));
 		assert.match(proc.err, why, argv.join(" "));
@@ -768,4 +769,97 @@ test("repair keeps the merge step the wrapper was written with", () => {
 	const r = repair({ ...b.at, run: b.opts.run });
 	assert.equal(r.changed, false);
 	assert.match(fs.readFileSync(b.wrap, "utf8"), /MERGE_CALLER='engine'/);
+});
+
+// The call log: one line for each call, with its kind, the token that answered and why the login was used.
+const callLog = (b) => readCalls(path.join(b.dir, "gh-calls")).map((c) => `${c.kind} ${c.token}${c.why ? ` ${c.why}` : ""}`);
+
+test("the call log gets one line for a read by an app, a read that fell back to the login, a merge, an update of a branch and a call with its own token", () => {
+	const b = box();
+	install({ ...b.opts, merge: { caller: "engine", group: "github-merges" } });
+	const seen = [];
+	const one = (args, env, want) => {
+		b.call(args, env);
+		seen.push(want);
+		assert.deepEqual(callLog(b), seen, args.join(" "));
+	};
+	one(["api", "repos/o/r/pulls"], {}, "rest app:engine");
+	one(["api", "repos/o/r/pulls"], { REFUSE: "HTTP 404: Not Found" }, "rest login refused");
+	one(["pr", "view", "5", "-R", "o/r"], { REFUSE: "API rate limit exceeded" }, "pr-read login ratelimit");
+	one(["api", "graphql", "-f", "query=query { repository { id } }"], {}, "graphql app:engine");
+	one(["pr", "merge", "5", "-R", "o/r"], { POOLSHARK_CALLER: "engine" }, "merge merge");
+	one(["pr", "merge", "5", "-R", "o/r"], { POOLSHARK_CALLER: "engine", NO_LEND: "1" }, "merge login nolend");
+	one(["pr", "update-branch", "5", "-R", "o/r"], {}, "update-branch login");
+	one(["api", "-X", "POST", "repos/o/r/issues"], {}, "write login");
+	one(["api", "rate_limit"], {}, "other login");
+	one(["pr", "view", "5"], { GH_TOKEN: "mine" }, "pr-read own");
+});
+
+test("a lend that gives nothing is counted as the login with no token lent", () => {
+	const b = box();
+	install(b.opts);
+	b.call(["api", "repos/o/r"], { NO_LEND: "1" });
+	assert.deepEqual(callLog(b), ["rest login nolend"]);
+});
+
+test("no token, argument, query text, repository or branch name is in the call log", () => {
+	const b = box();
+	install({ ...b.opts, merge: { caller: "engine", group: "github-merges" } });
+	b.call(["api", "repos/secret-org/secret-repo/pulls"]);
+	b.call(["api", "graphql", "-f", "query=query { repository(name: \"secret-repo\") { id } }"]);
+	b.call(["pr", "view", "feature/secret-branch", "-R", "secret-org/secret-repo"], { REFUSE: "HTTP 404" });
+	b.call(["pr", "merge", "7", "-R", "secret-org/secret-repo"], { POOLSHARK_CALLER: "engine" });
+	b.call(["pr", "update-branch", "7", "-R", "secret-org/secret-repo"]);
+	b.call(["api", "repos/secret-org/secret-repo"], { GH_TOKEN: "tok-mine" });
+	const dir = path.join(b.dir, "gh-calls");
+	const text = fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), "utf8")).join("");
+	assert.equal(text.trim().split("\n").length, 6);
+	for (const word of ["secret", "tok-lent", "tok-mine", "query", "feature", "pulls"]) assert.ok(!text.includes(word), `the log holds ${word}`);
+	for (const line of text.trim().split("\n")) assert.match(line, /^\d{10} [a-z-]+ (login|own|merge|app:[a-z0-9._-]+)( [a-z-]+)$/);
+});
+
+test("with a call log that cannot be written the call gives the same output and exit code", () => {
+	const good = box();
+	const bad = box();
+	install(good.opts);
+	install(bad.opts);
+	// A file where the log folder belongs: the folder cannot be made and nothing can be written.
+	fs.writeFileSync(path.join(bad.dir, "gh-calls"), "in the way");
+	for (const [args, env] of [
+		[["api", "repos/o/r"], {}],
+		[["pr", "view", "5"], { REFUSE: "HTTP 404" }],
+		[["api", "repos/o/r"], { GH_TOKEN: "mine" }],
+		[["pr", "merge", "5"], {}],
+	]) {
+		const a = good.call(args, env);
+		const c = bad.call(args, env);
+		assert.deepEqual([c.code, c.out, c.err, c.gh], [a.code, a.out, a.err, a.gh], args.join(" "));
+	}
+	assert.equal(fs.readFileSync(path.join(bad.dir, "gh-calls"), "utf8"), "in the way");
+	assert.equal(callLog(good).length, 4);
+});
+
+test("the call log keeps 7 days: a day file older than that is dropped when a new day file starts", () => {
+	const b = box();
+	install(b.opts);
+	const dir = path.join(b.dir, "gh-calls");
+	fs.mkdirSync(dir);
+	const old = path.join(dir, "20200101");
+	const recent = path.join(dir, "20200102");
+	fs.writeFileSync(old, "1577836800 rest login -\n");
+	fs.writeFileSync(recent, "1577923200 rest login -\n");
+	const eightDays = new Date(Date.now() - 8 * 86_400_000);
+	fs.utimesSync(old, eightDays, eightDays);
+	const sixDays = new Date(Date.now() - 6 * 86_400_000);
+	fs.utimesSync(recent, sixDays, sixDays);
+	b.call(["api", "rate_limit"]);
+	assert.equal(fs.existsSync(old), false);
+	assert.equal(fs.existsSync(recent), true);
+	assert.equal(fs.readdirSync(dir).length, 2);
+});
+
+test("repair rewrites a wrapper of this version's layout with the call log in the folder beside the cache", () => {
+	const b = box();
+	install(b.opts);
+	assert.match(fs.readFileSync(b.wrap, "utf8"), new RegExp(`^LOGDIR='${path.join(b.dir, "gh-calls")}'$`, "m"));
 });

@@ -49,6 +49,8 @@ import { ONE_PASSWORD, onePasswordFault } from "./secret-adapters/onepassword.mj
 import { LendError, appendLendRecord, mintLinearToken, runLend, runReport } from "./sources/lend.mjs";
 import { appRows, mintGithubAppToken } from "./sources/github-apps.mjs";
 import { createLinearGroups } from "./sources/linear-groups.mjs";
+import { parseDuration } from "./engine/args.mjs";
+import { readCalls as readGhCalls, summarize as summarizeGhCalls, summaryText as ghCallsText } from "./gh-calls.mjs";
 import { findGh, firstOnPath, install as installGhWrapper, isWrapper, loginProfile, remove as removeGhWrapper, repair as repairGhWrapper, wrapperRow } from "./gh-wrapper.mjs";
 import { SETTINGS_FILE, hookRunner, loadPlugin, pluginFiles, setupDir } from "./setup/index.mjs";
 import { forwardTarget, noticeText, runUpdate, updatesFault, versionsHome } from "./update/index.mjs";
@@ -95,6 +97,7 @@ export const HELP = [
 	"       poolshark gh install [--bin <path of gh>] [--group <name>]",
 	"           [--merge-caller <name> [--merge-group <name>]]",
 	"           | gh remove [--bin <path of gh>]",
+	"           | gh calls --since <window, such as 24h> [--json]",
 	"           (the gh wrapper: a repository's REST reads use a token lent",
 	"           from a GitHub App group, default github-reads; with",
 	"           --merge-caller, gh pr merge by that caller uses a token",
@@ -111,7 +114,7 @@ export const HELP = [
 ].join("\n");
 
 const OWN = new Set(["lend", "report", "credit", "tick", "resets", "gh", "update"]);
-const TWO_WORD = { resets: "list, claim, requests, approve or reject", gh: "install or remove" };
+const TWO_WORD = { resets: "list, claim, requests, approve or reject", gh: "install, remove or calls" };
 const SETTING_ONLY = ["sources", "secrets", "claims", "updates"];
 export const CLAIM_MODES = ["auto", "ask", "off"];
 // The address of the usage read and the claim: https, or plain http on this machine only (a stand-in for a test).
@@ -284,6 +287,7 @@ const OWN_ARGS = {
 	report: { values: ["remaining", "reset-at"], plain: 1 },
 	"gh install": { values: ["bin", "group", "merge-caller", "merge-group"], plain: 1 },
 	"gh remove": { values: ["bin"], plain: 1 },
+	"gh calls": { values: ["since"], bools: ["json"], plain: 1 },
 	update: { bools: ["json", "check", "back"] },
 };
 
@@ -413,6 +417,14 @@ export async function run(proc = process, deps = {}) {
 			// The wrapper has a folder of its own, put ahead of the real gh's on PATH, so it takes no path a package manager owns.
 			const bin = flags.bin ? path.resolve(flags.bin) : findGh(shellPATH, ghDir);
 			const cache = path.join(stateDir, "gh-wrapper-token");
+			if (rest[0] === "calls") {
+				const windowText = flags.since ?? "24h";
+				const windowMs = parseDuration(windowText);
+				if (!windowMs) return fail(`gh calls: --since is a number with s, m or h, such as 24h, not ${JSON.stringify(windowText)}\n${usageLine(raw, command)}`, EXIT.USAGE);
+				const s = summarizeGhCalls(readGhCalls(path.join(stateDir, "gh-calls")), { windowMs, now: now() });
+				await out(json ? `${JSON.stringify(s)}\n` : `${ghCallsText(s, windowText)}\n`);
+				return (proc.exitCode = EXIT.OK);
+			}
 			let r;
 			if (rest[0] === "install") {
 				const group = flags.group ?? "github-reads";
