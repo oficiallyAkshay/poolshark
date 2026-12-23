@@ -4,7 +4,8 @@
  * runs it by that path. The wrapper sends the REST reads of a repository (`gh api repos/...` with no write flag, `gh run
  * view`, `gh run list`), pull request reads (`gh pr view`, `list`, `checks`, `diff`) and GraphQL queries to a GitHub App token that `poolshark lend <group>` gives, so these reads do not spend the login's
  * hourly budget. Every other call, and a read the lent token is refused, goes to the real gh with the login, unchanged. A
- * rate-limit answer is told to the pool with `poolshark report`. `GH_POOL=off` turns it off.
+ * rate-limit answer is told to the pool with `poolshark report`. `GH_POOL=off` turns it off. With `--merge-caller`, `gh pr merge` by
+ * that caller (POOLSHARK_CALLER) uses a token lent from a write group for its one repository (`mergeStep`); otherwise that step is off.
  *
  * The wrapper takes no path a package manager owns. An earlier layout wrote it in the place of gh and kept the real gh
  * beside it as gh-real; with Homebrew that made `brew upgrade gh` and `brew reinstall gh` fail their link step (bin/gh was

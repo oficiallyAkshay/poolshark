@@ -720,3 +720,52 @@ test("poolshark gh install writes the login profile line, every command puts the
 	assert.equal(fs.readFileSync(path.join(home, ".zprofile"), "utf8"), "");
 	assert.equal((await cli("doctor", "--json")).PATH, shell.PATH);
 });
+
+test("the merge step is off unless install names a caller: gh pr merge runs with the login and no lend", () => {
+	const b = box();
+	install(b.opts);
+	assert.ok(!fs.readFileSync(b.wrap, "utf8").includes("MERGE_CALLER"));
+	const r = b.call(["pr", "merge", "5", "-R", "o/r", "--squash"], { POOLSHARK_CALLER: "engine" });
+	assert.deepEqual(r.gh, ["login|pr merge 5 -R o/r --squash"]);
+	assert.deepEqual(b.lines(b.poolCalls), []);
+});
+
+test("with a merge caller named, gh pr merge by that caller runs with a token lent from the write group for that repository only", () => {
+	const b = box();
+	install({ ...b.opts, merge: { caller: "engine", group: "github-merges" } });
+	assert.deepEqual(wrapperSettings(fs.readFileSync(b.wrap, "utf8")).merge, { caller: "engine", group: "github-merges" });
+	for (const [args, env, repo] of [
+		[["pr", "merge", "5", "-R", "o/r", "--squash"], {}, "o/r"],
+		[["pr", "merge", "5", "--repo", "o/r2"], {}, "o/r2"],
+		[["pr", "merge", "5", "--repo=o/r3"], {}, "o/r3"],
+		[["pr", "merge", "5", "-Ro/r4"], {}, "o/r4"],
+		[["pr", "merge", "5"], { GH_REPO: "o/r5" }, "o/r5"],
+	]) {
+		fs.rmSync(b.poolCalls, { force: true });
+		const r = b.call(args, { POOLSHARK_CALLER: "engine", ...env });
+		assert.equal(r.code, 0);
+		assert.deepEqual(r.gh, [`tok-lent|${args.join(" ")}`], "the merge runs with the lent token");
+		assert.deepEqual(b.lines(b.poolCalls), [`--config ${path.join(b.dir, "my config.json")} lend github-merges --repo ${repo} --permissions contents=write,pull_requests=write --caller engine`]);
+	}
+});
+
+test("another caller, no caller, and a lend that gives nothing run gh pr merge with the login", () => {
+	const b = box();
+	install({ ...b.opts, merge: { caller: "engine", group: "github-merges" } });
+	for (const env of [{ POOLSHARK_CALLER: "someone" }, {}]) {
+		fs.rmSync(b.poolCalls, { force: true });
+		assert.deepEqual(b.call(["pr", "merge", "5", "-R", "o/r"], env).gh, ["login|pr merge 5 -R o/r"]);
+		assert.deepEqual(b.lines(b.poolCalls), []);
+	}
+	assert.deepEqual(b.call(["pr", "merge", "5", "-R", "o/r"], { POOLSHARK_CALLER: "engine", NO_LEND: "1" }).gh, ["login|pr merge 5 -R o/r"]);
+	assert.deepEqual(b.call(["pr", "view", "5", "-R", "o/r"], { POOLSHARK_CALLER: "engine" }).gh, ["login|pr view 5 -R o/r"], "only the merge goes to the write group");
+	assert.deepEqual(b.call(["pr", "merge", "5", "-R", "o/r"], { POOLSHARK_CALLER: "engine", GH_TOKEN: "mine" }).gh, ["mine|pr merge 5 -R o/r"], "a token the caller set is kept");
+});
+
+test("repair keeps the merge step the wrapper was written with", () => {
+	const b = box();
+	install({ ...b.opts, merge: { caller: "engine", group: "github-merges" } });
+	const r = repair({ ...b.at, run: b.opts.run });
+	assert.equal(r.changed, false);
+	assert.match(fs.readFileSync(b.wrap, "utf8"), /MERGE_CALLER='engine'/);
+});

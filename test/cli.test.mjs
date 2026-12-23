@@ -239,6 +239,70 @@ test("lend on a group whose name starts with github mints a GitHub App installat
 	assert.equal(await run(rep, { env, fetch }), 0, rep.err);
 });
 
+test("a write group is lent by name for named repositories: GitHub is asked for those repositories and permissions, the record holds no token, a lend with no name never returns it, and doctor shows each app's permissions", async () => {
+	const { privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+	const pem = privateKey.export({ type: "pkcs1", format: "pem" });
+	const dir = setup({});
+	fs.writeFileSync(path.join(dir, "linear-pools.json"), JSON.stringify({ groups: { "github-reads": ["READER"], "github-merges": ["MERGER"] }, default: "github-merges", write: ["github-merges"] }));
+	const env = { POOLSHARK_STATE_DIR: dir, GITHUB_APP_READER_ID: "1", GITHUB_APP_READER_PRIVATE_KEY: pem, GITHUB_APP_READER_INSTALLATION_ID: "10", GITHUB_APP_MERGER_ID: "2", GITHUB_APP_MERGER_PRIVATE_KEY: pem, GITHUB_APP_MERGER_INSTALLATION_ID: "20" };
+	const asked = [];
+	const fetch = async (url, o = {}) => {
+		asked.push({ url, body: o.body ? JSON.parse(o.body) : null });
+		if (url.endsWith("/app")) {
+			const id = JSON.parse(Buffer.from(o.headers.Authorization.split(".")[1], "base64url")).iss;
+			return { ok: true, status: 200, json: async () => ({ permissions: id === "1" ? { contents: "read", metadata: "read" } : { contents: "write", pull_requests: "write" } }) };
+		}
+		return { ok: true, status: 201, json: async () => ({ token: "ghs_lent_secret", expires_at: new Date(Date.now() + 3_600_000).toISOString() }) };
+	};
+	const none = fakeProc(["lend"], env);
+	assert.equal(await run(none, { env, fetch }), 0, none.err);
+	assert.equal(JSON.parse(none.out).app, "reader", "no name: the read group, never the write one");
+	const bare = fakeProc(["lend", "github-merges", "--caller", "engine"], env);
+	assert.equal(await run(bare, { env, fetch }), 2);
+	assert.match(bare.err, /name the repositories with --repo/);
+	assert.equal(asked.filter((a) => a.url.includes("/20/")).length, 0, "no token was asked for before the refusal");
+	const p = fakeProc(["lend", "github-merges", "--repo", "owner/scratch", "--permissions", "contents=write,pull_requests=write", "--caller", "engine"], env);
+	assert.equal(await run(p, { env, fetch, now: () => NOW }), 0, p.err);
+	assert.equal(JSON.parse(p.out).secret, "ghs_lent_secret");
+	assert.deepEqual(asked.at(-1), { url: "https://api.github.com/app/installations/20/access_tokens", body: { repositories: ["scratch"], permissions: { contents: "write", pull_requests: "write" } } });
+	const log = fs.readFileSync(path.join(dir, "lend-log.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+	assert.deepEqual(log.map((r) => [r.caller, r.group, r.repositories]), [["engine", "github-merges", ["owner/scratch"]]]);
+	for (const f of fs.readdirSync(dir)) assert.ok(!fs.readFileSync(path.join(dir, f), "utf8").includes("ghs_lent_secret"), `${f} holds no token`);
+	assert.ok(!p.err.includes("ghs_lent_secret"));
+	const doc = fakeProc(["doctor", "--json"], env);
+	await run(doc, { env, fetch });
+	const rows = JSON.parse(doc.out).checks.filter((c) => c.name.startsWith("github-app"));
+	assert.deepEqual(rows.map((r) => [r.name, r.warn ?? false]), [["github-app reader", false], ["github-app merger", false]]);
+	assert.match(rows[1].detail, /in write group github-merges: contents=write, pull_requests=write/);
+});
+
+test("gh install turns the merge step on only for a named caller and a write group that holds an app", async () => {
+	const b = ghBox();
+	const dir = setup({});
+	fs.writeFileSync(path.join(dir, "linear-pools.json"), JSON.stringify({ groups: { "github-reads": ["READER"], "github-merges": ["MERGER"], "github-plain": ["PLAIN"] }, default: "github-reads", write: ["github-merges"] }));
+	const env = { POOLSHARK_STATE_DIR: dir, PATH: path.dirname(b) };
+	const wrap = path.join(dir, "bin", "gh");
+	for (const args of [["--merge-group", "github-merges"], ["--merge-caller", "engine", "--merge-group", "github-plain"], ["--merge-caller", "engine", "--merge-group", "github-nope"], ["--merge-caller", "bad name"]]) {
+		const p = fakeProc(["gh", "install", "--bin", b, ...args], env);
+		assert.equal(await run(p, { env }), 2, args.join(" "));
+		assert.equal(fs.existsSync(wrap), false);
+	}
+	const ok = fakeProc(["gh", "install", "--bin", b, "--merge-caller", "engine"], env);
+	assert.equal(await run(ok, { env }), 0, ok.err);
+	const text = fs.readFileSync(wrap, "utf8");
+	assert.ok(text.includes("MERGE_CALLER='engine'") && text.includes("MERGE_GROUP='github-merges'"));
+	const plain = fakeProc(["gh", "install", "--bin", b], env);
+	assert.equal(await run(plain, { env }), 0, plain.err);
+	assert.ok(!fs.readFileSync(wrap, "utf8").includes("MERGE_CALLER"), "install with no merge flag turns the step off");
+});
+
+function ghBox() {
+	const d = fs.mkdtempSync(path.join(os.tmpdir(), "poolshark-ghbin-"));
+	const real = path.join(d, "gh");
+	fs.writeFileSync(real, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+	return real;
+}
+
 test("tick reads the credit through the secrets, writes credit-left.json and last-tick.json; credit prints it as text or JSON", async () => {
 	const dir = setup({ sources: { console: { type: "console-credit", orgs: [{ name: "org-a", adminKey: "ADMIN_A", planUsd: 200, grantDay: 1, keys: ["ANTHROPIC_API_KEY_A"] }] } } });
 	const env = { POOLSHARK_STATE_DIR: dir, ADMIN_A: "admin-secret" };

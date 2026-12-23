@@ -11,3 +11,9 @@ Set up the group before the wrapper. Name your GitHub Apps in the group file, `~
 ```
 
 `poolshark gh install` refuses a group that holds no app (exit 2) and leaves `gh` as it is.
+
+## Merging with a write group
+
+A group named in the `write` list of the group file (`~/.poolshark/linear-pools.json`) holds GitHub Apps that can write, for example `github-merges`. It is never the default group, and `poolshark lend` with no group name never returns it. `poolshark lend github-merges --repo owner/name --permissions contents=write,pull_requests=write --caller engine` asks GitHub for a token limited to that repository and those rights; with no `--repo` or no `--caller` it refuses. Each write lend adds one line to `lend-log.jsonl` in the state folder (caller, group, repositories, time), never the token. `poolshark doctor` lists the permissions GitHub reports for each app, and warns when a read group holds an app that can write or a write group holds an app with admin rights.
+
+`poolshark gh install --merge-caller engine` turns on the merge step of the wrapper: `gh pr merge` run with the environment variable `POOLSHARK_CALLER=engine` uses a token lent from `github-merges` (`--merge-group` names another write group) for the repository the call names. Without `--merge-caller` the step is off, and any other caller merges with the login.
