@@ -46,8 +46,8 @@ import { appendEvent as appendResetEvent, claimColumnDry, claimReset, listText, 
 import { answerRequest, listRequests } from "./resets/requests.mjs";
 import { chainSecrets, createEnvSecrets, createKeychainSecrets, createOnePasswordSecrets } from "./secret-adapters/index.mjs";
 import { ONE_PASSWORD, onePasswordFault } from "./secret-adapters/onepassword.mjs";
-import { LendError, mintLinearToken, runLend, runReport } from "./sources/lend.mjs";
-import { mintGithubAppToken } from "./sources/github-apps.mjs";
+import { LendError, appendLendRecord, mintLinearToken, runLend, runReport } from "./sources/lend.mjs";
+import { appRows, mintGithubAppToken } from "./sources/github-apps.mjs";
 import { createLinearGroups } from "./sources/linear-groups.mjs";
 import { findGh, firstOnPath, install as installGhWrapper, isWrapper, loginProfile, remove as removeGhWrapper, repair as repairGhWrapper, wrapperRow } from "./gh-wrapper.mjs";
 import { SETTINGS_FILE, hookRunner, loadPlugin, pluginFiles, setupDir } from "./setup/index.mjs";
@@ -87,12 +87,17 @@ export const HELP = [
 	"           | resets reject <id> [--json]",
 	"           (claims.mode ask: a reset is claimed only after a yes;",
 	"           no answer is a no)",
-	"       poolshark lend <column>",
+	"       poolshark lend <group> [--repo <owner/name,...>] [--permissions <name=read|write,...>]",
+	"           [--caller <name>]",
+	"           (a group marked write is lent only by name, for named repositories)",
 	"       poolshark report <lease> --remaining <n> --reset-at <time>",
 	"       poolshark gh install [--bin <path of gh>] [--group <name>]",
+	"           [--merge-caller <name> [--merge-group <name>]]",
 	"           | gh remove [--bin <path of gh>]",
 	"           (the gh wrapper: a repository's REST reads use a token lent",
-	"           from a GitHub App group, default github-reads)",
+	"           from a GitHub App group, default github-reads; with",
+	"           --merge-caller, gh pr merge by that caller uses a token",
+	"           lent from a write group, default github-merges)",
 	"       poolshark update [--check] [--back] [--json]",
 	"           (installs the newest allowed version; --check only says what",
 	"           it would do; --back goes back to the version before)",
@@ -274,9 +279,9 @@ const OWN_ARGS = {
 	"resets requests": { bools: ["json"], plain: 1 },
 	"resets approve": { bools: ["json"], plain: 2 },
 	"resets reject": { bools: ["json"], plain: 2 },
-	lend: { plain: 1 },
+	lend: { values: ["repo", "permissions", "caller"], plain: 1 },
 	report: { values: ["remaining", "reset-at"], plain: 1 },
-	"gh install": { values: ["bin", "group"], plain: 1 },
+	"gh install": { values: ["bin", "group", "merge-caller", "merge-group"], plain: 1 },
 	"gh remove": { values: ["bin"], plain: 1 },
 	update: { bools: ["json", "check", "back"] },
 };
@@ -375,7 +380,7 @@ export async function run(proc = process, deps = {}) {
 		const readResets = ctx ? async () => resetsRows(await readRows(ctx, await accountsOf())) : undefined;
 		const selfCommand = [process.execPath, self, ...(dir ? ["--setup", dir] : []), ...(configFile ? ["--config", configFile] : [])];
 		const updateNotice = () => noticeText(versionsHome(env, deps.home));
-		const providers = { updateNotice, vault: makeVault(secrets, raw.keyPattern, env, ownSecrets?.list ? () => ownSecrets.list() : null, vaultId(setup, ownSecrets)), secrets, env, now, readResets, selfCommand, doctorRows: () => [wrapperRow({ PATH: shellPATH, dir: ghDir })], hook, ...(ownGuard ? { callerGuard: ownGuard } : {}), ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
+		const providers = { updateNotice, vault: makeVault(secrets, raw.keyPattern, env, ownSecrets?.list ? () => ownSecrets.list() : null, vaultId(setup, ownSecrets)), secrets, env, now, readResets, selfCommand, doctorRows: async () => [wrapperRow({ PATH: shellPATH, dir: ghDir }), ...(await appRows({ groups: createLinearGroups({ file: groupsSource?.file ?? path.join(stateDir, "linear-pools.json") }), secrets, fetch: fetchFn, now }))], hook, ...(ownGuard ? { callerGuard: ownGuard } : {}), ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
 		proc.argv = [...proc.argv.slice(0, 2), ...argv];
 		return entry(raw, providers, proc);
 	}
@@ -415,8 +420,18 @@ export async function run(proc = process, deps = {}) {
 				// A wrapper for a group with no app would only add a hop, so a clean machine's gh is left as it is.
 				const groupFile = groupsSource?.file ?? path.join(stateDir, "linear-pools.json");
 				if (!createLinearGroups({ file: groupFile }).apps(group)?.length) return fail(`gh install: the group ${group} holds no GitHub App, so the gh wrapper is not installed; name its apps in ${groupFile} first (docs/github-reads.md)`, EXIT.USAGE);
+				// The merge step is off unless a caller is named; its group must be a write group that holds an app.
+				let merge;
+				if (flags["merge-caller"] !== undefined || flags["merge-group"] !== undefined) {
+					const mg = flags["merge-group"] ?? "github-merges";
+					const mc = flags["merge-caller"];
+					const gs = createLinearGroups({ file: groupFile });
+					if (!mc || !/^[A-Za-z0-9_.:@-]{1,80}$/.test(mc)) return fail(`gh install: --merge-group needs --merge-caller <name>, a short name\n${usageLine(raw, command)}`, EXIT.USAGE);
+					if (!/^github[A-Za-z0-9_-]*$/i.test(mg) || !gs.isWrite(mg) || !gs.apps(mg)?.length) return fail(`gh install: the merge group ${mg} must be a GitHub App group marked write in ${groupFile} that holds an app`, EXIT.USAGE);
+					merge = { caller: mc, group: mg };
+				}
 				// The wrapper calls this installed command by the path it was run as, so a later upgrade of the package is used at once.
-				r = installGhWrapper({ bin, dir: ghDir, PATH: shellPATH, profile, poolshark: [path.resolve(proc.argv[1]), ...(dir ? ["--setup", dir] : []), ...(configFile ? ["--config", configFile] : [])], cache, group });
+				r = installGhWrapper({ bin, dir: ghDir, PATH: shellPATH, profile, poolshark: [path.resolve(proc.argv[1]), ...(dir ? ["--setup", dir] : []), ...(configFile ? ["--config", configFile] : [])], cache, group, ...(merge ? { merge } : {}) });
 			} else r = removeGhWrapper({ bin, dir: ghDir, cache, profile });
 			await out(`${r.text}\n`);
 			return (proc.exitCode = EXIT.OK);
@@ -425,7 +440,7 @@ export async function run(proc = process, deps = {}) {
 			const groups = createLinearGroups({ file: groupsSource?.file ?? path.join(stateDir, "linear-pools.json") });
 			// A group whose name starts with "github" holds GitHub Apps (sources/github-apps.mjs); any other group holds Linear apps.
 			const githubGroup = /^github/i.test(positionals[0] ?? groups.defaultGroup() ?? "");
-			const lendDeps = { groups, secrets, stateFile: path.join(stateDir, "lend-state.json"), now, mint: (app) => (githubGroup ? mintGithubAppToken(app, { secrets, fetch: fetchFn, now }) : mintLinearToken(app, { secrets, fetch: fetchFn })) };
+			const lendDeps = { groups, secrets, stateFile: path.join(stateDir, "lend-state.json"), now, record: (r) => appendLendRecord(path.join(stateDir, "lend-log.jsonl"), r), mint: (app, _s, scope = {}) => (githubGroup ? mintGithubAppToken(app, { secrets, fetch: fetchFn, now, ...scope }) : mintLinearToken(app, { secrets, fetch: fetchFn })) };
 			if (command === "lend") await out(`${await runLend(rest, lendDeps)}\n`);
 			else await runReport(rest, lendDeps);
 			return (proc.exitCode = EXIT.OK);

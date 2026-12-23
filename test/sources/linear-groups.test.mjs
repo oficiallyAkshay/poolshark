@@ -94,3 +94,20 @@ test("orderByBudget: most budget first, unknown or reset budgets first in config
 	assert.deepEqual(orderByBudget(["A", "B", "C", "D", "E"], b, t), ["D", "E", "B", "A", "C"]);
 	assert.deepEqual(orderByBudget(["X", "Y"], {}, t), ["X", "Y"]);
 });
+
+test("a group marked write is never the default, even when the file names it", () => {
+	const p = parseGroups(JSON.stringify({ groups: { "github-merges": ["MERGER"], "github-reads": ["READER"] }, default: "github-merges", write: ["github-merges", "nope"] }));
+	assert.deepEqual(p.write, ["github-merges"]);
+	assert.equal(p.default, "github-reads");
+	const only = parseGroups(JSON.stringify({ groups: { "github-merges": ["MERGER"] }, write: ["github-merges"] }));
+	assert.equal(only.default, "", "a file with only a write group has no default");
+});
+
+test("isWrite tells a write group from a read group", () =>
+	rig(async ({ put, g }) => {
+		put({ groups: { "github-merges": ["MERGER"], "github-reads": ["READER"] }, write: ["github-merges"] });
+		assert.equal(g.isWrite("github-merges"), true);
+		assert.equal(g.isWrite("github-reads"), false);
+		assert.equal(g.isWrite(""), false);
+		assert.equal(g.defaultGroup(), "github-reads");
+	}));

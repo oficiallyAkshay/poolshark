@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createLinearGroups } from "../../src/sources/linear-groups.mjs";
 import { createEnvSecrets } from "../../src/secret-adapters/env.mjs";
-import { LendError, lend, report, runLend, runReport, mintLinearToken, parseResetAt, MAX_LEASE_MS } from "../../src/sources/lend.mjs";
+import { LendError, appendLendRecord, lend, report, runLend, runReport, mintLinearToken, parseResetAt, MAX_LEASE_MS } from "../../src/sources/lend.mjs";
 
 const fallback = { groups: { pages: ["PAGEAPP1", "PAGEAPP2"], workers: ["WORKAPP1"] }, default: "pages", workerGroups: ["workers"] };
 
@@ -161,3 +161,78 @@ test("mintLinearToken posts client credentials and reads the expiry; a refusal o
 	await mintLinearToken("TESTAPP", { secrets: viaEnv, fetch: f });
 	assert.equal(seen.at(-1).url, url);
 });
+
+const writeFallback = { groups: { "github-reads": ["READER"], "github-merges": ["MERGER"] }, default: "github-reads", write: ["github-merges"] };
+
+function writeRig(fn) {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lend-write-"));
+	const clock = { t: Date.parse("2026-12-22T10:00:00Z") };
+	const calls = [];
+	const records = [];
+	const deps = {
+		groups: createLinearGroups({ file: "", fallback: writeFallback, now: () => clock.t }),
+		secrets: createEnvSecrets({ env: {} }),
+		stateFile: path.join(dir, "leases.json"),
+		now: () => clock.t,
+		mint: async (app, _s, scope) => (calls.push({ app, scope }), { token: `ghs_secret_${app}`, expiresInMs: 3_600_000 }),
+		record: (r) => records.push(r),
+	};
+	return Promise.resolve(fn({ deps, calls, records, dir, clock })).finally(() => fs.rmSync(dir, { recursive: true, force: true }));
+}
+
+test("a lend with no group name never returns a write group, even when the fallback names it the default", () =>
+	writeRig(async ({ deps, calls }) => {
+		assert.equal((await lend(undefined, deps)).app, "reader");
+		assert.deepEqual(calls.map((c) => c.app), ["READER"]);
+		const only = createLinearGroups({ file: "", fallback: { groups: { "github-merges": ["MERGER"] }, default: "github-merges", write: ["github-merges"] } });
+		await assert.rejects(lend(undefined, { ...deps, groups: only }), (e) => e instanceof LendError && e.exitCode === 2 && /lent only by name/.test(e.message));
+		assert.equal(calls.length, 1, "the write group's app was never asked for a token");
+	}));
+
+test("a write group is refused with no repository, and with no caller; nothing is minted", () =>
+	writeRig(async ({ deps, calls, records }) => {
+		await assert.rejects(lend("github-merges", deps, { caller: "engine" }), (e) => e instanceof LendError && e.exitCode === 2 && /--repo/.test(e.message));
+		await assert.rejects(lend("github-merges", deps, { caller: "engine", repositories: [] }), /--repo/);
+		await assert.rejects(lend("github-merges", deps, { repositories: ["owner/scratch"] }), (e) => e.exitCode === 2 && /--caller/.test(e.message));
+		assert.equal(calls.length, 0);
+		assert.equal(records.length, 0);
+		await assert.rejects(runLend(["github-merges", "--caller", "engine"], deps), /--repo/);
+	}));
+
+test("a write lend asks the mint for the named repositories and permissions only", () =>
+	writeRig(async ({ deps, calls }) => {
+		const j = JSON.parse(await runLend(["github-merges", "--repo", "owner/scratch,owner/other", "--permissions", "contents=write,pull_requests=write", "--caller", "engine"], deps));
+		assert.equal(j.app, "merger");
+		assert.deepEqual(calls, [{ app: "MERGER", scope: { repositories: ["owner/scratch", "owner/other"], permissions: { contents: "write", pull_requests: "write" } } }]);
+		await lend("github-reads", deps);
+		assert.deepEqual(calls[1].scope, {}, "a read group's mint is asked for nothing narrower");
+	}));
+
+test("a repository, a permission or a caller that is not a name is refused before anything is minted", () =>
+	writeRig(async ({ deps, calls }) => {
+		for (const bad of [["--repo", "a/b/c"], ["--repo", "x y"], ["--permissions", "contents=admin"], ["--permissions", "contents"], ["--caller", "a b"], ["--bogus", "1"]]) {
+			await assert.rejects(runLend(["github-merges", ...bad], deps), (e) => e instanceof LendError && e.exitCode === 2, bad.join(" "));
+		}
+		assert.equal(calls.length, 0);
+	}));
+
+test("the lend record names caller, group, repositories and time, and neither it nor the state file nor any record holds the token", () =>
+	writeRig(async ({ deps, records, dir }) => {
+		const logFile = path.join(dir, "lend-log.jsonl");
+		const withFile = { ...deps, record: (r) => (records.push(r), appendLendRecord(logFile, r)) };
+		const j = await lend("github-merges", withFile, { caller: "engine", repositories: ["owner/scratch"], permissions: { contents: "write" } });
+		assert.equal(j.secret, "ghs_secret_MERGER");
+		assert.equal(records.length, 1);
+		assert.deepEqual(records[0], { at: "2026-12-22T10:00:00.000Z", event: "lend", group: "github-merges", app: "merger", caller: "engine", repositories: ["owner/scratch"], permissions: { contents: "write" }, lease: j.lease });
+		for (const text of [JSON.stringify(records), fs.readFileSync(logFile, "utf8"), fs.readFileSync(deps.stateFile, "utf8")]) assert.ok(!text.includes("ghs_secret"), "no token in a record or the state file");
+		assert.equal(fs.statSync(logFile).mode & 0o077, 0);
+	}));
+
+test("a failed mint of a write lend records nothing", () =>
+	writeRig(async ({ deps, records }) => {
+		const mint = async () => {
+			throw new Error("token refused for merger: 422");
+		};
+		await assert.rejects(lend("github-merges", { ...deps, mint }, { caller: "engine", repositories: ["owner/scratch"] }), (e) => e.exitCode === 3);
+		assert.equal(records.length, 0);
+	}));
