@@ -48,7 +48,7 @@ import { ONE_PASSWORD, onePasswordFault } from "./secret-adapters/onepassword.mj
 import { LendError, mintLinearToken, runLend, runReport } from "./sources/lend.mjs";
 import { mintGithubAppToken } from "./sources/github-apps.mjs";
 import { createLinearGroups } from "./sources/linear-groups.mjs";
-import { findGh, install as installGhWrapper, remove as removeGhWrapper, repair as repairGhWrapper, wrapperRow } from "./gh-wrapper.mjs";
+import { findGh, firstOnPath, install as installGhWrapper, isWrapper, loginProfile, remove as removeGhWrapper, repair as repairGhWrapper, wrapperRow } from "./gh-wrapper.mjs";
 import { SETTINGS_FILE, hookRunner, loadPlugin, pluginFiles, setupDir } from "./setup/index.mjs";
 import { forwardTarget, noticeText, runUpdate, updatesFault, versionsHome } from "./update/index.mjs";
 
@@ -94,6 +94,14 @@ const runProgram = (file) =>
 	new Promise((resolve, reject) => {
 		execFile(file, [], { timeout: 30_000, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => (err ? reject(err) : resolve(stdout)));
 	});
+
+const userShell = () => {
+	try {
+		return os.userInfo().shell ?? "";
+	} catch {
+		return "";
+	}
+};
 
 /** `--config <file>` or `--config=<file>` before the command: returns { file, argv } with the flag removed. Throws on a missing value. `flag` names another flag of the same shape (`--setup`). */
 export function takeConfigFlag(argv, flag = "--config") {
@@ -308,6 +316,13 @@ export async function run(proc = process, deps = {}) {
 		return fail(e.message, EXIT.USAGE);
 	}
 	const { raw, stateDir, plugins, claimsEnabled, claimsMode, accountsSource, creditSource, groupsSource } = setup;
+	// The gh wrapper comes first on PATH for every job, tick and shell this process starts, whatever PATH it was started with
+	// (a launchd job, a service). The shell's own PATH is kept for doctor and `gh install`, which tell the user's own shell.
+	const ghDir = path.join(stateDir, "bin");
+	const shellPATH = env.PATH;
+	// A launchd job has no SHELL: the login shell then comes from the user database.
+	const profile = loginProfile({ ...env, SHELL: env.SHELL || (env.HOME ? userShell() : "") });
+	if (isWrapper(path.join(ghDir, "gh"))) env.PATH = firstOnPath(ghDir, env.PATH);
 	// The plug-ins of the private setup, each loaded only when this command uses its point. A fault names the plug-in and
 	// stops only what needs it: secrets every command that reads one, the guard every command that runs a job, the
 	// logins only the reset rules; a hooks fault is a warning line.
@@ -342,7 +357,7 @@ export async function run(proc = process, deps = {}) {
 		const readResets = ctx ? async () => resetsRows(await readRows(ctx, await accountsOf())) : undefined;
 		const selfCommand = [process.execPath, self, ...(dir ? ["--setup", dir] : []), ...(configFile ? ["--config", configFile] : [])];
 		const updateNotice = () => noticeText(versionsHome(env, deps.home));
-		const providers = { updateNotice, vault: makeVault(secrets, raw.keyPattern, env, ownSecrets?.list ? () => ownSecrets.list() : null, vaultId(setup, ownSecrets)), secrets, env, now, readResets, selfCommand, doctorRows: () => [wrapperRow({ PATH: env.PATH, dir: path.join(stateDir, "bin") })], hook, ...(ownGuard ? { callerGuard: ownGuard } : {}), ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
+		const providers = { updateNotice, vault: makeVault(secrets, raw.keyPattern, env, ownSecrets?.list ? () => ownSecrets.list() : null, vaultId(setup, ownSecrets)), secrets, env, now, readResets, selfCommand, doctorRows: () => [wrapperRow({ PATH: shellPATH, dir: ghDir })], hook, ...(ownGuard ? { callerGuard: ownGuard } : {}), ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
 		proc.argv = [...proc.argv.slice(0, 2), ...argv];
 		return entry(raw, providers, proc);
 	}
@@ -355,7 +370,7 @@ export async function run(proc = process, deps = {}) {
 	// the path Homebrew owns, and one pinned to one gh version is repaired, with no step by hand. A tick runs it too.
 	const ghRepair = () => {
 		try {
-			const r = repairGhWrapper({ PATH: env.PATH, dir: path.join(stateDir, "bin") });
+			const r = repairGhWrapper({ PATH: shellPATH, dir: ghDir, profile });
 			return r?.changed ? { gh: r.text } : {};
 		} catch (e) {
 			return { ghFault: `gh wrapper not repaired: ${String(e?.message ?? e)}`.slice(0, 200) };
@@ -371,8 +386,7 @@ export async function run(proc = process, deps = {}) {
 		}
 		if (command === "gh") {
 			// The wrapper has a folder of its own, put ahead of the real gh's on PATH, so it takes no path a package manager owns.
-			const ghDir = path.join(stateDir, "bin");
-			const bin = flagValue(rest, "--bin") ? path.resolve(flagValue(rest, "--bin")) : findGh(env.PATH, ghDir);
+			const bin = flagValue(rest, "--bin") ? path.resolve(flagValue(rest, "--bin")) : findGh(shellPATH, ghDir);
 			const cache = path.join(stateDir, "gh-wrapper-token");
 			let r;
 			if (rest[0] === "install") {
@@ -383,8 +397,8 @@ export async function run(proc = process, deps = {}) {
 				const groupFile = groupsSource?.file ?? path.join(stateDir, "linear-pools.json");
 				if (!createLinearGroups({ file: groupFile }).apps(group)?.length) return fail(`gh install: the group ${group} holds no GitHub App, so the gh wrapper is not installed; name its apps in ${groupFile} first (docs/github-reads.md)`, EXIT.USAGE);
 				// The wrapper calls this installed command by the path it was run as, so a later upgrade of the package is used at once.
-				r = installGhWrapper({ bin, dir: ghDir, PATH: env.PATH, poolshark: [path.resolve(proc.argv[1]), ...(dir ? ["--setup", dir] : []), ...(configFile ? ["--config", configFile] : [])], cache, group });
-			} else r = removeGhWrapper({ bin, dir: ghDir, cache });
+				r = installGhWrapper({ bin, dir: ghDir, PATH: shellPATH, profile, poolshark: [path.resolve(proc.argv[1]), ...(dir ? ["--setup", dir] : []), ...(configFile ? ["--config", configFile] : [])], cache, group });
+			} else r = removeGhWrapper({ bin, dir: ghDir, cache, profile });
 			await out(`${r.text}\n`);
 			return (proc.exitCode = EXIT.OK);
 		}
