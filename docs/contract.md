@@ -360,6 +360,7 @@ Callers that must keep working unchanged:
 ## 10. Releases
 
 - C-REL-1. A merge to `main` with pending changesets (`.changeset/*.md` added since the latest `v<semver>` tag, or all of them when no tag exists) makes one release. A merge with none releases nothing.
+- C-REL-1b. A changeset the latest `v<semver>` tag holds already shipped: CI fails a pull request that edits or deletes one, and says to put it back and add a new changeset. The release reads only added changesets, so such an edit would otherwise release nothing.
 - C-REL-2. The version is the latest tag (else the `package.json` version) raised by the highest pending bump. The workflow sets it in the packed file; `package.json` in the repository is not edited per release. Going to 1.0 is the owner's word: before 1.0 a `major` bump is released as a minor. From 1.0 a breaking change is a major version.
 - C-REL-3. The changelog is written from the changesets, grouped by bump, and holds only the changesets of that release. It is the body of the GitHub release and the `CHANGELOG.md` in the package.
 - C-REL-4. Releases run one at a time. Two merges close together make one release covering both, or two releases in order, never a clash.
