@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { run } from "../src/cli.mjs";
 import { doctorLines } from "../src/engine/doctor.mjs";
-import { findGh, install, isWrapper, remove, repair, wrapperRow, wrapperScript, wrapperSettings, wrapperState } from "../src/gh-wrapper.mjs";
+import { findGh, install, isWrapper, realOf, remove, repair, wrapperRow, wrapperScript, wrapperSettings, wrapperState } from "../src/gh-wrapper.mjs";
 
 const FAKE_GH = `#!/bin/sh
 # stands in for the real gh
@@ -27,26 +27,41 @@ esac
 exit 0
 `;
 
-/** A folder with a made-up real gh at bin/gh and a made-up poolshark; nothing installed yet. */
+/** A folder with a made-up real gh at bin/gh, the wrapper's own folder pool-bin and a made-up poolshark; nothing installed yet. */
 function box() {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "poolshark-gh-"));
 	fs.mkdirSync(path.join(dir, "bin"));
 	fs.mkdirSync(path.join(dir, "tmp"));
 	const bin = path.join(dir, "bin", "gh");
 	const pool = path.join(dir, "poolshark");
+	const wdir = path.join(dir, "pool-bin");
 	fs.writeFileSync(bin, FAKE_GH, { mode: 0o755 });
 	fs.writeFileSync(pool, FAKE_POOL, { mode: 0o755 });
-	const b = { dir, bin, real: path.join(dir, "bin", "gh-real"), pool, cache: path.join(dir, "token"), calls: path.join(dir, "calls"), poolCalls: path.join(dir, "pool-calls") };
-	b.opts = { bin, poolshark: [pool, "--config", path.join(dir, "my config.json")], cache: b.cache, group: "github-reads" };
+	const b = { dir, bin, wdir, wrap: path.join(wdir, "gh"), real: path.join(dir, "bin", "gh-real"), pool, cache: path.join(dir, "token"), calls: path.join(dir, "calls"), poolCalls: path.join(dir, "pool-calls"), brewCalls: path.join(dir, "brew-calls") };
+	b.PATH = [wdir, path.dirname(bin)].join(path.delimiter);
+	b.at = { PATH: b.PATH, dir: wdir };
+	b.opts = { bin, dir: wdir, poolshark: [pool, "--config", path.join(dir, "my config.json")], cache: b.cache, group: "github-reads", run: (file, args) => (fs.appendFileSync(b.brewCalls, `${file} ${args.join(" ")}\n`), { status: 0, stderr: "" }) };
 	b.lines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n") : []);
 	// The token's own budget read runs in the background: it is not a call the caller made.
 	b.gh = () => b.lines(b.calls).filter((l) => !l.includes("api rate_limit --jq"));
 	b.call = (args, env = {}) => {
 		fs.rmSync(b.calls, { force: true });
-		const r = spawnSync(bin, args, { encoding: "utf8", env: { PATH: "/usr/bin:/bin", TMPDIR: path.join(dir, "tmp"), CALLS: b.calls, POOL_CALLS: b.poolCalls, ...env } });
+		const r = spawnSync(b.wrap, args, { encoding: "utf8", env: { PATH: "/usr/bin:/bin", TMPDIR: path.join(dir, "tmp"), CALLS: b.calls, POOL_CALLS: b.poolCalls, ...env } });
 		return { code: r.status, out: r.stdout, err: r.stderr, gh: b.gh() };
 	};
+	// The earlier layout: the wrapper written in the place of gh, the real gh kept beside it as gh-real.
+	b.oldLayout = (real = null) => {
+		if (real) relinkTo(b.real, real);
+		else fs.renameSync(b.bin, b.real);
+		fs.rmSync(b.bin, { force: true });
+		fs.writeFileSync(b.bin, wrapperScript({ real: b.real, poolshark: [pool], cache: b.cache, group: "github-reads" }), { mode: 0o755 });
+	};
 	return b;
+}
+
+function relinkTo(file, target) {
+	fs.rmSync(file, { force: true });
+	fs.symlinkSync(target, file);
 }
 
 const tree = (dir) => fs.readdirSync(dir).sort().map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8"), fs.statSync(path.join(dir, f)).mode & 0o777]);
@@ -56,36 +71,38 @@ async function seen(b, file, re) {
 	while (!b.lines(file).some((l) => re.test(l))) await new Promise((r) => setTimeout(r, 20));
 }
 
-test("gh install keeps the real gh as gh-real and writes the wrapper; a second install changes nothing", () => {
+test("gh install writes the wrapper in its own folder and leaves the real gh where it is; a second install changes nothing", () => {
 	const b = box();
-	assert.equal(wrapperState(b.bin), "not installed");
+	assert.equal(wrapperState(b.at), "not installed");
 	const first = install(b.opts);
 	assert.equal(first.changed, true);
-	assert.equal(fs.readFileSync(b.real, "utf8"), FAKE_GH, "the real gh is beside the wrapper as gh-real");
-	assert.ok(isWrapper(b.bin));
-	assert.equal(fs.statSync(b.bin).mode & 0o777, 0o755);
-	assert.equal(wrapperState(b.bin), "in place");
-	const before = tree(path.dirname(b.bin));
+	assert.deepEqual(tree(path.dirname(b.bin)), [["gh", FAKE_GH, 0o755]], "the real gh's folder is not touched");
+	assert.ok(isWrapper(b.wrap));
+	assert.equal(realOf(b.wrap), b.bin, "the wrapper runs the real gh by its own path");
+	assert.equal(realOf(path.join(b.dir, "none")), null);
+	assert.equal(fs.statSync(b.wrap).mode & 0o777, 0o755);
+	assert.equal(wrapperState(b.at), "in place");
+	const before = tree(b.wdir);
 	const second = install(b.opts);
 	assert.equal(second.changed, false);
 	assert.match(second.text, /already in place/);
-	assert.deepEqual(tree(path.dirname(b.bin)), before, "a second install changes no file");
-	assert.deepEqual(before.map((f) => f[0]), ["gh", "gh-real"], "no other file is left behind");
+	assert.deepEqual(tree(b.wdir), before, "a second install changes no file");
+	assert.deepEqual(before.map((f) => f[0]), ["gh"], "no other file is left behind");
 });
 
-test("gh remove puts the real gh back and deletes the kept token; a second remove changes nothing", () => {
+test("gh remove deletes the wrapper and the kept token; a second remove changes nothing", () => {
 	const b = box();
 	install(b.opts);
 	b.call(["api", "repos/o/r"]);
 	assert.ok(fs.existsSync(b.cache), "a routed read keeps the lent token");
 	const first = remove(b.opts);
 	assert.equal(first.changed, true);
-	assert.deepEqual(tree(path.dirname(b.bin)), [["gh", FAKE_GH, 0o755]], "only the real gh is left, as gh");
+	assert.deepEqual(tree(b.wdir), []);
+	assert.deepEqual(tree(path.dirname(b.bin)), [["gh", FAKE_GH, 0o755]]);
 	assert.equal(fs.existsSync(b.cache), false);
 	const second = remove(b.opts);
 	assert.equal(second.changed, false);
 	assert.match(second.text, /not installed/);
-	assert.deepEqual(tree(path.dirname(b.bin)), [["gh", FAKE_GH, 0o755]]);
 });
 
 /** A Homebrew layout: Cellar/gh/<version>/bin/gh, opt/gh -> ../Cellar/gh/<version>, and bin/gh -> ../Cellar/gh/<version>/bin/gh. */
@@ -96,14 +113,18 @@ function brewBox(version = "1.0") {
 		fs.mkdirSync(path.join(b.dir, "Cellar", "gh", v, "bin"), { recursive: true });
 		fs.writeFileSync(path.join(b.dir, "Cellar", "gh", v, "bin", "gh"), `${FAKE_GH}# ${v}\n`, { mode: 0o755 });
 		fs.mkdirSync(path.join(b.dir, "opt"), { recursive: true });
-		fs.rmSync(path.join(b.dir, "opt", "gh"), { force: true });
-		fs.symlinkSync(`../Cellar/gh/${v}`, path.join(b.dir, "opt", "gh"));
+		relinkTo(path.join(b.dir, "opt", "gh"), `../Cellar/gh/${v}`);
 	};
-	// `brew upgrade gh`: the new version is installed and opt/gh moves to it; bin/gh is a real file (the wrapper), so the
-	// link step reports a conflict and leaves it; cleanup then deletes the old version.
-	b.upgrade = (from, to) => {
+	// `brew upgrade gh` with the earlier layout: the new version is installed and opt/gh moves to it; bin/gh is a file (the
+	// wrapper), so the link step fails and leaves it; cleanup then deletes the old version.
+	b.failedUpgrade = (from, to) => {
 		b.brew(to);
 		fs.rmSync(path.join(b.dir, "Cellar", "gh", from), { recursive: true });
+	};
+	// `brew upgrade gh` when bin/gh is Homebrew's own link: the link step moves it to the new version.
+	b.upgrade = (from, to) => {
+		b.failedUpgrade(from, to);
+		relinkTo(b.bin, `../Cellar/gh/${to}/bin/gh`);
 	};
 	b.brew(version);
 	fs.symlinkSync(`../Cellar/gh/${version}/bin/gh`, b.bin);
@@ -111,129 +132,186 @@ function brewBox(version = "1.0") {
 	return b;
 }
 
-test("Homebrew: gh-real points at the opt link Homebrew keeps current, so gh still runs after brew upgrade and cleanup", () => {
+test("Homebrew: install leaves bin/gh as Homebrew's own link, so brew upgrade gh links the new version and the wrapper runs it", () => {
 	const b = brewBox("1.0");
 	assert.equal(install(b.opts).changed, true);
-	assert.equal(fs.readlinkSync(b.real), b.opt, "gh-real follows opt/gh, not one version");
-	assert.ok(isWrapper(b.bin));
+	assert.equal(fs.readlinkSync(b.bin), "../Cellar/gh/1.0/bin/gh", "the path Homebrew owns is untouched");
+	assert.equal(fs.existsSync(b.real), false, "no gh-real beside it");
 	b.upgrade("1.0", "2.0");
-	assert.ok(isWrapper(b.bin), "the upgrade leaves the wrapper in place");
-	assert.equal(wrapperState(b.bin), "in place");
+	assert.equal(wrapperState(b.at), "in place");
 	const r = b.call(["--version"]);
 	assert.deepEqual([r.code, r.gh], [0, ["login|--version"]]);
-	assert.equal(fs.readFileSync(b.real, "utf8"), `${FAKE_GH}# 2.0\n`, "gh-real is the new version");
+	assert.equal(fs.readFileSync(realOf(b.wrap), "utf8"), `${FAKE_GH}# 2.0\n`, "the wrapper runs the new version");
 	assert.match(install(b.opts).text, /already in place/);
+	assert.deepEqual(b.lines(b.brewCalls), [], "brew is not run when nothing of the earlier layout is there");
 });
 
-test("Homebrew: a gh-real left on a deleted version is a doctor warning, and install points it at the opt link", () => {
+test("Homebrew: install moves a wrapper of the earlier layout, puts Homebrew's relative link back at bin/gh and runs brew link gh", () => {
 	const b = brewBox("1.0");
-	install(b.opts);
-	// An install made before gh-real followed opt/gh kept the relative link to one version.
-	fs.rmSync(b.real);
-	fs.symlinkSync("../Cellar/gh/1.0/bin/gh", b.real);
-	b.upgrade("1.0", "2.0");
-	assert.equal(wrapperState(b.bin), "broken: gh-real does not run");
-	const row = wrapperRow(b.bin);
+	fs.writeFileSync(path.join(b.dir, "bin", "brew"), "#!/bin/sh\n", { mode: 0o755 });
+	b.oldLayout(b.opt);
+	b.failedUpgrade("1.0", "2.0");
+	assert.equal(wrapperState(b.at), "old layout");
+	const row = wrapperRow(b.at);
 	assert.equal(row.warn, true);
-	assert.match(doctorLines({ checks: [row] }), /^warn gh: the gh wrapper at .* cannot run: .*gh-real does not run.*run `poolshark gh install`/);
-	const fixed = install(b.opts);
-	assert.equal(fixed.changed, true);
-	assert.equal(fs.readlinkSync(b.real), b.opt);
-	assert.equal(wrapperState(b.bin), "in place");
+	assert.match(doctorLines({ checks: [row] }), /^warn gh: the gh wrapper at .*bin\/gh is in the place of gh, so a gh upgrade cannot link gh; run `poolshark gh install` to move it to .*pool-bin\/gh/);
+	const moved = install(b.opts);
+	assert.equal(moved.changed, true);
+	assert.match(moved.text, /Homebrew's links for gh are back/);
+	assert.equal(fs.readlinkSync(b.bin), "../Cellar/gh/2.0/bin/gh", "bin/gh is Homebrew's own link to the version opt/gh names");
+	assert.equal(fs.existsSync(b.real), false);
+	assert.deepEqual(b.lines(b.brewCalls), [`${path.join(b.dir, "bin", "brew")} link gh`]);
+	assert.equal(wrapperState(b.at), "in place");
 	assert.equal(b.call(["--version"]).code, 0);
 	assert.equal(install(b.opts).changed, false);
+	assert.equal(b.lines(b.brewCalls).length, 1, "a second install runs brew no more");
 });
 
-test("Homebrew: a gh-real pinned to one gh version that still runs is a doctor warning, and repair runs install with the wrapper's own settings", () => {
+test("Homebrew: a gh-real of the earlier layout left on a deleted version is moved to the version opt/gh names; a failed brew link is named", () => {
 	const b = brewBox("1.0");
-	install(b.opts);
-	const text = fs.readFileSync(b.bin, "utf8");
-	// An install made before gh-real followed opt/gh: the link works today, and the next upgrade and cleanup break it.
-	fs.rmSync(b.real);
-	fs.symlinkSync("../Cellar/gh/1.0/bin/gh", b.real);
-	assert.equal(wrapperState(b.bin), "pinned to one gh version");
-	const row = wrapperRow(b.bin);
+	fs.writeFileSync(path.join(b.dir, "bin", "brew"), "#!/bin/sh\n", { mode: 0o755 });
+	b.oldLayout("../Cellar/gh/1.0/bin/gh");
+	b.failedUpgrade("1.0", "2.0");
+	const moved = install({ ...b.opts, run: () => ({ status: 1, stderr: "Error: made-up link fault\nmore" }) });
+	assert.match(moved.text, /`brew link gh` failed, so run it yourself: Error: made-up link fault$/);
+	assert.equal(fs.readlinkSync(b.bin), "../Cellar/gh/2.0/bin/gh");
+	assert.equal(wrapperState(b.at), "in place");
+});
+
+test("repair runs install with the wrapper's own settings: an earlier-layout wrapper moves, one pinned to one gh version runs the gh on PATH", () => {
+	const b = brewBox("1.0");
+	fs.writeFileSync(path.join(b.dir, "bin", "brew"), "#!/bin/sh\n", { mode: 0o755 });
+	assert.equal(repair(b.at), null, "no wrapper: nothing to repair");
+	b.oldLayout(b.opt);
+	const settings = wrapperSettings(fs.readFileSync(b.bin, "utf8"));
+	assert.deepEqual(settings, { poolshark: [b.pool], cache: b.cache, group: "github-reads" });
+	b.failedUpgrade("1.0", "2.0");
+	const moved = repair({ ...b.at, run: b.opts.run });
+	assert.equal(moved.changed, true);
+	assert.equal(fs.readlinkSync(b.bin), "../Cellar/gh/2.0/bin/gh");
+	assert.equal(wrapperState(b.at), "in place");
+	assert.deepEqual(wrapperSettings(fs.readFileSync(b.wrap, "utf8")), settings, "repair keeps the wrapper's poolshark, cache and group");
+	assert.equal(repair(b.at).changed, false);
+	// A wrapper named to one version with --bin: it runs today, and the next upgrade and cleanup delete it.
+	install({ ...b.opts, bin: path.join(b.dir, "Cellar", "gh", "2.0", "bin", "gh") });
+	assert.equal(wrapperState(b.at), "pinned to one gh version");
+	const row = wrapperRow(b.at);
 	assert.equal(row.warn, true);
-	assert.match(doctorLines({ checks: [row] }), /^warn gh: the gh wrapper at .* works, but .*gh-real is pinned to one gh version \(.*Cellar\/gh\/1\.0\/bin\/gh\), which the next gh upgrade deletes; run `poolshark gh install`/);
-	assert.deepEqual(wrapperSettings(text), { poolshark: b.opts.poolshark, cache: b.opts.cache, group: b.opts.group });
-	const fixed = repair(b.bin);
-	assert.equal(fixed.changed, true);
-	assert.equal(fs.readlinkSync(b.real), b.opt);
-	assert.equal(fs.readFileSync(b.bin, "utf8"), text, "repair keeps the wrapper's poolshark, cache and group");
-	assert.equal(wrapperState(b.bin), "in place");
-	assert.equal(repair(b.bin).changed, false);
-	b.upgrade("1.0", "2.0");
-	assert.equal(b.call(["--version"]).code, 0, "a repaired gh still runs after the upgrade and cleanup");
-	assert.equal(repair(null), null);
-	fs.writeFileSync(b.bin, "#!/bin/sh\n# poolshark: keeps gh-real\nexec gh-real \"$@\"\n", { mode: 0o755 });
-	assert.equal(repair(b.bin), null, "a hand-placed wrapper has no settings to install with");
+	assert.match(doctorLines({ checks: [row] }), /^warn gh: the gh wrapper at .*pool-bin\/gh works, but it runs .*Cellar\/gh\/2\.0\/bin\/gh, pinned to one gh version, which the next gh upgrade deletes; run `poolshark gh install`/);
+	assert.equal(repair(b.at).changed, true);
+	assert.equal(realOf(b.wrap), b.bin);
+	assert.equal(wrapperState(b.at), "in place");
+	b.upgrade("2.0", "3.0");
+	assert.equal(b.call(["--version"]).code, 0, "a repaired wrapper still runs after the upgrade and cleanup");
+	fs.writeFileSync(b.wrap, "#!/bin/sh\n# poolshark: keeps gh-real\nexec gh-real \"$@\"\n", { mode: 0o755 });
+	assert.equal(repair(b.at), null, "a hand-placed wrapper has no settings to install with");
 	assert.equal(wrapperSettings("#!/bin/sh\n"), null);
 });
 
 test("wrapperSettings reads a poolshark path, cache and group that hold spaces and quotes", () => {
-	const opts = { real: "/x/gh-real", poolshark: ["/a b/it's poolshark", "--config", "/c d/my 'conf'.json"], cache: "/e f/to'ken", group: "github-reads" };
+	const opts = { real: "/x/gh", poolshark: ["/a b/it's poolshark", "--config", "/c d/my 'conf'.json"], cache: "/e f/to'ken", group: "github-reads" };
 	const { real, ...rest } = opts;
 	assert.deepEqual(wrapperSettings(wrapperScript(opts)), rest);
 });
 
-test("a gh that is a link outside Homebrew becomes a gh-real link to the absolute path it resolves to; a broken one is refused", () => {
+test("outside Homebrew: install moves a wrapper of the earlier layout and gives its gh-real back to gh, a link or a program", () => {
 	const b = box();
-	const lib = path.join(b.dir, "lib");
-	fs.mkdirSync(lib);
-	fs.renameSync(b.bin, path.join(lib, "gh"));
-	fs.symlinkSync("../lib/gh", b.bin);
+	b.oldLayout();
 	assert.equal(install(b.opts).changed, true);
-	assert.equal(fs.readlinkSync(b.real), path.join(lib, "gh"));
-	assert.equal(b.call(["--version"]).code, 0);
-	fs.rmSync(path.join(lib, "gh"));
-	assert.equal(wrapperState(b.bin), "broken: gh-real does not run");
-	assert.throws(() => install(b.opts), /gh-real does not run; put the real gh there first/);
-	assert.ok(isWrapper(b.bin), "a refused install leaves the wrapper");
+	assert.deepEqual(tree(path.dirname(b.bin)), [["gh", FAKE_GH, 0o755]]);
+	assert.equal(realOf(b.wrap), b.bin);
+	const l = box();
+	const lib = path.join(l.dir, "lib");
+	fs.mkdirSync(lib);
+	fs.renameSync(l.bin, path.join(lib, "gh"));
+	l.oldLayout(path.join(lib, "gh"));
+	install(l.opts);
+	assert.equal(fs.readlinkSync(l.bin), path.join(lib, "gh"));
+	assert.equal(l.call(["--version"]).code, 0);
+	assert.deepEqual(l.lines(l.brewCalls), []);
 });
 
-test("the doctor row tells every state, and install and remove refuse what they cannot do safely", () => {
+test("remove works for both layouts: it gives an earlier-layout gh-real back to gh and deletes a wrapper in its own folder", () => {
+	const b = brewBox("1.0");
+	b.oldLayout(b.opt);
+	const r = remove(b.opts);
+	assert.equal(r.changed, true);
+	assert.equal(fs.readlinkSync(b.bin), "../Cellar/gh/1.0/bin/gh");
+	assert.equal(fs.existsSync(b.real), false);
+	assert.equal(remove(b.opts).changed, false);
+	const c = box();
+	c.oldLayout();
+	fs.rmSync(c.real);
+	assert.throws(() => remove(c.opts), /gh-real is missing, so the real gh cannot be put back/);
+	assert.ok(isWrapper(c.bin), "a refused remove leaves the wrapper");
+});
+
+test("the doctor row tells every state, and install refuses what it cannot do safely", () => {
 	const b = box();
-	assert.match(wrapperRow(b.bin).detail, /is not installed at/);
-	assert.equal(wrapperRow(b.bin).warn, undefined);
-	assert.match(wrapperRow(null).detail, /no gh found on PATH/);
-	assert.match(wrapperRow(path.join(b.dir, "none", "gh")).detail, /no gh found on PATH/);
+	assert.match(wrapperRow(b.at).detail, /is not installed; gh is /);
+	assert.equal(wrapperRow(b.at).warn, undefined);
+	assert.match(wrapperRow({ PATH: "", dir: b.wdir }).detail, /no gh found on PATH/);
 	assert.throws(() => install({ ...b.opts, bin: null }), /no gh found on PATH; name it with --bin/);
 	assert.throws(() => install({ ...b.opts, bin: path.join(b.dir, "bin", "other") }), /does not exist/);
-	assert.equal(remove({ bin: null }).changed, false);
-	assert.equal(remove({ bin: path.join(b.dir, "bin", "other") }).changed, false);
 	install(b.opts);
-	fs.writeFileSync(b.bin, FAKE_GH, { mode: 0o755 });
-	assert.equal(wrapperState(b.bin), "removed by a gh upgrade", "a package manager that writes gh again");
-	assert.match(wrapperRow(b.bin).detail, /a gh upgrade removed the gh wrapper .*run `poolshark gh install`/);
-	assert.equal(wrapperRow(b.bin).warn, true);
-	install(b.opts);
-	fs.rmSync(b.real);
-	assert.equal(wrapperState(b.bin), "broken: gh-real is missing");
-	assert.equal(wrapperRow(b.bin).warn, true);
-	assert.match(wrapperRow(b.bin).detail, /cannot run: .*gh-real is missing/);
-	assert.throws(() => install(b.opts), /is a wrapper but .*gh-real is missing/);
-	assert.throws(() => remove(b.opts), /gh-real is missing, so the real gh cannot be put back/);
-	assert.ok(isWrapper(b.bin), "a refused remove leaves the wrapper");
+	assert.throws(() => install({ ...b.opts, bin: b.wrap }), /is a gh wrapper, not the real gh/);
+	assert.equal(wrapperState({ PATH: path.dirname(b.bin), dir: b.wdir }), "not first on PATH");
+	assert.match(wrapperRow({ PATH: path.dirname(b.bin), dir: b.wdir }).detail, /the gh wrapper is at .*pool-bin\/gh, but .*bin\/gh comes first on PATH; put .*pool-bin ahead of it on PATH/);
+	assert.match(wrapperRow(b.at).detail, /^the gh wrapper is in place at .*pool-bin\/gh; the real gh is .*bin\/gh$/);
+	fs.rmSync(b.bin);
+	assert.equal(wrapperState(b.at), "broken: the real gh does not run");
+	assert.equal(wrapperRow(b.at).warn, true);
+	assert.match(wrapperRow(b.at).detail, /cannot run: the real gh .*bin\/gh does not run; run `poolshark gh install`/);
+	const old = box();
+	old.oldLayout();
+	fs.rmSync(old.real);
+	fs.writeFileSync(old.real, "", { mode: 0o644 });
+	assert.throws(() => install(old.opts), /gh-real does not run, so the real gh cannot be put back/);
+	fs.rmSync(old.real);
+	assert.throws(() => install(old.opts), /is a gh wrapper, not the real gh/, "a wrapper with no gh-real beside it is never taken for the real gh");
 });
 
-test("a hand-placed wrapper in another shell is replaced by install, and its gh-real is kept", () => {
+test("a gh-real of the earlier layout beside a gh a package manager wrote again is a doctor warning, and install deletes it", () => {
+	const b = box();
+	fs.writeFileSync(b.real, FAKE_GH, { mode: 0o755 });
+	assert.equal(wrapperState(b.at), "removed by a gh upgrade");
+	assert.equal(wrapperRow(b.at).warn, true);
+	assert.match(wrapperRow(b.at).detail, /a gh upgrade removed the gh wrapper .*run `poolshark gh install` to put it in .*pool-bin\/gh/);
+	install(b.opts);
+	assert.deepEqual(tree(path.dirname(b.bin)), [["gh", FAKE_GH, 0o755]]);
+	assert.equal(wrapperState(b.at), "in place");
+});
+
+test("a hand-placed wrapper in another shell is moved by install, and its gh-real becomes gh again", () => {
 	const b = box();
 	fs.renameSync(b.bin, b.real);
 	fs.writeFileSync(b.bin, '#!/usr/bin/env bash\n# reads go to a poolshark token\nexec "$(dirname "$0")/gh-real" "$@"\n', { mode: 0o755 });
-	assert.equal(wrapperState(b.bin), "in place");
+	assert.equal(wrapperState(b.at), "old layout");
 	assert.equal(install(b.opts).changed, true);
-	assert.equal(fs.readFileSync(b.real, "utf8"), FAKE_GH, "the real gh is not overwritten by the old wrapper");
+	assert.deepEqual(tree(path.dirname(b.bin)), [["gh", FAKE_GH, 0o755]], "the real gh is not overwritten by the old wrapper");
 	assert.equal(install(b.opts).changed, false);
 	assert.equal(b.call(["api", "repos/o/r"]).out, "answer for tok-lent\n");
 });
 
-test("findGh gives the first program named gh on PATH, never a folder", () => {
+test("install names the PATH line to add when the wrapper's folder is not ahead of the real gh's folder", () => {
+	const b = box();
+	const hint = install({ ...b.opts, PATH: path.dirname(b.bin) }).text;
+	assert.match(hint, /; put .*pool-bin ahead of .*bin on PATH, for example with export PATH=".*pool-bin:\$PATH" in your shell profile$/);
+	assert.doesNotMatch(install({ ...b.opts, PATH: b.PATH }).text, /ahead of/);
+	assert.match(install({ ...b.opts, PATH: [path.dirname(b.bin), b.wdir].join(path.delimiter) }).text, /ahead of/);
+});
+
+test("findGh gives the first program named gh on PATH, never a folder, and passes over the wrapper's own folder", () => {
 	const b = box();
 	const empty = path.join(b.dir, "empty");
 	fs.mkdirSync(path.join(empty, "gh"), { recursive: true });
 	assert.equal(findGh([empty, path.dirname(b.bin)].join(path.delimiter)), b.bin);
 	assert.equal(findGh(empty), null);
 	assert.equal(findGh(""), null);
+	install(b.opts);
+	assert.equal(findGh(b.PATH), b.wrap);
+	assert.equal(findGh(b.PATH, b.wdir), b.bin);
+	assert.equal(findGh(`${b.wdir}/${path.delimiter}${path.dirname(b.bin)}`, b.wdir), b.bin, "the same folder spelled with a slash");
 });
 
 test("wrapper: a REST read of a repository, run view and run list go to the lent token, lent once and kept", async () => {
@@ -295,7 +373,7 @@ test("wrapper: a call with a token or host set, a write flag, graphql, rate_limi
 test("wrapper: arguments with spaces and quotes reach gh as they were given", () => {
 	const b = box();
 	install(b.opts);
-	fs.writeFileSync(b.real, '#!/bin/sh\nfor a in "$@"; do printf \'<%s>\' "$a"; done\n', { mode: 0o755 });
+	fs.writeFileSync(b.bin, '#!/bin/sh\nfor a in "$@"; do printf \'<%s>\' "$a"; done\n', { mode: 0o755 });
 	const args = ["api", "repos/o/r", "--jq", '.[] | "a b" + .name', "-H", "X: it's"];
 	assert.equal(b.call(args).out, args.map((a) => `<${a}>`).join(""));
 	assert.equal(b.call(["pr", "view", "a b"]).out, "<pr><view><a b>");
@@ -366,14 +444,15 @@ function fakeProc(argv, env) {
 	return p;
 }
 
-test("poolshark gh install and gh remove: the command finds gh on PATH, the wrapper calls this poolshark with its --config, and each is safe to run twice", async () => {
+test("poolshark gh install and gh remove: the command finds the real gh on PATH past the wrapper's folder, the wrapper calls this poolshark with its --config, and each is safe to run twice", async () => {
 	const b = box();
 	const state = path.join(b.dir, "state");
 	fs.mkdirSync(state);
 	const config = path.join(b.dir, "config.json");
 	fs.writeFileSync(config, "{}");
 	fs.writeFileSync(path.join(state, "linear-pools.json"), JSON.stringify({ groups: { "github-reads": ["READS_APP"], "github-other": ["OTHER_APP"] } }));
-	const env = { POOLSHARK_STATE_DIR: state, PATH: path.dirname(b.bin) };
+	const wrap = path.join(state, "bin", "gh");
+	const env = { POOLSHARK_STATE_DIR: state, PATH: [path.join(state, "bin"), path.dirname(b.bin)].join(path.delimiter) };
 	const cli = async (...argv) => {
 		const proc = fakeProc(argv, env);
 		const code = await run(proc, { env });
@@ -381,66 +460,69 @@ test("poolshark gh install and gh remove: the command finds gh on PATH, the wrap
 	};
 	const first = await cli("--config", config, "gh", "install");
 	assert.deepEqual([first.code, first.err], [0, ""]);
-	assert.match(first.out, /^the gh wrapper is in place at .*bin\/gh; the real gh is .*gh-real\n$/);
-	const text = fs.readFileSync(b.bin, "utf8");
+	assert.equal(first.out, `the gh wrapper is in place at ${wrap}; the real gh is ${b.bin}\n`);
+	const text = fs.readFileSync(wrap, "utf8");
 	assert.ok(text.includes(`pool() { '${path.resolve("poolshark")}' '--config' '${config}' "$@"; }`), "the wrapper calls the poolshark that installed it, with its config file");
 	assert.ok(text.includes(`CACHE='${path.join(state, "gh-wrapper-token")}'`));
+	assert.ok(text.includes(`REAL='${b.bin}'`));
 	assert.ok(text.includes("pool lend 'github-reads'"));
+	assert.equal(fs.readFileSync(b.bin, "utf8"), FAKE_GH, "the real gh is not touched");
 	const second = await cli("--config", config, "gh", "install");
-	assert.deepEqual([second.code, second.out], [0, `the gh wrapper is already in place at ${b.bin}\n`]);
-	assert.equal(fs.readFileSync(b.bin, "utf8"), text);
+	assert.deepEqual([second.code, second.out], [0, `the gh wrapper is already in place at ${wrap}\n`]);
+	assert.equal(fs.readFileSync(wrap, "utf8"), text);
 	const doctor = await cli("doctor", "--json");
-	assert.deepEqual(JSON.parse(doctor.out).checks.filter((c) => c.name === "gh").map((c) => [c.ok, c.detail]), [[true, `the gh wrapper is in place at ${b.bin}`]]);
+	assert.deepEqual(JSON.parse(doctor.out).checks.filter((c) => c.name === "gh").map((c) => [c.ok, c.detail]), [[true, `the gh wrapper is in place at ${wrap}; the real gh is ${b.bin}`]]);
 	const gone = await cli("gh", "remove");
-	assert.deepEqual([gone.code, gone.out], [0, `the real gh is back at ${b.bin}\n`]);
+	assert.deepEqual([gone.code, gone.out], [0, `the gh wrapper is removed; gh is ${b.bin}\n`]);
+	assert.equal(fs.existsSync(wrap), false);
 	assert.equal(fs.readFileSync(b.bin, "utf8"), FAKE_GH);
 	const again = await cli("gh", "remove");
-	assert.deepEqual([again.code, again.out], [0, `the gh wrapper is not installed at ${b.bin}\n`]);
-	assert.match((await cli("doctor")).out, /^ok {3}gh: the gh wrapper is not installed at /m);
+	assert.deepEqual([again.code, again.out], [0, "the gh wrapper is not installed\n"]);
+	assert.match((await cli("doctor")).out, /^ok {3}gh: the gh wrapper is not installed; gh is /m);
 	const named = await cli("gh", "install", "--bin", b.bin, "--group", "github-other");
 	assert.equal(named.code, 0, named.err);
-	assert.ok(fs.readFileSync(b.bin, "utf8").includes("pool lend 'github-other'"));
+	assert.ok(fs.readFileSync(wrap, "utf8").includes("pool lend 'github-other'"));
 });
 
-test("poolshark update and tick run gh install again for a wrapper in place, so a gh-real pinned to one gh version is repaired", async () => {
+test("poolshark update and tick run gh install again for a wrapper in place, so a wrapper of the earlier layout moves out of Homebrew's path", async () => {
 	const b = brewBox("1.0");
 	const state = path.join(b.dir, "state");
 	fs.mkdirSync(state);
 	fs.writeFileSync(path.join(state, "linear-pools.json"), JSON.stringify({ groups: { "github-reads": ["READS_APP"] } }));
-	const env = { POOLSHARK_STATE_DIR: state, PATH: path.dirname(b.bin) };
+	const wrap = path.join(state, "bin", "gh");
+	const env = { POOLSHARK_STATE_DIR: state, PATH: [path.join(state, "bin"), path.dirname(b.bin)].join(path.delimiter) };
 	const cli = async (...argv) => {
 		const proc = fakeProc(argv, env);
 		const code = await run(proc, { env, updateExec: async () => ({ code: 0, stdout: "[]", stderr: "" }) });
 		return { code, out: proc.out, err: proc.err };
 	};
-	assert.equal((await cli("gh", "install")).code, 0);
-	const pin = () => {
-		fs.rmSync(b.real);
-		fs.symlinkSync("../Cellar/gh/1.0/bin/gh", b.real);
-		assert.equal(wrapperState(b.bin), "pinned to one gh version");
+	const old = () => {
+		fs.rmSync(wrap, { force: true });
+		b.oldLayout(b.opt);
+		assert.equal(wrapperState({ PATH: env.PATH, dir: path.dirname(wrap) }), "old layout");
 	};
-	pin();
+	old();
 	const up = await cli("update", "--json");
 	assert.equal(up.code, 0, up.err);
 	assert.match(JSON.parse(up.out).gh, /^the gh wrapper is in place at /);
-	assert.equal(fs.readlinkSync(b.real), b.opt);
+	assert.equal(fs.readlinkSync(b.bin), "../Cellar/gh/1.0/bin/gh");
+	assert.ok(isWrapper(wrap));
 	assert.equal(JSON.parse((await cli("update", "--json")).out).gh, undefined, "a second update changes nothing");
 	assert.equal(JSON.parse((await cli("update", "--check", "--json")).out).gh, undefined);
-	pin();
+	old();
 	assert.equal(JSON.parse((await cli("tick", "--dry-run", "--json")).out).gh, undefined, "a dry run changes nothing");
-	assert.equal(wrapperState(b.bin), "pinned to one gh version");
-	const tick = JSON.parse((await cli("tick", "--json")).out);
-	assert.match(tick.gh, /^the gh wrapper is in place at /);
-	assert.equal(wrapperState(b.bin), "in place");
-	pin();
+	assert.ok(isWrapper(b.bin));
+	assert.match(JSON.parse((await cli("tick", "--json")).out).gh, /^the gh wrapper is in place at /);
+	assert.equal(wrapperState({ PATH: env.PATH, dir: path.dirname(wrap) }), "in place");
+	old();
 	assert.match((await cli("update")).out, /\ngh: the gh wrapper is in place at .*\n$/, "plain update names the repair on its own line");
+	old();
 	fs.rmSync(path.join(b.dir, "opt", "gh"));
-	fs.rmSync(b.real);
-	fs.symlinkSync("../Cellar/gh/0.9/bin/gh", b.real);
+	fs.rmSync(path.join(b.dir, "Cellar"), { recursive: true });
 	const broken = JSON.parse((await cli("tick", "--json")).out);
 	const fault = broken.warnings.filter((w) => w.kind === "gh-wrapper-not-repaired");
 	assert.equal(fault.length, 1, "a repair that cannot run is a tick warning, never a failed tick");
-	assert.match(fault[0].detail, /^gh wrapper not repaired: .*bin\/gh is a wrapper but .*gh-real/);
+	assert.match(fault[0].detail, /^gh wrapper not repaired: .*gh-real does not run, so the real gh cannot be put back/);
 });
 
 test("poolshark gh: a missing or unknown word, an unknown flag, a group name that is not a GitHub group and a group with no app in the group file exit 2 with the usage line and change nothing", async () => {
