@@ -31,14 +31,15 @@ jobs:
         run: docker run -d --name svc -p 8000:8000 -e POOLSHARK_SERVICE_TOKEN="$TOKEN" poolshark-service
       - name: Health is up
         run: |
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             code=$(curl -s -o /tmp/health -w '%{http_code}' http://127.0.0.1:8000/health || true)
             [ "$code" = "200" ] && cat /tmp/health && exit 0
             sleep 2
           done
           cat /tmp/health; docker logs svc; exit 1
       - name: A wrong token is refused
-        run: test "$(curl -s -o /dev/null -w '%{http_code}' -H 'authorization: Bearer wrong' http://127.0.0.1:8000/repos)" = "401"
+        run: |
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'authorization: Bearer wrong' http://127.0.0.1:8000/repos)" = "401"
       - name: The same job id sent twice is taken once
         run: |
           body='{"jobId":"container-check-1","kind":"mechanical","prompt":"Say ok"}'
