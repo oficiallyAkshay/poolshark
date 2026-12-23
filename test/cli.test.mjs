@@ -176,6 +176,14 @@ test("lend returns a lease and report records the budget with no output; an unkn
 	const bad = fakeProc(["report", "nope", "--remaining", "1", "--reset-at", "2030-01-01T00:00:00Z"], env);
 	assert.equal(await run(bad, { env, fetch }), 2);
 	assert.match(bad.err, /unknown lease/);
+	for (const form of [["--remaining=40", "--reset-at=2030-01-01T00:00:00Z"], ["--remaining=40", "--reset-at", "2030-01-01T00:00:00Z"]]) {
+		const eq = fakeProc(["report", lease.lease, ...form], env);
+		assert.equal(await run(eq, { env, fetch }), 0, `${form.join(" ")}: ${eq.err}`);
+		assert.equal(eq.out, "");
+		const unknown = fakeProc(["report", "nope", ...form], env);
+		assert.equal(await run(unknown, { env, fetch }), 2);
+		assert.equal(unknown.err, bad.err, "the = form reaches the same check as the space form");
+	}
 	const num = fakeProc(["report", lease.lease, "--remaining", "x", "--reset-at", "2030-01-01T00:00:00Z"], env);
 	assert.equal(await run(num, { env, fetch }), 2);
 	const none = fakeProc(["lend", "pages"], env);
@@ -345,6 +353,26 @@ test("resets list prints the rows; resets claim claims one reset on the named lo
 	assert.equal(posts.length, 1);
 	assert.equal(await run(fakeProc(["resets", "claim", "9"], env), { ...base, fetch: resetFetch(99) }), 2);
 	assert.equal(await run(fakeProc(["resets"], env), { ...base, fetch: resetFetch(99) }), 2);
+});
+
+test("resets claim takes --grant=<id> exactly as --grant <id>, and refuses a second --grant", async () => {
+	const dir = setup({ sources: { a: accountsSource } });
+	const env = { POOLSHARK_STATE_DIR: dir };
+	const base = { env, exec, now: () => NOW };
+	const claim = async (...flags) => {
+		const posts = [];
+		const proc = fakeProc(["resets", "claim", "1", ...flags, "--json"], env);
+		const code = await run(proc, { ...base, fetch: resetFetch(99, posts) });
+		// The request id is new on each claim; everything else must match.
+		return { code, out: proc.out.replace(/"request_id":"[^"]*",?/, ""), err: proc.err, posts };
+	};
+	for (const grant of ["g1", "other-grant"]) assert.deepEqual(await claim(`--grant=${grant}`), await claim("--grant", grant), grant);
+	assert.equal(JSON.parse((await claim("--grant=g1")).out).outcome, "reset");
+	assert.notEqual((await claim("--grant=other-grant")).out, (await claim()).out, "the grant is used, not the default");
+	const twice = await claim("--grant", "g1", "--grant=other-grant");
+	assert.equal(twice.code, 2);
+	assert.match(twice.err, /--grant is given twice/);
+	assert.equal(twice.posts.length, 0);
 });
 
 test("resets without a configured accounts source exits 2 and says so", async () => {

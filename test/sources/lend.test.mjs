@@ -83,6 +83,8 @@ test("report records the budget and the next lend prefers the app with most budg
 		const b = await lend("pages", deps);
 		assert.equal(a.app, "pageapp1");
 		assert.equal(b.app, "pageapp1", "unknown budgets keep the config order");
+		await assert.rejects(runReport([a.lease, "--remaining", "10", "--remaining=11", "--reset-at", "2030-01-01T00:00:00Z"], deps), /usage/);
+		assert.equal(JSON.parse(await runReport([a.lease, "--remaining=10", `--reset-at=${new Date(clock.t + 60_000).toISOString()}`], deps)).remaining, 10);
 		const out = JSON.parse(await runReport([a.lease, "--remaining", "10", "--reset-at", new Date(clock.t + 60_000).toISOString()], deps));
 		assert.equal(out.name, "pageapp1");
 		assert.equal(out.remaining, 10);
