@@ -758,7 +758,7 @@ test("another caller, no caller, and a lend that gives nothing run gh pr merge w
 		assert.deepEqual(b.lines(b.poolCalls), []);
 	}
 	assert.deepEqual(b.call(["pr", "merge", "5", "-R", "o/r"], { POOLSHARK_CALLER: "engine", NO_LEND: "1" }).gh, ["login|pr merge 5 -R o/r"]);
-	assert.deepEqual(b.call(["pr", "view", "5", "-R", "o/r"], { POOLSHARK_CALLER: "engine" }).gh, ["login|pr view 5 -R o/r"], "only the merge goes to the write group");
+	assert.deepEqual(b.call(["pr", "view", "5", "-R", "o/r"], { POOLSHARK_CALLER: "engine" }).gh, ["tok-lent|pr view 5 -R o/r"], "a read goes to the read group, only the merge goes to the write group");
 	assert.deepEqual(b.call(["pr", "merge", "5", "-R", "o/r"], { POOLSHARK_CALLER: "engine", GH_TOKEN: "mine" }).gh, ["mine|pr merge 5 -R o/r"], "a token the caller set is kept");
 });
 
