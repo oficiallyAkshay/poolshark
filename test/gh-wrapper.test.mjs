@@ -900,3 +900,17 @@ test("wrapper: with a write limiter set, a write takes a turn first and a write 
 
 	assert.equal(b.call(["pr", "comment", "7"]).code, 0, "with no limiter set a write goes as before");
 });
+
+test("wrapper: a verb the write list lacks still takes a turn when a limiter is set", () => {
+	const b = box();
+	install(b.opts);
+	const limiter = path.join(b.dir, "limiter");
+	fs.writeFileSync(limiter, `#!/bin/sh\n[ -z "\${NO_TURN:-}" ]\n`, { mode: 0o755 });
+	for (const args of [["pr", "revert", "7"], ["issue", "develop", "7"], ["cache", "delete", "--all"]]) {
+		const r = b.call(args, { POOLSHARK_WRITE_LIMITER: limiter, NO_TURN: "1" });
+		assert.equal(r.code, 3, `${args.join(" ")} is refused with no turn`);
+		assert.deepEqual(r.gh, []);
+		assert.equal(b.call(args, { POOLSHARK_WRITE_LIMITER: limiter }).code, 0, `${args.join(" ")} runs after its turn`);
+	}
+	assert.equal(b.call(["pr", "status"], { POOLSHARK_WRITE_LIMITER: limiter, NO_TURN: "1" }).code, 0, "a read takes no turn");
+});
