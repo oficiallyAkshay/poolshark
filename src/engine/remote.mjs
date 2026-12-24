@@ -72,7 +72,8 @@ function ownWords(prompt) {
  */
 export function otherBranchPushRefusal(prompt, branch) {
 	for (const m of ownWords(prompt).matchAll(/\bgit\s+push\b([^\n`;&|]*)/g)) {
-		const args = m[1].split(/\s+/).filter((t) => t && !t.startsWith("-"));
+		// A shell redirection (`2>`, `>>`, `<`, with or without a space before the file) is no branch.
+		const args = m[1].replace(/(?:(?<=\s)\d+)?(?:>>?|<)\s*\S*/g, " ").split(/\s+/).filter((t) => t && !t.startsWith("-"));
 		for (const spec of args.slice(1)) {
 			const dest = spec.replace(/^\+/, "").split(":").pop().replace(/^refs\/heads\//, "").replace(/^["'<]|["'>.,]$/g, "");
 			if (dest && dest !== "HEAD" && dest !== branch) return `the brief asks to push to branch ${dest}, but this job may push only to ${branch}; name that one branch and nothing else`;
