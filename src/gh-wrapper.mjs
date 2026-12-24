@@ -120,6 +120,15 @@ case "\${1:-}" in
       *) kind=other; route=0; if [ $bad = 1 ] || [ $fld = 1 ]; then kind=write; fi ;;
     esac ;;
 esac
+# A write waits for its turn when POOLSHARK_WRITE_LIMITER names a program: the program runs with no argument and a write goes on
+# only when it exits 0. A write that would go round it (a token or host of the caller's own, GH_POOL=off) and a program that
+# cannot run or exits non-zero refuse the write with exit 3, and the real gh is not run.
+case "$kind" in write|merge|update-branch)
+  if [ -n "\${POOLSHARK_WRITE_LIMITER:-}" ]; then
+    if [ -n "\${GH_TOKEN:-}\${GITHUB_TOKEN:-}\${GH_ENTERPRISE_TOKEN:-}\${GH_HOST:-}" ] || [ "\${GH_POOL:-on}" = off ]; then echo "gh: write refused: it goes round the write limiter" >&2; exit 3; fi
+    "$POOLSHARK_WRITE_LIMITER" < /dev/null || { echo "gh: write refused: the write limiter gave no turn" >&2; exit 3; }
+  fi ;;
+esac
 [ -n "\${GH_TOKEN:-}\${GITHUB_TOKEN:-}\${GH_ENTERPRISE_TOKEN:-}" ] && { lg "$kind" own ""; exec "$REAL" "$@"; }
 [ -n "\${GH_HOST:-}" ] && { lg "$kind" login ""; exec "$REAL" "$@"; }
 [ "\${GH_POOL:-on}" = off ] && { lg "$kind" login ""; exec "$REAL" "$@"; }

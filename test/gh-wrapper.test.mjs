@@ -863,3 +863,40 @@ test("repair rewrites a wrapper of this version's layout with the call log in th
 	install(b.opts);
 	assert.match(fs.readFileSync(b.wrap, "utf8"), new RegExp(`^LOGDIR='${path.join(b.dir, "gh-calls")}'$`, "m"));
 });
+
+test("wrapper: with a write limiter set, a write takes a turn first and a write round the limiter or a refused turn never reaches gh", () => {
+	const b = box();
+	install(b.opts);
+	const turns = path.join(b.dir, "turns");
+	const limiter = path.join(b.dir, "limiter");
+	fs.writeFileSync(limiter, `#!/bin/sh\necho turn >> "${turns}"\n[ -z "\${NO_TURN:-}" ]\n`, { mode: 0o755 });
+	const env = { POOLSHARK_WRITE_LIMITER: limiter };
+	const writes = [["pr", "comment", "7", "--body", "x"], ["api", "-X", "POST", "repos/o/r/issues"], ["pr", "merge", "7"], ["pr", "update-branch", "7"]];
+	for (const args of writes) {
+		fs.rmSync(turns, { force: true });
+		const r = b.call(args, env);
+		assert.equal(b.lines(turns).length, 1, `${args.join(" ")} takes one turn`);
+		assert.equal(r.code, 0, `${args.join(" ")} runs after its turn`);
+	}
+	fs.rmSync(turns, { force: true });
+	assert.equal(b.call(["pr", "view", "7"], env).code, 0);
+	assert.equal(b.lines(turns).length, 0, "a read takes no turn");
+
+	for (const [what, extra] of [["a token of its own", { GH_TOKEN: "own-tok" }], ["a host of its own", { GH_HOST: "git.example.invalid" }], ["GH_POOL=off", { GH_POOL: "off" }]]) {
+		fs.rmSync(turns, { force: true });
+		const r = b.call(["pr", "comment", "7"], { ...env, ...extra });
+		assert.equal(r.code, 3, `a write with ${what} is refused`);
+		assert.match(r.err, /round the write limiter/);
+		assert.deepEqual(r.gh, [], `${what}: the real gh never runs`);
+		assert.equal(b.lines(turns).length, 0, `${what}: no turn is taken`);
+	}
+
+	const none = b.call(["pr", "comment", "7"], { ...env, NO_TURN: "1" });
+	assert.equal(none.code, 3, "no turn, no write");
+	assert.deepEqual(none.gh, []);
+	const gone = b.call(["pr", "comment", "7"], { POOLSHARK_WRITE_LIMITER: path.join(b.dir, "missing") });
+	assert.equal(gone.code, 3, "a limiter that cannot run gives no turn");
+	assert.deepEqual(gone.gh, []);
+
+	assert.equal(b.call(["pr", "comment", "7"]).code, 0, "with no limiter set a write goes as before");
+});
