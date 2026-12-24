@@ -10,7 +10,7 @@ import path from "node:path";
 import { run } from "../src/cli.mjs";
 import { readCalls } from "../src/gh-calls.mjs";
 import { doctorLines } from "../src/engine/doctor.mjs";
-import { findGh, install, isWrapper, loginProfile, realOf, remove, repair, wrapperRow, wrapperScript, wrapperSettings, wrapperState } from "../src/gh-wrapper.mjs";
+import { findGh, install, isWrapper, loginProfile, realOf, remove, repair, wrapperChecks, wrapperRow, wrapperScript, wrapperSettings, wrapperState } from "../src/gh-wrapper.mjs";
 
 const FAKE_GH = `#!/bin/sh
 # stands in for the real gh
@@ -554,7 +554,7 @@ test("poolshark gh install and gh remove: the command finds the real gh on PATH 
 	assert.deepEqual([second.code, second.out], [0, `the gh wrapper is already in place at ${wrap}\n`]);
 	assert.equal(fs.readFileSync(wrap, "utf8"), text);
 	const doctor = await cli("doctor", "--json");
-	assert.deepEqual(JSON.parse(doctor.out).checks.filter((c) => c.name === "gh").map((c) => [c.ok, c.detail]), [[true, `the gh wrapper is in place at ${wrap}; the real gh is ${b.bin}`]]);
+	assert.deepEqual(JSON.parse(doctor.out).checks.filter((c) => c.name === "gh").slice(0, 1).map((c) => [c.ok, c.detail]), [[true, `the gh wrapper is in place at ${wrap}; the real gh is ${b.bin}`]]);
 	const gone = await cli("gh", "remove");
 	assert.deepEqual([gone.code, gone.out], [0, `the gh wrapper is removed; gh is ${b.bin}\n`]);
 	assert.equal(fs.existsSync(wrap), false);
@@ -926,4 +926,62 @@ test("wrapper: read verbs outside the short list take no turn when a limiter is 
 	for (const args of [["variable", "get", "X"], ["project", "item-list", "1"], ["project", "field-list", "1"], ["ruleset", "check", "main"], ["release", "verify", "v1"], ["repo", "deploy-key", "list"], ["repo", "autolink", "list"]]) {
 		assert.equal(b.call(args, { POOLSHARK_WRITE_LIMITER: limiter }).code, 0, `${args.join(" ")} is a read`);
 	}
+});
+
+test("gh install through a forwarded command names the global command, and two updates keep a wrapper that lends", async () => {
+	const b = box();
+	const state = path.join(b.dir, "state");
+	fs.mkdirSync(state);
+	fs.writeFileSync(path.join(state, "linear-pools.json"), JSON.stringify({ groups: { "github-reads": ["READS_APP"] } }));
+	const wrap = path.join(state, "bin", "gh");
+	const env = { POOLSHARK_STATE_DIR: state, PATH: [path.join(state, "bin"), path.dirname(b.bin)].join(path.delimiter), POOLSHARK_GLOBAL_CLI: b.pool };
+	const forwarded = async (version, ...argv) => {
+		const proc = fakeProc(argv, env);
+		proc.argv[1] = path.join(state, "versions", version, "node_modules", "poolshark", "src", "cli.mjs");
+		const code = await run(proc, { env, updateExec: async () => ({ code: 0, stdout: "[]", stderr: "" }) });
+		return { code, out: proc.out, err: proc.err };
+	};
+	assert.equal((await forwarded("0.8.0", "gh", "install")).code, 0);
+	assert.ok(fs.readFileSync(wrap, "utf8").includes(`pool() { '${b.pool}' "$@"; }`), "the wrapper calls the global command");
+	for (const v of ["0.9.0", "0.9.1"]) {
+		assert.equal((await forwarded(v, "update")).code, 0);
+		assert.deepEqual(wrapperSettings(fs.readFileSync(wrap, "utf8")).poolshark, [b.pool]);
+	}
+	const r = spawnSync(wrap, ["api", "repos/o/r"], { encoding: "utf8", env: { PATH: "/usr/bin:/bin", TMPDIR: path.join(b.dir, "tmp"), CALLS: b.calls, POOL_CALLS: b.poolCalls } });
+	assert.equal(r.status, 0, r.stderr);
+	assert.ok(b.lines(b.calls).some((l) => l.startsWith("tok-lent|")), "the call used a lent token");
+});
+
+test("repair turns a wrapper that names a deleted version into one that lends", () => {
+	const b = box();
+	const dead = path.join(b.dir, "versions", "0.8.0", "node_modules", "poolshark", "src", "cli.mjs");
+	install({ ...b.opts, poolshark: [dead, "--config", "c.json"] });
+	assert.equal(b.call(["api", "repos/o/r"]).gh[0], "login|api repos/o/r", "a dead path lends nothing");
+	const r = repair({ ...b.at, poolshark: [b.pool], run: b.opts.run });
+	assert.equal(r.changed, true);
+	assert.deepEqual(wrapperSettings(fs.readFileSync(b.wrap, "utf8")).poolshark, [b.pool, "--config", "c.json"]);
+	fs.rmSync(b.cache, { force: true });
+	assert.equal(b.call(["api", "repos/o/r"]).gh[0], "tok-lent|api repos/o/r", "a repaired wrapper lends");
+	// A path that runs and holds no version folder is kept.
+	assert.equal(repair({ ...b.at, poolshark: ["/elsewhere/poolshark"], run: b.opts.run }).changed, false);
+});
+
+test("doctor warns for a Pool Shark path that does not run, for repeated failed lends and for a shell that finds another gh first", () => {
+	const b = box();
+	install(b.opts);
+	assert.deepEqual(wrapperChecks({ dir: b.wdir }), [], "a healthy wrapper adds no row");
+	const dead = path.join(b.dir, "versions", "0.8.0", "cli.mjs");
+	install({ ...b.opts, poolshark: [dead] });
+	const [gone] = wrapperChecks({ dir: b.wdir });
+	assert.match(gone.detail, /calls Pool Shark at .*0\.8\.0.*does not run.*poolshark gh install/);
+	assert.equal(gone.warn, true);
+	install(b.opts);
+	const at = (n, why) => Array.from({ length: n }, (_, i) => ({ at: i, kind: "rest", token: "login", why }));
+	assert.equal(wrapperChecks({ dir: b.wdir, calls: at(4, "nolend") }).length, 0, "four failures are not a streak");
+	assert.match(wrapperChecks({ dir: b.wdir, calls: at(5, "nolend") })[0].detail, /last 5 gh calls.*got none.*poolshark gh install/);
+	assert.equal(wrapperChecks({ dir: b.wdir, calls: [...at(5, "nolend"), { at: 9, kind: "rest", token: "app:x", why: "" }] }).length, 0, "a lend that worked ends the streak");
+	const [other] = wrapperChecks({ dir: b.wdir, shellGh: () => "/opt/other/gh" });
+	assert.match(other.detail, /new interactive shell finds \/opt\/other\/gh before the gh wrapper.*first on PATH/);
+	assert.deepEqual(wrapperChecks({ dir: b.wdir, shellGh: b.wrap }), []);
+	assert.deepEqual(wrapperChecks({ dir: path.join(b.dir, "none") }), []);
 });

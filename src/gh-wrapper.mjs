@@ -381,6 +381,34 @@ export function wrapperRow({ PATH = "", dir }) {
 }
 
 /**
+ * More `poolshark doctor` rows for an installed wrapper, each a warning that names the repair: its Pool Shark path does not
+ * run, the last `streak` calls that asked for a lend all went to the login for want of one, and a new interactive shell finds
+ * another gh first. `calls` is the call log (gh-calls readCalls); `shellGh` is the gh path (or a function that gives it) a new interactive shell finds, or null.
+ */
+export function wrapperChecks({ dir, calls = [], shellGh = null, streak = 5 }) {
+	const wrapper = path.join(dir, "gh");
+	if (!isWrapper(wrapper)) return [];
+	const row = (detail) => ({ name: "gh", ok: true, code: null, detail, warn: true });
+	const rows = [];
+	const settings = wrapperSettings(readText(wrapper) ?? "");
+	const head = settings?.poolshark?.[0];
+	if (head && !runs(head)) rows.push(row(`the gh wrapper at ${wrapper} calls Pool Shark at ${head}, which does not run, so every lend fails and each call uses the login; run \`poolshark gh install\` to repair it`));
+	const asked = calls.filter((c) => ["rest", "graphql", "pr-read"].includes(c.kind)).slice(-streak);
+	if (asked.length === streak && asked.every((c) => c.why === "nolend")) rows.push(row(`the last ${streak} gh calls that asked for a lent token got none and used the login; run \`poolshark gh install\` to repair the wrapper, then \`poolshark lend github-reads\` to see why`));
+	const found = typeof shellGh === "function" ? shellGh() : shellGh;
+	if (found && !same(found, wrapper)) rows.push(row(`a new interactive shell finds ${found} before the gh wrapper at ${wrapper}, so its gh calls skip the pool; put ${dir} first on PATH in your shell's startup file (a .zshrc that sets PATH after .zprofile wins), then open a new shell`));
+	return rows;
+}
+
+/** The gh a new interactive shell of `shell` finds first, or null. */
+export function shellFirstGh(shell, env = process.env) {
+	if (!shell) return null;
+	const r = spawnSync(shell, ["-i", "-c", "command -v gh"], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"], env });
+	const out = String(r.stdout ?? "").trim().split("\n").pop();
+	return r.status === 0 && out.startsWith("/") ? out : null;
+}
+
+/**
  * Put the real gh back at `bin` from the gh-real beside it, and delete gh-real. A gh-real that points into a Homebrew
  * prefix gives bin/gh Homebrew's own relative link to the version opt/gh names, and `brew link gh` then links the rest of
  * that version (completions, man pages) that a failed link step left out. Returns a note on brew, or "".
@@ -451,6 +479,9 @@ export function install({ bin, dir, PATH, profile = null, poolshark, cache, grou
 	return { changed, text: `the gh wrapper is in place at ${wrapper}; the real gh is ${bin}${note}${hint}` };
 }
 
+/** Does `file` sit in a version folder of the updates (`<home>/versions/<version>/...`), which the next update deletes? */
+export const isVersionPath = (file) => /[\\/]versions[\\/]\d[^\\/]*[\\/]/.test(String(file ?? ""));
+
 /** The settings a wrapper this version wrote was made with: { poolshark, cache, group, merge? }, or null for any other text. */
 export function wrapperSettings(text) {
 	const words = (s) => [...s.matchAll(/'((?:[^']|'\\'')*)'/g)].map((m) => m[1].replace(/'\\''/g, "'"));
@@ -470,7 +501,7 @@ export function wrapperSettings(text) {
  * the first gh on PATH past `dir`. Returns the `install` result, or null when no wrapper this version can read is in place.
  * Throws as `install` does.
  */
-export function repair({ PATH = "", dir, profile = null, run = runBrew }) {
+export function repair({ PATH = "", dir, profile = null, poolshark = null, run = runBrew }) {
 	const found = findGh(PATH, dir);
 	const wrapper = path.join(dir, "gh");
 	const source = inPlace(found) ? found : isWrapper(wrapper) ? wrapper : null;
@@ -481,6 +512,9 @@ export function repair({ PATH = "", dir, profile = null, run = runBrew }) {
 		const real = realOf(wrapper);
 		bin = real && runs(real) && !pinnedTo(real) ? real : (found ?? pinnedTo(real));
 	}
+	// A Pool Shark path inside a version folder, or one that is gone, is replaced by the path that stays through updates.
+	const head = settings.poolshark[0];
+	if (poolshark?.[0] && !isVersionPath(poolshark[0]) && (isVersionPath(head) || !runs(head))) settings.poolshark = [poolshark[0], ...settings.poolshark.slice(1)];
 	return install({ bin, dir, PATH, profile, ...settings, run });
 }
 
