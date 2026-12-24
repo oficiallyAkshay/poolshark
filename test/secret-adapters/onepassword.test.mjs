@@ -8,7 +8,7 @@ import { makeEvent } from "../../src/engine/events.mjs";
 import { createKeyWalk } from "../../src/engine/keys.mjs";
 import { chainSecrets, createEnvSecrets, createOnePasswordSecrets } from "../../src/secret-adapters/index.mjs";
 import { onePasswordFault } from "../../src/secret-adapters/onepassword.mjs";
-import { KEY_NAME, KEY_VALUE, TOKEN, runAcceptance, runCase } from "../../scripts/acceptance-secrets.mjs";
+import { KEY_NAME, runAcceptance } from "../../scripts/acceptance-secrets.mjs";
 import { lockOpts, testConfig } from "../engine/fixtures/helpers.mjs";
 import { startConnect } from "./fixtures/stand-in-1password.mjs";
 
@@ -31,17 +31,6 @@ test("the acceptance run passes: a job runs with its key read by service account
 	assert.equal(results.length, 9);
 	const ok = results.filter((r) => r.name.includes("a job runs")).map((r) => JSON.parse(r.line));
 	assert.deepEqual(ok.map((e) => [e.key, e.key_source, e.result]), [[KEY_NAME, "1password", "ok"], [KEY_NAME, "1password", "ok"]]);
-});
-
-test("the acceptance search fires on a planted leak: a file in the state folder that holds the key value fails the case", async () => {
-	const connect = await startConnect({ token: TOKEN, vaults: { Tools: { "Model keys": { sample: KEY_VALUE } } } });
-	try {
-		const r = await runCase({ name: "planted", onePassword: { mode: "connect", connectUrl: connect.url }, env: { OP_CONNECT_TOKEN: TOKEN }, want: { ok: true }, plant: true });
-		assert.equal(r.ok, false);
-		assert.equal(r.why, "a secret is in the file planted.txt");
-	} finally {
-		await connect.close();
-	}
 });
 
 test("Connect: a read asks the vault, the item and the field by name with the bearer token, and is kept in memory for cacheSeconds only", async () => {

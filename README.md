@@ -133,7 +133,7 @@ poolshark reads one JSON file: `--config <file>`, else `$POOLSHARK_CONFIG`, else
 
 poolshark needs your own API keys and Claude logins, read through the environment, the macOS keychain or 1Password, and sends each only to the service it belongs to. A Codex login stays in its own folder: poolshark hands the folder to the `codex` program and never reads the login file. An OpenAI key goes only to `api.openai.com`, and only for a job that asked for it.
 
-This repository holds no private text. `scripts/leak-scan.mjs` runs on every pull request, on the tracked files and on the packed file, and fails on a home path, a private host name, a private network or mail address, and a key. The required check also runs Spillproof as one step, which screens the new commits of a pull request for keys and private files. Add your own words with `POOLSHARK_PRIVATE_WORDS` (a comma list); that list stays with you.
+This repository holds no private text. The required check runs Spillproof as one step, which screens the new commits of a pull request for keys and private files.
 
 - ❌ proxies requests for other people
 - ❌ signs in to a Console page
@@ -146,4 +146,4 @@ By default, credit left per org comes from your plan amount and grant day in the
 
 ## Releases
 
-Every merge to `main` with a changeset is released by itself: the version is the highest pending bump (a `major` is a minor before 1.0), the changelog comes from the changesets, and the npm package (trusted publishing, with provenance), the tag and the GitHub release follow once the tests, an install check and a leak scan pass. A merge with no changeset releases nothing. See `docs/contract.md`, section 10.
+Every merge to `main` with a changeset is released by itself: the version is the highest pending bump (a `major` is a minor before 1.0), the changelog comes from the changesets, and the npm package (trusted publishing, with provenance), the tag and the GitHub release follow once the tests, and an install check pass. A merge with no changeset releases nothing. See `docs/contract.md`, section 10.

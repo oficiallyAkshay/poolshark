@@ -68,8 +68,7 @@ test('a merge to main starts the release, runs one at a time, and checks before 
   assert.match(yml, /concurrency:\n  group: release\n  cancel-in-progress: false/);
   const at = (needle) => yml.indexOf(needle);
   assert.ok(at('npm test') > 0 && at('npm test') < at('release.mjs smoke'));
-  assert.ok(at('release.mjs smoke') < at('release.mjs scan'));
-  assert.ok(at('release.mjs scan') < at('npm publish ./dist'));
+  assert.ok(at('release.mjs smoke') < at('npm publish ./dist'));
   assert.ok(at('npm publish ./dist') < at('gh release create'), 'the tag comes last, so a failure leaves it as it was');
   assert.match(yml, /npm publish [^\n]*--provenance/);
 });

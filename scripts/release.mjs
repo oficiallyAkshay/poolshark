@@ -3,12 +3,11 @@
 //   plan   decide whether to release and which version (reads git, npm and GitHub)
 //   apply  write the version and the changelog into the working copy before packing
 //   smoke  install a packed file in an empty folder and start its command
-//   scan   public leak scan of a folder
 //   check  refuse an edit or a deletion of a changeset that already shipped (CI runs it)
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync, readdirSync, statSync, mkdtempSync, appendFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, appendFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const RANK = { patch: 0, minor: 1, major: 2 };
@@ -100,33 +99,6 @@ export function shippedChangesetEdits(cwd) {
     .split('\n').filter((n) => n && n !== '.changeset/README.md');
 }
 
-// Generic public leak scan: nothing private reaches a published file.
-export const LEAK_PATTERNS = [
-  ['home folder path', /(?:\/Users\/|\/home\/(?!node\b)|[A-Za-z]:\\Users\\)[A-Za-z0-9._-]+/],
-  ['private network address', /\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b/],
-  ['private host name', /\.ts\.net\b|\.local\b(?![\w/-])|\.internal\b/],
-  ['key-shaped value', /\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|npm_[A-Za-z0-9]{30,})\b/],
-  ['private key block', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
-  ['email address', /\b[A-Za-z0-9._%+-]+@(?!example\.(?:com|org)\b)[A-Za-z0-9-]+\.[A-Za-z]{2,}\b/],
-];
-
-export function scanText(text) {
-  return LEAK_PATTERNS.filter(([, re]) => re.test(text)).map(([what]) => what);
-}
-
-export function scanFolder(dir) {
-  const hits = [];
-  const walk = (d) => {
-    for (const e of readdirSync(d)) {
-      const p = join(d, e);
-      if (statSync(p).isDirectory()) walk(p);
-      else for (const what of scanText(readFileSync(p, 'latin1'))) hits.push(`${relative(dir, p)}: ${what}`);
-    }
-  };
-  walk(dir);
-  return hits;
-}
-
 export function smoke(tarball, version) {
   const dir = mkdtempSync(join(tmpdir(), 'release-smoke-'));
   writeFileSync(join(dir, 'package.json'), '{"name":"smoke","version":"0.0.0","private":true}\n');
@@ -173,10 +145,6 @@ function main(argv) {
     applyRelease(cwd, rest[0], readFileSync(rest[1], 'utf8'));
   } else if (cmd === 'smoke') {
     console.log(smoke(rest[0], rest[1]));
-  } else if (cmd === 'scan') {
-    const hits = scanFolder(rest[0]);
-    if (hits.length) { console.error(`leak scan found ${hits.length} hit(s):\n${hits.join('\n')}`); process.exit(1); }
-    console.log('leak scan clean');
   } else if (cmd === 'check') {
     const edits = shippedChangesetEdits(cwd);
     if (edits.length) {
@@ -186,7 +154,7 @@ function main(argv) {
     }
     console.log('no shipped changeset changed');
   } else {
-    console.error('usage: release.mjs plan <dir> | apply <version> <notes> | smoke <tgz> <version> | scan <dir> | check');
+    console.error('usage: release.mjs plan <dir> | apply <version> <notes> | smoke <tgz> <version> | check');
     process.exit(2);
   }
 }

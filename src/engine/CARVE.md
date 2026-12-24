@@ -15,7 +15,6 @@ Private assumptions turned into settings:
 | A fixed list of blocked tool names that included one private panel tool (`pool.mjs`) | The `disallowedTools` setting; the default holds only the two Claude desktop app servers |
 | A fixed list of plugin names turned off for a pool job (`pool.mjs`) | The `pluginsOff` setting; the default is empty |
 | The Agent SDK folder found under a private install tree (`agent-binary` test) | `POOLSHARK_AGENT_SDK_DIR`, else `node_modules/@anthropic-ai/claude-agent-sdk`; the test skips when absent |
-| The private-word screen read the word lists of private boards | `private-words.test.mjs` screens home paths, mail addresses and tokens, and reads a maintainer's own list from `POOLSHARK_PRIVATE_WORDS` |
 
 Removed text: dated internal-history comments (`router.mjs`, `run-cli.test.mjs`), the progress-pane wording of one test and its fixture, and the module's private repository references in header comments.
 

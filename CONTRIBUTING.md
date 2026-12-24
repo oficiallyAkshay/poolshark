@@ -12,7 +12,7 @@ Open an issue with the bug report or feature request template. Say what you did,
 2. Install without running scripts: `npm install --ignore-scripts`.
 3. Make one change per pull request, and add or update a test for it.
 4. Run `npm test` and make sure it passes.
-5. Run `npm run leak-scan`: it refuses a home path, a private host name, a private address and a key, in the files and in the package. Use made-up names in examples.
+5. Use made-up names in examples; the Spillproof step of the required check screens each pull request.
 6. Add a changeset (below), then open the pull request.
 
 ## Changesets
