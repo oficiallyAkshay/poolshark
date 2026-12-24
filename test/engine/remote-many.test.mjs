@@ -5,7 +5,7 @@ import { EXIT } from "../../src/engine/settings.mjs";
 import { capture, fakeFetch, fakeVault, json, lockOpts, preSocket, testConfig } from "./fixtures/helpers.mjs";
 
 const JOB = "0123456789ab";
-const config = () => testConfig({ role: "dev", remote: { urls: ["http://one:8000", "http://two:8000"], tokenField: "TEST_SERVICE_TOKEN" }, keyPattern: "^NO_CREDIT_[A-Z]+$" });
+const config = () => testConfig({ role: "dev", remote: { urls: ["http://one:8000", "http://two:8000"], tokenField: "TEST_SERVICE_TOKEN" }, keyPattern: "^NO_CREDIT_[A-Z]+$", sources: { codex: { type: "codex-logins", logins: [] } } });
 
 function run(handler, argv = ["run", "--kind", "judgment", "--", "p"]) {
 	const out = capture();
@@ -62,4 +62,19 @@ test("the same job id sent twice is refused by the machine that saw it and never
 	assert.equal(code, EXIT.SETTLED);
 	assert.match(out.stderr, /already seen job/);
 	assert.equal(fetch.calls.filter((c) => new URL(c.url).pathname === "/run").length, 1, "a seen id is not tried on the next machine");
+});
+
+test("a Codex job goes only to the machine whose health lists codex", async () => {
+	const { code, out, fetch } = await run(
+		(url, init) => {
+			const u = new URL(url);
+			if (u.pathname === "/health") return u.host === "one:8000" ? json(429, { ok: false }) : json(200, { ok: true, providers: ["claude", "codex"] });
+			if (u.pathname === "/run") return u.host === "one:8000" ? json(422, { error: "provider codex is not run here" }) : json(202, { jobId: JOB });
+			return answer("two")(url, init);
+		},
+		["run", "--provider", "codex", "--kind", "judgment", "--", "p"],
+	);
+	assert.equal(code, EXIT.OK);
+	assert.equal(out.stdout, "from two\n");
+	assert.deepEqual(fetch.calls.filter((c) => new URL(c.url).pathname === "/run").map((c) => new URL(c.url).host), ["two:8000"]);
 });

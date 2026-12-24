@@ -137,19 +137,25 @@ async function gatherCodexPlan(job, d) {
 	let remoteBlock = remote ? remoteBlockReason(job) : null;
 	if (remote && !remoteBlock && localOnly(config, job.caller)) remoteBlock = `caller ${job.caller} runs only on this machine`;
 	let remoteCode = null;
+	let remoteUrls = null;
 	if (remote && !remoteBlock) {
-		const health = await serviceHealth(config.remote.url, d.fetch, d.signal);
-		if (health.draining) {
-			remoteBlock = "the job service is restarting";
-			remoteCode = "draining";
-		} else if (!health.providers?.includes("codex")) {
-			remoteBlock = health.reachable ? "the job service does not run Codex jobs" : "the job service cannot be reached";
-			if (!health.reachable) remoteCode = "unreachable";
+		const urls = config.remote.urls ?? [config.remote.url];
+		const healths = await Promise.all(urls.map((u) => serviceHealth(u, d.fetch, d.signal)));
+		remoteUrls = urls.filter((u, i) => healths[i].reachable && !healths[i].draining && healths[i].providers?.includes("codex")).map((u) => u.replace(/\/+$/, ""));
+		if (remoteUrls.length === 0) {
+			const up = healths.filter((h) => h.reachable);
+			if (up.length > 0 && up.every((h) => h.draining)) {
+				remoteBlock = "the job service is restarting";
+				remoteCode = "draining";
+			} else {
+				remoteBlock = up.length > 0 ? "the job service does not run Codex jobs" : "the job service cannot be reached";
+				if (up.length === 0) remoteCode = "unreachable";
+			}
 		}
 	}
 	if (job.repo && !remote) remoteCode = "unreachable";
 	const codexLogins = job.repo ? null : await (d.readCodexLogins ?? (() => readCodexLogins(config, (d.now ?? Date.now)())))();
-	return { ...planLanes({ config, job, codexLogins, remote, remoteBlock }), poolList: null, remoteCode };
+	return { ...planLanes({ config, job, codexLogins, remote, remoteBlock }), poolList: null, remoteCode, remoteUrls };
 }
 
 /** True when every service machine listed is up and draining: then no machine takes a job. One that is down or ready keeps the remote step. */
@@ -284,13 +290,13 @@ export async function runJob(job, d) {
 	};
 	const prior = await settledRecently(config, hash, startedMs);
 	if (prior) return finish({ exitCode: EXIT.SETTLED, reason: `an identical request settled at ${new Date(prior.at).toISOString()}` });
-	const { steps, skipped, poolList, remoteCode } = await gatherPlan(job, d);
+	const { steps, skipped, poolList, remoteCode, remoteUrls } = await gatherPlan(job, d);
 	// Why the job service took no job, when it is the cause: it names the reason of a run that ends with no lane.
 	let serviceCode = remoteCode;
 	// The event names where the key's value came from (a secret adapter's name), never the value.
 	const event = (fields) => (d.events ?? appendEvent)(config.eventsDir, { caller: job.caller, ...fields, ...(fields.key ? { keySource: d.keyWalk.sourceOf?.(fields.key) ?? null } : {}) }, now());
 	const lanes = { credit: runCreditStep, batch: runBatchStep, agent: runAgent, pool: runPoolStep, remote: runRemote, codex: runCodexStep, openai: runOpenAIStep, ...d.lanes };
-	const jobFull = { ...job, model, maxTokens: job.maxTokens ?? DEFAULT_MAX_TOKENS };
+	const jobFull = { ...job, model, maxTokens: job.maxTokens ?? DEFAULT_MAX_TOKENS, ...(remoteUrls ? { remoteUrls } : {}) };
 	const attempts = [];
 	let mayBeBilled = null;
 	let rejected = null;

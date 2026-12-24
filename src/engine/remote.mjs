@@ -231,8 +231,10 @@ export async function runRemote({ job, d }) {
 	const jobId = job.jobId ?? newJobId();
 	// Several service machines: each is tried in turn while it did not take the job. Only the last one is waited on.
 	const failed = [];
-	for (const [i, url] of base.urls.entries()) {
-		const last = i === base.urls.length - 1;
+	// A Codex job goes only to the machines whose /health listed codex.
+	const urls = job.remoteUrls ? base.urls.filter((u) => job.remoteUrls.includes(u)) : base.urls;
+	for (const [i, url] of urls.entries()) {
+		const last = i === urls.length - 1;
 		const v = await submitTo({ job, d, remote: { ...base, url }, jobId, patient: last });
 		if (v.outcome !== "unavailable" || last) return failed.length && v.outcome === "unavailable" ? { ...v, detail: `${v.detail} (${failed.length} other service machine${failed.length > 1 ? "s" : ""} did not take it: ${failed.join("; ")})` } : v;
 		failed.push(v.detail);
