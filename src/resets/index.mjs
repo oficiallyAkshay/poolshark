@@ -257,7 +257,7 @@ export async function claimReset(ctx, a, { grant = null, rule = null, request = 
 export async function claimColumnDry(ctx, accounts) {
 	const rows = await readRows(ctx, accounts);
 	if (ctx.mode === "ask") settleRequests(ctx, rows);
-	// A running job does not stop a claim (C-RST-4): rule 1 holds only at 95% weekly use, so the account is the one out of room.
+	// A busy account is still a candidate: rule 1 only holds at 95% weekly use, so it is the account out of room.
 	const best = pickRule1(rows);
 	if (!best) return { claimed: null, reason: "no account is at 95% weekly use with a usable weekly reset and a far weekly reset", rows };
 	const a = accounts.find((x) => x.number === best.number);
@@ -328,6 +328,7 @@ export async function tick(ctx, accounts, { dryRun = false } = {}) {
 			warnings.push({ kind: "reset-expiry", detail: `#${r.number}: reset ${r.rule2.id} ends in ${span(endOf(r.rule2) - now)}; it is claimed when it ends within two ticks${q ? `; request ${q.id} ${stateWords(q)}` : ""}` });
 			continue;
 		}
+		if (ctx.busy?.has(r.number) && !(r.weekly?.pct >= FULL_PCT)) continue;
 		if (ask && q?.state !== "approved") {
 			if (q) warnings.push({ kind: "claim-not-made", detail: `#${r.number}: reset ${r.rule2.id} ends in ${span(endOf(r.rule2) - now)} and is not claimed: request ${q.id} ${stateWords(q)}` });
 			continue;
@@ -371,6 +372,6 @@ export function listText(rows) {
 }
 
 /** The context a caller builds: its logins' beta header, Claude Code's version, the state and events folders. */
-export function makeContext({ beta, claudeVersion, stateDir = path.join(os.homedir(), ".poolshark"), eventsDir = path.join(stateDir, "events"), fetch: fetchFn = fetch, now = Date.now, api = API, tickMs, mode = "auto" } = {}) {
-	return { beta, claudeVersion, stateDir, eventsDir, fetch: fetchFn, now, api, tickMs, mode };
+export function makeContext({ beta, claudeVersion, stateDir = path.join(os.homedir(), ".poolshark"), eventsDir = path.join(stateDir, "events"), fetch: fetchFn = fetch, now = Date.now, api = API, busy, tickMs, mode = "auto" } = {}) {
+	return { beta, claudeVersion, stateDir, eventsDir, fetch: fetchFn, now, api, busy, tickMs, mode };
 }
