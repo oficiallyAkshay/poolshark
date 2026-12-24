@@ -7,6 +7,7 @@ import { codexRefusal } from "../runners/codex.mjs";
 import { openaiRefusal } from "../runners/openai.mjs";
 import { columnProvider, MAX_RUN_MINUTES, PROVIDERS } from "./settings.mjs";
 import { readFlags } from "./flags.mjs";
+import { JOB_ID_RE } from "./remote.mjs";
 
 export const MAX_BATCH_TIMEOUT_MS = 12 * 60 * 60 * 1000;
 const VALUE_FLAGS = ["kind", "model", "cwd", "permission-mode", "allowed-tools", "add-dir", "system", "max-tokens", "batch-timeout", "timeout", "repo", "branch", "caller", "deny-settings", "disallowed-tools", "env-allow", "batch-jobs", "column", "job-id", "provider"];
@@ -53,7 +54,7 @@ export function parseRunArgs(rest, config) {
 		Object.assign(out, { provider: "openai", column });
 	} else delete out.provider;
 	if (out.model !== undefined && !MODEL_RE.test(out.model)) return { error: "--model must be a model id" };
-	if (out.jobId !== undefined && !/^[0-9a-f]{12}$/.test(out.jobId)) return { error: "--job-id must be 12 lower-case hex characters" };
+	if (out.jobId !== undefined && !JOB_ID_RE.test(out.jobId)) return { error: "--job-id must be 12 lower-case hex characters" };
 	if (out.caller !== undefined && !CALLER_RE.test(out.caller)) return { error: "--caller must be a short name of letters, digits and ._:/-" };
 	const toolFlags = ["cwd", "permissionMode", "allowedTools", "addDir", "repo"];
 	if (out.textOnly) {

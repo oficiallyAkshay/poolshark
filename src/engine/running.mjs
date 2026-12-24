@@ -16,7 +16,9 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { EVENT_LANES } from "./events.mjs";
 import { withLock } from "./lock.mjs";
+import { JOB_ID_RE } from "./remote.mjs";
 import { writeState } from "./state-file.mjs";
 
 export const RUNNING_FILE = "credit-running.json";
@@ -24,9 +26,9 @@ export const RUNNING_FILE = "credit-running.json";
 export const RUNNING_GRACE_MS = 2 * 60_000;
 /** A step's deadline is at most this long after its start (the longest batch wait is 12 hours). */
 export const RUNNING_MAX_MS = 13 * 60 * 60_000;
-export const RUNNING_LANES = Object.freeze(["credit", "batch", "agent", "api"]);
+export const RUNNING_LANES = Object.freeze([...EVENT_LANES, "api"]);
 export const POST_TIMEOUT_MS = 5000;
-const ID_RE = /^[0-9a-f]{12}$/;
+const ID_RE = JOB_ID_RE;
 const KEY_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
 const HOSTS = ["production", "dev"];
 
