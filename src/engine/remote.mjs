@@ -12,6 +12,7 @@
 import { randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { preSocketError } from "./messages.mjs";
+import { BUILT_IN_KINDS } from "./planner.mjs";
 
 export const PROTOCOL_VERSION = 1;
 export const REMOTE_MAX_TIMEOUT_MINUTES = 120;
@@ -25,7 +26,7 @@ export const RESTART_RETRIES = 3;
 export const CAPACITY_RETRIES = 3;
 export const JOB_ID_RE = /^[0-9a-f]{12}$/;
 // The kinds the job service takes.
-export const SERVICE_KINDS = Object.freeze(["mechanical", "judgment"]);
+export const SERVICE_KINDS = BUILT_IN_KINDS;
 
 /** A new job id, made by the caller: 12 hex characters. The service refuses an id it has seen, so a job never runs twice. */
 export const newJobId = () => randomBytes(6).toString("hex");
