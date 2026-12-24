@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { creditDeadlineMs, messageParams, messageVerdict, runCredit } from "../../src/runners/credit.mjs";
-import { readBusy, readRefusals } from "../../src/engine/marks.mjs";
+import { readRefusals } from "../../src/engine/marks.mjs";
 import { DEFAULT_DISALLOWED_TOOLS } from "../../src/engine/settings.mjs";
 import { childEnv, classifyRun, parseClaudeJson, pluginsOff, poolArgs, runModel, runPool } from "../../src/runners/pool.mjs";
 import { KEY_A, KEY_B, apiError, fakeFetch, preSocket, sseBody, testConfig, tmpDir } from "../engine/fixtures/helpers.mjs";
@@ -215,19 +215,6 @@ test("a pool job on the active login runs claude in a scratch folder with instru
 	assert.equal(seen.opts.env.TEST_CREDIT_KEY_A, undefined);
 	assert.equal(seen.opts.input, "s\n\np");
 	assert.equal(seen.opts.timeoutMs, 15 * 60 * 1000);
-});
-
-test("a pool job marks its account busy while it runs and removes the mark after, even when it throws", async () => {
-	const config = poolConfig();
-	let during;
-	const exec = async () => ((during = readBusy(config.stateDir)), { code: 0, stdout: okRun(), stderr: "" });
-	await runPool({ config, job: { kind: "mechanical", prompt: "p", model: "model-main" }, step: { account: 7 }, exec, env: { PATH: "/bin" } });
-	assert.deepEqual([...during], [7]);
-	assert.equal(readBusy(config.stateDir).size, 0);
-	await assert.rejects(runPool({ config, job: { kind: "mechanical", prompt: "p" }, step: { account: 7 }, exec: async () => { throw new Error("boom"); }, env: { PATH: "/bin" } }), /boom/);
-	assert.equal(readBusy(config.stateDir).size, 0);
-	fs.writeFileSync(path.join(config.stateDir, "pool-busy", "8.999999999.0"), "");
-	assert.equal(readBusy(config.stateDir).size, 0, "a mark of a dead process is ignored");
 });
 
 test("a credit key's refusal text is recorded, and cleared when the key answers again", async () => {

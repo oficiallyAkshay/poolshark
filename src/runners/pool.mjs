@@ -10,7 +10,6 @@
 import nodeFs from "node:fs";
 import path from "node:path";
 import { READ_ONLY_TOOLS } from "../engine/guard.mjs";
-import { markBusy } from "../engine/marks.mjs";
 import { pluginIds } from "../engine/plugins.mjs";
 import { stateFolder } from "../engine/state-file.mjs";
 
@@ -253,12 +252,6 @@ export async function runPool({ config, job, step, exec, env, signal, now }) {
 		if (path.isAbsolute(claude)) childEnvironment.PATH = [path.dirname(claude), ...String(childEnvironment.PATH ?? "").split(":").filter((d) => d && d !== path.dirname(claude))].join(":");
 	}
 	const input = job.system ? `${job.system}\n\n${job.prompt}` : job.prompt;
-	const done = markBusy(config.stateDir, step.account);
-	let r;
-	try {
-		r = await exec(cmd, argv, { env: childEnvironment, cwd, input, timeoutMs: job.timeoutMs ?? RUN_TIMEOUT_MS, signal });
-	} finally {
-		done();
-	}
+	const r = await exec(cmd, argv, { env: childEnvironment, cwd, input, timeoutMs: job.timeoutMs ?? RUN_TIMEOUT_MS, signal });
 	return { ...classifyRun(r, job.model, now), account: step.account };
 }

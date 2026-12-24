@@ -39,7 +39,7 @@ import { EXIT, loadConfig } from "./engine/settings.mjs";
 import { readFlags } from "./engine/flags.mjs";
 import { findClaude } from "./engine/find-claude.mjs";
 import { tick as creditTick } from "./credit/index.mjs";
-import { readBusy, readRefusals } from "./engine/marks.mjs";
+import { readRefusals } from "./engine/marks.mjs";
 import { pruneIntents } from "./runners/batch.mjs";
 import { writeState } from "./engine/state-file.mjs";
 import { appendEvent as appendResetEvent, claimColumnDry, claimReset, listText, makeContext, readRows, requestsText, resetsRows, tick as resetsTick } from "./resets/index.mjs";
@@ -488,7 +488,7 @@ export async function run(proc = process, deps = {}) {
 					result.warnings.push({ kind: "logins-not-read", detail: `logins not read: ${String(e?.message ?? e).slice(0, 200)}` });
 				}
 				if (accounts) {
-					const r = await resetsTick({ ...ctx, busy: readBusy(stateDir) }, accounts, { dryRun });
+					const r = await resetsTick(ctx, accounts, { dryRun });
 					result.claimed = r.claimed;
 					if (r.requested) result.requested = r.requested;
 					if (dryRun) result.planned = r.planned;

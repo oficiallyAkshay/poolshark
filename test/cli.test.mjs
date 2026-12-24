@@ -466,24 +466,72 @@ test("tick runs rule 2 on the logins; --dry-run and claims.enabled false claim n
 	assert.equal(posts.length, 1);
 });
 
-test("tick skips a rule 2 claim on an account a running pool job marked busy, and claims it once the mark is gone", async () => {
-	const posts = [];
+// The 0.8.0 mark of a running pool job: `pool-busy/<account>.<pid>.0`. Nothing reads it now; the tests plant it with a live process id.
+const plantOldMark = (dir, account) => {
+	fs.mkdirSync(path.join(dir, "pool-busy"), { recursive: true });
+	fs.writeFileSync(path.join(dir, "pool-busy", `${account}.${process.pid}.0`), "");
+};
+const soonFetch = (posts, endsInMs) => {
 	const soon = { ...usageBody(10) };
-	soon.cedar_ember.grants[0].ends_at = new Date(NOW + 10 * 60_000).toISOString();
-	const fetch = async (url, o = {}) => (o.method === "POST" ? (posts.push(url), { ok: true, status: 200, text: async () => JSON.stringify({ result: "reset" }) }) : { ok: true, status: 200, text: async () => JSON.stringify(soon) });
+	soon.cedar_ember.grants[0].ends_at = new Date(NOW + endsInMs).toISOString();
+	return async (url, o = {}) => (o.method === "POST" ? (posts.push(url), { ok: true, status: 200, text: async () => JSON.stringify({ result: "reset" }) }) : { ok: true, status: 200, text: async () => JSON.stringify(soon) });
+};
+
+test("tick claims a rule 2 claim on an account a live process marked with the old busy mark", async () => {
+	const posts = [];
 	const dir = setup({ sources: { a: accountsSource } });
 	const env = { POOLSHARK_STATE_DIR: dir };
-	fs.mkdirSync(path.join(dir, "pool-busy"));
-	const mark = path.join(dir, "pool-busy", `1.${process.pid}.0`);
-	fs.writeFileSync(mark, "");
-	const busy = fakeProc(["tick", "--json"], env);
-	assert.equal(await run(busy, { env, exec, now: () => NOW, fetch }), 0);
-	assert.deepEqual(JSON.parse(busy.out).claimed, []);
+	plantOldMark(dir, 1);
+	const proc = fakeProc(["tick", "--json"], env);
+	assert.equal(await run(proc, { env, exec, now: () => NOW, fetch: soonFetch(posts, 10 * 60_000) }), 0);
+	assert.equal(JSON.parse(proc.out).claimed.length, 1);
+	assert.equal(posts.length, 1);
+});
+
+test("tick still claims nothing for a reset that ends in more than 30 minutes, old busy mark or not", async () => {
+	const posts = [];
+	const dir = setup({ sources: { a: accountsSource } });
+	const env = { POOLSHARK_STATE_DIR: dir };
+	plantOldMark(dir, 1);
+	const proc = fakeProc(["tick", "--json"], env);
+	assert.equal(await run(proc, { env, exec, now: () => NOW, fetch: soonFetch(posts, 40 * 60_000) }), 0);
+	assert.deepEqual(JSON.parse(proc.out).claimed, []);
 	assert.equal(posts.length, 0);
-	fs.rmSync(mark);
-	const free = fakeProc(["tick", "--json"], env);
-	assert.equal(await run(free, { env, exec, now: () => NOW, fetch }), 0);
-	assert.equal(JSON.parse(free.out).claimed.length, 1);
+});
+
+test("ask mode: with the old busy mark, an open or a rejected request sends nothing", async () => {
+	const posts = [];
+	const dir = setup({ sources: { a: accountsSource }, claims: { mode: "ask" } });
+	const env = { POOLSHARK_STATE_DIR: dir };
+	plantOldMark(dir, 1);
+	const go = async (...args) => {
+		const proc = fakeProc(args, env);
+		const code = await run(proc, { env, exec, now: () => NOW, fetch: soonFetch(posts, 10 * 60_000) });
+		return { code, out: proc.out };
+	};
+	const first = JSON.parse((await go("tick", "--json")).out);
+	assert.equal(first.requested.length, 1);
+	assert.deepEqual(first.claimed, []);
+	assert.equal(posts.length, 0, "an open request sends nothing");
+	assert.equal((await go("resets", "reject", first.requested[0])).code, 0);
+	assert.deepEqual(JSON.parse((await go("tick", "--json")).out).claimed, []);
+	assert.equal(posts.length, 0, "a rejected request sends nothing");
+});
+
+test("ask mode: with the old busy mark, an approved request is claimed once", async () => {
+	const posts = [];
+	const dir = setup({ sources: { a: accountsSource }, claims: { mode: "ask" } });
+	const env = { POOLSHARK_STATE_DIR: dir };
+	plantOldMark(dir, 1);
+	const go = async (...args) => {
+		const proc = fakeProc(args, env);
+		const code = await run(proc, { env, exec, now: () => NOW, fetch: soonFetch(posts, 10 * 60_000) });
+		return { code, out: proc.out };
+	};
+	const first = JSON.parse((await go("tick", "--json")).out);
+	assert.equal((await go("resets", "approve", first.requested[0])).code, 0);
+	assert.equal(JSON.parse((await go("tick", "--json")).out).claimed.length, 1);
+	assert.equal(posts.length, 1);
 });
 
 test("tick shows state paused by limit for an org whose key last refused with the limit text", async () => {
