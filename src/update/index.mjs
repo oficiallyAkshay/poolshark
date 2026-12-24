@@ -12,8 +12,10 @@
  *
  * Before the switch: npm's integrity value must match the installed copy, the version must carry provenance and pass
  * `npm audit signatures`, and its `self-test` must find no code fault. After the switch the new version must start
- * (`status --pool-only --json`); else the old one is put back and the new one is marked failed. Running processes keep
- * their files: the old folder stays until the next switch. The job service drains and its supervisor starts it again.
+ * (`status --pool-only --json`); else the old one is put back and the new one is marked failed. A switch deletes no folder
+ * at once: the cleanup keeps the newest few, the ones in service, before it or pinned, and any a running process or a file
+ * Pool Shark wrote names. The stable entry <home>/poolshark-current.mjs runs the version in service. The job service drains
+ * and its supervisor starts it again.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -22,6 +24,8 @@ import { execFile } from "node:child_process";
 import { writeState } from "../engine/state-file.mjs";
 
 export const UPDATE_MODES = ["auto", "off"];
+/** An update keeps this many of the newest version folders, besides the ones in service, before them or pinned. */
+export const KEEP_NEWEST = 3;
 const PACKAGE = "poolshark";
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
 
@@ -53,7 +57,105 @@ export function readState(home) {
 		return { current: null, previous: null, failed: [], waiting: null };
 	}
 }
+/** The one stable entry point: a file that reads the version in service when it runs, so no file names a version folder. */
+export const entryFile = (home) => path.join(home, "poolshark-current.mjs");
+const ENTRY = `#!/usr/bin/env node
+// Written by poolshark update. It runs the version in service, found when it starts; wrappers and jobs call this file.
+import fs from "node:fs";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+const versions = path.join(path.dirname(fileURLToPath(import.meta.url)), "versions");
+let cli = null;
+try {
+	const v = JSON.parse(fs.readFileSync(path.join(versions, "current.json"), "utf8")).current;
+	if (/^\\d+\\.\\d+\\.\\d+$/.test(v)) cli = path.join(versions, v, "node_modules", "poolshark", "src", "cli.mjs");
+} catch {}
+if (!cli || !fs.existsSync(cli)) {
+	console.error("[poolshark] no installed version is in service: run poolshark update");
+	process.exit(1);
+}
+spawn(process.execPath, [cli, ...process.argv.slice(2)], { stdio: "inherit" }).on("exit", (code) => process.exit(code ?? 1));
+`;
 const saveState = (home, s) => writeState(stateFile(home), `${JSON.stringify(s)}\n`);
+
+const versionFolders = (home) => {
+	try {
+		return fs.readdirSync(versionsDir(home), { withFileTypes: true }).filter((d) => d.isDirectory() && SEMVER.test(d.name)).map((d) => d.name).sort(compareVersions);
+	} catch {
+		return [];
+	}
+};
+
+/** Does text hold the path of version `v`'s folder (`versions/<v>` and then a separator or the end)? */
+const namesFolder = (text, v) => new RegExp(`versions[\\\\/]${v.replaceAll(".", "\\.")}(?![\\w.-])`).test(text);
+
+/** The first text file Pool Shark wrote (the home folder outside versions/, and the launch folders of the user) that names version `v`'s folder, or null. */
+function writtenFileNaming(home, v, userHome) {
+	const roots = [home, path.join(userHome, ".local", "bin"), path.join(userHome, "Library", "LaunchAgents"), path.join(userHome, ".config", "systemd", "user")];
+	const walk = (dir, depth) => {
+		let entries;
+		try {
+			entries = fs.readdirSync(dir, { withFileTypes: true });
+		} catch {
+			return null;
+		}
+		for (const e of entries) {
+			const f = path.join(dir, e.name);
+			if (e.isDirectory()) {
+				if (e.name === "versions" || e.name === "node_modules" || e.name === ".git" || depth >= 4) continue;
+				const hit = walk(f, depth + 1);
+				if (hit) return hit;
+			} else if (e.isFile()) {
+				try {
+					if (fs.statSync(f).size > 1_000_000) continue;
+					if (namesFolder(fs.readFileSync(f, "utf8"), v)) return f;
+				} catch {}
+			}
+		}
+		return null;
+	};
+	for (const r of roots) {
+		const hit = walk(r, 0);
+		if (hit) return hit;
+	}
+	return null;
+}
+
+/**
+ * What an update does with the version folders. Kept: the newest KEEP_NEWEST, the ones in `keep` (in service, before it,
+ * pinned) and any that a running process or a file Pool Shark wrote names. The rest are deleted. Resolves with
+ * { deleted, kept: [{ version, why }], line }; `line` is the one line of the update result.
+ */
+export async function cleanupVersions({ home, keep = [], exec = defaultExec, userHome = os.homedir() }) {
+	const all = versionFolders(home);
+	const newest = new Set(all.slice(-KEEP_NEWEST));
+	const named = new Set(keep.filter(Boolean));
+	const older = all.filter((v) => !newest.has(v) && !named.has(v));
+	let ps = null;
+	if (older.length) {
+		const r = await exec("ps", ["-axww", "-o", "command="]).catch(() => ({ code: 1 }));
+		ps = r.code === 0 ? r.stdout ?? "" : null;
+	}
+	const deleted = [];
+	const kept = [];
+	for (const v of older) {
+		let why = null;
+		if (ps === null) why = "the process list could not be read";
+		else if (namesFolder(ps, v)) why = "a running process uses it";
+		else {
+			const file = writtenFileNaming(home, v, userHome);
+			if (file) why = `${path.basename(file)} names it`;
+		}
+		if (why) kept.push({ version: v, why });
+		else {
+			fs.rmSync(path.join(versionsDir(home), v), { recursive: true, force: true });
+			deleted.push(v);
+		}
+	}
+	const parts = [deleted.length ? `deleted ${deleted.join(", ")}` : "deleted none", ...(kept.length ? [`kept ${kept.map((k) => `${k.version} (${k.why})`).join(", ")} past the newest ${KEEP_NEWEST}`] : [])];
+	return { deleted, kept, line: `cleanup: ${parts.join("; ")}` };
+}
 
 /** Why the copy in `root` is never changed, or null: a git checkout, or a folder this user cannot write. */
 export function frozenReason(root) {
@@ -120,7 +222,7 @@ export function restartService(stateDir, kill = process.kill) {
  * o: { home, root (the running copy's folder), own (its version), setting, mode: "install" | "check" | "back", stateDir
  * (the job service's), env, exec, kill }.
  */
-export async function runUpdate({ home, root, own, setting = "auto", mode = "install", stateDir = home, env = process.env, exec = defaultExec, kill = process.kill }) {
+export async function runUpdate({ home, root, own, setting = "auto", mode = "install", stateDir = home, env = process.env, exec = defaultExec, kill = process.kill, userHome = os.homedir() }) {
 	const frozen = frozenReason(root);
 	if (frozen) return { ok: true, action: "none", reason: `this copy is never changed: ${frozen}` };
 	const state = readState(home);
@@ -180,8 +282,7 @@ export async function runUpdate({ home, root, own, setting = "auto", mode = "ins
 	const test = await exec(process.execPath, [cliOf(home, v), "self-test", "--json"], { env: childEnv });
 	if (test.code !== 0 && test.code !== 3) return fail(`its self-test failed (exit ${test.code})`);
 
-	// The switch. The folder of the version before `running` goes; `running` stays for its jobs and for --back.
-	const old = state.current && state.current !== running ? state.current : state.previous;
+	// The switch: one atomic write of the state file. No folder is deleted here; the cleanup below keeps what is in use.
 	saveState(home, { current: v, previous: running, failed: state.failed, waiting: p.waiting ?? null });
 	const start = await exec(process.execPath, [cliOf(home, v), "status", "--pool-only", "--json"], { env: childEnv });
 	if (start.code !== 0) {
@@ -189,9 +290,10 @@ export async function runUpdate({ home, root, own, setting = "auto", mode = "ins
 		fs.rmSync(path.join(versionsDir(home), v), { recursive: true, force: true });
 		return { ok: false, action: "back", version: running, from: v, reason: `${v} did not start (exit ${start.code}): ${running} is back in service and ${v} is not tried again` };
 	}
-	if (old && old !== running && old !== v) fs.rmSync(path.join(versionsDir(home), old), { recursive: true, force: true });
+	writeState(entryFile(home), ENTRY);
+	const clean = await cleanupVersions({ home, keep: [v, running, state.current, state.previous, SEMVER.test(setting) ? setting : null], exec, userHome });
 	const restarted = restartService(stateDir, kill);
-	return { ok: true, action: "installed", version: v, from: running, restarted, reason: `${running} -> ${v}` };
+	return { ok: true, action: "installed", version: v, from: running, restarted, cleanup: clean.line, reason: `${running} -> ${v}; ${clean.line}` };
 }
 
 /** The status line about a major version that waits, or null. */
