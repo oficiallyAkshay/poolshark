@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { answerRequest, claimRequestId, listRequests, readRequest } from "../../src/resets/requests.mjs";
-import { claimColumnDry, claimReset, evaluate, listText, makeContext, pickRule1, readRow, resetsRows, rule2Due, tick, withClaimLock } from "../../src/resets/index.mjs";
+import * as resets from "../../src/resets/index.mjs";
+import { claimColumnDry, claimReset, evaluate, listText, makeContext, pickRule1, readRow, resetsRows, rule2Due, tick } from "../../src/resets/index.mjs";
 
 const NOW = Date.parse("2026-12-06T12:00:00Z");
 const H = 3_600_000;
@@ -147,11 +148,13 @@ test("a claim is skipped, with nothing sent, while another process holds the acc
 	assert.equal(api.calls.length, 0);
 });
 
-test("a lock left by a dead process is taken over", async () => {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "resets-lock-"));
-	const file = path.join(dir, "a.lock");
-	fs.writeFileSync(file, JSON.stringify({ pid: 2 ** 22 + 12345, at: NOW }));
-	assert.equal(await withClaimLock(file, async () => "ran", () => NOW), "ran");
+test("the reset claim has no lock of its own and a dead owner's claim lock is taken over by the shared lock", async () => {
+	assert.equal(resets.withClaimLock, undefined);
+	const api = fakeApi({ tok1: usage(97, 60, [grant()]) }, { post: (c, reply) => reply(200, { result: "reset" }) });
+	const { ctx, dir } = ctxFor(api.fetch);
+	fs.mkdirSync(path.join(dir, "claims"), { recursive: true });
+	fs.writeFileSync(path.join(dir, "claims", "account-1.lock"), JSON.stringify({ pid: 2 ** 22 + 12345, at: NOW }));
+	assert.equal((await claimReset(ctx, acct(1), { grant: "g1", rule: 1 })).outcome, "reset");
 });
 
 test("a claim whose fresh reading no longer shows the rule sends nothing", async () => {
