@@ -73,6 +73,13 @@ test("a repository job carries its repository and branch; a brief that pushes el
 	assert.equal(otherBranchPushRefusal("git push -u origin HEAD", "b"), null);
 });
 
+test("a redirection after a push is not a branch name", () => {
+	for (const tail of ["2>&1 | tail -3", "2>/dev/null", "> out.txt", ">out.txt", ">> out.txt", "&> out.txt", "< in.txt", "2> err.txt"]) {
+		assert.equal(otherBranchPushRefusal(`git push origin HEAD:feature/x ${tail}`, "feature/x"), null, tail);
+		assert.match(String(otherBranchPushRefusal(`git push origin HEAD:main ${tail}`, "feature/x")), /push to branch main/, tail);
+	}
+});
+
 test("safeguards that only a local run honours are refused for the service, never dropped", () => {
 	const j = (o) => remoteBlockReason({ kind: "judgment", ...o });
 	assert.match(j({ denySettings: "/d.json" }), /cannot take --deny-settings/);
