@@ -123,6 +123,12 @@ esac
 # A write waits for its turn when POOLSHARK_WRITE_LIMITER names a program: the program runs with no argument and a write goes on
 # only when it exits 0. A write that would go round it (a token or host of the caller's own, GH_POOL=off) and a program that
 # cannot run or exits non-zero refuse the write with exit 3, and the real gh is not run.
+# With a limiter set, an unknown verb under a write group counts as a write (gh pr revert, gh issue develop, gh cache delete).
+if [ "$kind" = other ] && [ -n "\${POOLSHARK_WRITE_LIMITER:-}" ]; then
+  case "\${1:-}" in pr|issue|release|repo|gist|label|secret|variable|workflow|ruleset|project|cache|run)
+    case "\${2:-}" in ''|-*|view|list|status|checks|diff|checkout|browse|clone|download|watch|search|help|ls) ;; *) kind=write ;; esac ;;
+  esac
+fi
 case "$kind" in write|merge|update-branch)
   if [ -n "\${POOLSHARK_WRITE_LIMITER:-}" ]; then
     if [ -n "\${GH_TOKEN:-}\${GITHUB_TOKEN:-}\${GH_ENTERPRISE_TOKEN:-}\${GH_HOST:-}" ] || [ "\${GH_POOL:-on}" = off ]; then echo "gh: write refused: it goes round the write limiter" >&2; exit 3; fi
