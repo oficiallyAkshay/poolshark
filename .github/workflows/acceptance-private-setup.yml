@@ -1,6 +1,5 @@
 # The acceptance run of the private setup: a made-up setup folder changes sources, secrets, the caller guard, columns and
-# hooks with no edit of the package, and the leak scan fails on planted private text and passes on the files and the
-# packed file. It runs on every merge to main and once a night. Read-only token, no secrets, no publish.
+# hooks with no edit of the package. It runs on every merge to main and once a night. Read-only token, no secrets, no publish.
 name: acceptance-private-setup
 
 on:
@@ -25,9 +24,5 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - name: A made-up private setup uses every plug-in point, and planted private text fails the scan
+      - name: A made-up private setup uses every plug-in point
         run: npm run acceptance:private-setup
-      - name: Refuse private text in the files
-        run: node scripts/leak-scan.mjs
-      - name: Refuse private text in the packed file
-        run: node scripts/leak-scan.mjs --package

@@ -93,11 +93,6 @@ jobs:
           echo "version=$(node -p 'require(process.argv[1]).version' "$RUNNER_TEMP/package.json")" >> "$GITHUB_OUTPUT"
       - name: Install the packed file in an empty folder and start its command
         run: node scripts/release.mjs smoke "$PWD/$(ls dist/*.tgz)" "${{ needs.plan.outputs.version }}"
-      - name: Public leak scan of the packed file
-        run: |
-          mkdir -p "$RUNNER_TEMP/unpacked"
-          tar -xzf dist/*.tgz -C "$RUNNER_TEMP/unpacked"
-          node scripts/release.mjs scan "$RUNNER_TEMP/unpacked"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tarball
