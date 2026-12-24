@@ -43,6 +43,9 @@ test("ask mode end to end: only the approved request is claimed, once", async (t
 	fs.writeFileSync(program, `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(JSON.stringify(accounts))});\n`, { mode: 0o755 });
 	const state = path.join(dir, "state");
 	fs.mkdirSync(state);
+	// The 0.8.0 busy mark of a running pool job, held by this live process, on every account: no claim waits for it.
+	fs.mkdirSync(path.join(state, "pool-busy"));
+	for (const n of [1, 2, 3, 4]) fs.writeFileSync(path.join(state, "pool-busy", `${n}.${process.pid}.0`), "");
 	fs.writeFileSync(path.join(state, "config.json"), JSON.stringify({ secrets: { adapter: "env" }, claims: { mode: "ask" }, sources: { logins: { type: "claude-accounts", beta: "beta-1", claudeVersion: "2.1.0", accountsCommand: program, api: `http://127.0.0.1:${server.address().port}` } } }));
 	const run = (...args) =>
 		new Promise((resolve) => {
