@@ -918,6 +918,21 @@ test("wrapper: a verb the write list lacks still takes a turn when a limiter is 
 	}
 });
 
+test("wrapper: label clone, ssh-key, gpg-key and codespace writes take a turn", () => {
+	const b = box();
+	install(b.opts);
+	const limiter = path.join(b.dir, "limiter");
+	fs.writeFileSync(limiter, `#!/bin/sh\nexit 1\n`, { mode: 0o755 });
+	for (const args of [["label", "clone", "src/x"], ["ssh-key", "add", "k.pub"], ["ssh-key", "delete", "1"], ["gpg-key", "add", "k"], ["codespace", "create"]]) {
+		const r = b.call(args, { POOLSHARK_WRITE_LIMITER: limiter });
+		assert.equal(r.code, 3, `${args.join(" ")} is refused with no turn`);
+		assert.deepEqual(r.gh, []);
+	}
+	for (const args of [["ssh-key", "list"], ["gpg-key", "list"], ["codespace", "list"], ["codespace", "ssh"], ["codespace", "logs"], ["codespace", "ports"], ["codespace", "code"], ["repo", "clone", "a/b"]]) {
+		assert.equal(b.call(args, { POOLSHARK_WRITE_LIMITER: limiter }).code, 0, `${args.join(" ")} is a read`);
+	}
+});
+
 test("wrapper: read verbs outside the short list take no turn when a limiter is set", () => {
 	const b = box();
 	install(b.opts);
