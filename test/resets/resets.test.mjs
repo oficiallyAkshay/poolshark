@@ -203,11 +203,11 @@ test("status's dry run reports what tick would claim and sends no claim", async 
 	assert.equal(fs.existsSync(path.join(dir, "claims")), false);
 });
 
-test("tick leaves an account a running job uses unless it is out of room", async () => {
+test("tick claims an expiring reset on every account, whatever its weekly use", async () => {
 	const api = fakeApi({ tok1: usage(10, 60, [grant({ ends_at: at(10 * 60_000) })]), tok2: usage(97, 60, [grant({ id: "g2", ends_at: at(10 * 60_000) })]) });
-	const { ctx } = ctxFor(api.fetch, { busy: new Set([1, 2]) });
+	const { ctx } = ctxFor(api.fetch);
 	const out = await tick(ctx, [acct(1), acct(2)]);
-	assert.deepEqual(out.claimed.map((c) => c.account), [2]);
+	assert.deepEqual(out.claimed.map((c) => c.account).sort(), [1, 2]);
 });
 
 test("a time under 2 hours is said in minutes, from 2 hours in hours, from 48 hours in days", () => {
