@@ -985,3 +985,25 @@ test("doctor warns for a Pool Shark path that does not run, for repeated failed 
 	assert.deepEqual(wrapperChecks({ dir: b.wdir, shellGh: b.wrap }), []);
 	assert.deepEqual(wrapperChecks({ dir: path.join(b.dir, "none") }), []);
 });
+
+test("status warns, as doctor does, when the wrapper's Pool Shark path does not run", async () => {
+	const b = box();
+	const state = path.join(b.dir, "state");
+	fs.mkdirSync(state);
+	fs.writeFileSync(path.join(state, "linear-pools.json"), JSON.stringify({ groups: { "github-reads": ["READS_APP"] } }));
+	const env = { POOLSHARK_GLOBAL_CLI: b.pool, POOLSHARK_STATE_DIR: state, PATH: [path.join(state, "bin"), path.dirname(b.bin)].join(path.delimiter) };
+	const cli = async (...argv) => {
+		const proc = fakeProc(argv, env);
+		const code = await run(proc, { env });
+		return { code, out: proc.out, err: proc.err };
+	};
+	assert.equal((await cli("gh", "install")).code, 0);
+	const healthy = await cli("status", "--json");
+	assert.equal(JSON.parse(healthy.out).ghWarnings, undefined, "a wrapper that runs adds no warning");
+	const wrap = path.join(state, "bin", "gh");
+	const dead = path.join(b.dir, "versions", "0.8.0", "cli.mjs");
+	fs.writeFileSync(wrap, wrapperScript({ ...wrapperSettings(fs.readFileSync(wrap, "utf8")), real: b.bin, poolshark: [dead] }));
+	const r = await cli("status", "--json");
+	assert.match(JSON.parse(r.out).ghWarnings[0], /does not run.*poolshark gh install/);
+	assert.match((await cli("status")).out, /warning: .*does not run/);
+});

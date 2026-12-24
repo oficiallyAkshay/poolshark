@@ -174,7 +174,10 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 		if (stray !== undefined) return usage(`unknown argument ${stray}`);
 		const d = routerDeps(ctx);
 		const status = await collectStatus({ ...d, readResets: deps.readResets, updateNotice: deps.updateNotice }, { poolOnly: rest.includes("--pool-only") });
-		await io.stdout(rest.includes("--json") ? `${JSON.stringify(status, null, 2)}\n` : `${renderStatus(status, config)}\n`);
+		// The gh wrapper warnings `doctor` gives (a dead Pool Shark path, failed lends, another gh first), each naming its repair.
+		const warnings = (await deps.doctorRows?.() ?? []).filter((c) => c.warn && c.name === "gh").map((c) => c.detail);
+		if (warnings.length) status.ghWarnings = warnings;
+		await io.stdout(rest.includes("--json") ? `${JSON.stringify(status, null, 2)}\n` : `${renderStatus(status, config)}\n${warnings.map((w) => `warning: ${w}\n`).join("")}`);
 		return EXIT.OK;
 	}
 	if (command === "collect") return collectCommand(rest, { config, deps, io, keyWalk, fetch, usage });
