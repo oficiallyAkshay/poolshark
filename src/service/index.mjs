@@ -286,7 +286,7 @@ export function createService({ config, token, stateDir = config.stateDir, comma
 			const accounts = Array.isArray(list?.accounts) ? list.accounts : null;
 			return send(res, 200, { accounts: accounts?.length ?? null, free: accounts ? accounts.filter((a) => roomOf(a).eligible).length : null });
 		}
-		const m = /^\/jobs\/([0-9a-f]{12})(\/cancel)?$/.exec(url.pathname);
+		const m = new RegExp(`^/jobs/(${JOB_ID_RE.source.slice(1, -1)})(/cancel)?$`).exec(url.pathname);
 		if (m && req.method === "GET" && !m[2]) {
 			const rec = read(m[1]);
 			if (!rec) return send(res, 404, { error: "no such job" });

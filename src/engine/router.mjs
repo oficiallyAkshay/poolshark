@@ -21,7 +21,7 @@
  */
 import fs from "node:fs/promises";
 import path from "node:path";
-import { appendEvent, appendProviderEvent } from "./events.mjs";
+import { appendEvent, appendProviderEvent, EVENT_LANES } from "./events.mjs";
 import { sha256 } from "./hash.mjs";
 import { plainValue, spreadKeys } from "./keys.mjs";
 import { runOpenAI } from "../runners/openai.mjs";
@@ -209,7 +209,7 @@ export function buildRecord({ job, model, final, attempts, startedMs, nowMs, exi
 	const v = final?.verdict ?? {};
 	const usage = v.usage ?? {};
 	const lane = final?.step.lane ?? "none";
-	const keyLane = ["credit", "batch", "agent", "openai"].includes(lane);
+	const keyLane = BILLED_LANES.includes(lane);
 	return {
 		ts: new Date(startedMs).toISOString(),
 		kind: job.kind ?? null,
@@ -355,7 +355,7 @@ export async function runJob(job, d) {
 }
 
 /** The lanes that spend a credit key; each of their steps is published while it runs. */
-const KEY_LANES = Object.freeze(["credit", "batch", "agent"]);
+const KEY_LANES = EVENT_LANES;
 
 /** The lanes whose answer was paid for by a key: a reply the caller cannot use there was billed, never refused. */
 const BILLED_LANES = Object.freeze([...KEY_LANES, "openai"]);
