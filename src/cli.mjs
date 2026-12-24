@@ -51,7 +51,7 @@ import { appRows, mintGithubAppToken } from "./sources/github-apps.mjs";
 import { createLinearGroups } from "./sources/linear-groups.mjs";
 import { parseDuration } from "./engine/args.mjs";
 import { readCalls as readGhCalls, summarize as summarizeGhCalls, summaryText as ghCallsText } from "./gh-calls.mjs";
-import { findGh, firstOnPath, install as installGhWrapper, isWrapper, loginProfile, remove as removeGhWrapper, repair as repairGhWrapper, wrapperRow } from "./gh-wrapper.mjs";
+import { findGh, firstOnPath, install as installGhWrapper, isWrapper, loginProfile, remove as removeGhWrapper, repair as repairGhWrapper, shellFirstGh, wrapperChecks, wrapperRow } from "./gh-wrapper.mjs";
 import { SETTINGS_FILE, hookRunner, loadPlugin, pluginFiles, setupDir } from "./setup/index.mjs";
 import { forwardTarget, noticeText, runUpdate, updatesFault, versionsHome } from "./update/index.mjs";
 
@@ -385,7 +385,7 @@ export async function run(proc = process, deps = {}) {
 		const readResets = ctx ? async () => resetsRows(await readRows(ctx, await accountsOf())) : undefined;
 		const selfCommand = [process.execPath, self, ...(dir ? ["--setup", dir] : []), ...(configFile ? ["--config", configFile] : [])];
 		const updateNotice = () => noticeText(versionsHome(env, deps.home));
-		const providers = { updateNotice, vault: makeVault(secrets, raw.keyPattern, env, ownSecrets?.list ? () => ownSecrets.list() : null, vaultId(setup, ownSecrets)), secrets, env, now, readResets, selfCommand, doctorRows: async () => [wrapperRow({ PATH: shellPATH, dir: ghDir }), ...(await appRows({ groups: createLinearGroups({ file: groupsSource?.file ?? path.join(stateDir, "linear-pools.json") }), secrets, fetch: fetchFn, now }))], hook, ...(ownGuard ? { callerGuard: ownGuard } : {}), ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
+		const providers = { updateNotice, vault: makeVault(secrets, raw.keyPattern, env, ownSecrets?.list ? () => ownSecrets.list() : null, vaultId(setup, ownSecrets)), secrets, env, now, readResets, selfCommand, doctorRows: async () => [wrapperRow({ PATH: shellPATH, dir: ghDir }), ...wrapperChecks({ dir: ghDir, calls: readGhCalls(path.join(stateDir, "gh-calls")), shellGh: () => shellFirstGh(env.SHELL, env) }), ...(await appRows({ groups: createLinearGroups({ file: groupsSource?.file ?? path.join(stateDir, "linear-pools.json") }), secrets, fetch: fetchFn, now }))], hook, ...(ownGuard ? { callerGuard: ownGuard } : {}), ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
 		proc.argv = [...proc.argv.slice(0, 2), ...argv];
 		return entry(raw, providers, proc);
 	}
@@ -395,11 +395,13 @@ export async function run(proc = process, deps = {}) {
 	if (read.error) return fail(`${read.error}\n${usageLine(raw, command)}`, EXIT.USAGE);
 	const { flags, positionals } = read;
 	const json = flags.json === true;
+	// The wrapper calls the command a person runs, never the version folder an update forwards to (it deletes old ones).
+	const ghSelf = path.resolve(env.POOLSHARK_GLOBAL_CLI || proc.argv[1]);
 	// The update path runs `gh install` again for a wrapper in place (C-LND-9), so a wrapper of the earlier layout moves out of
 	// the path Homebrew owns, and one pinned to one gh version is repaired, with no step by hand. A tick runs it too.
 	const ghRepair = () => {
 		try {
-			const r = repairGhWrapper({ PATH: shellPATH, dir: ghDir, profile });
+			const r = repairGhWrapper({ PATH: shellPATH, dir: ghDir, profile, poolshark: [ghSelf] });
 			return r?.changed ? { gh: r.text } : {};
 		} catch (e) {
 			return { ghFault: `gh wrapper not repaired: ${String(e?.message ?? e)}`.slice(0, 200) };
@@ -444,7 +446,7 @@ export async function run(proc = process, deps = {}) {
 					merge = { caller: mc, group: mg };
 				}
 				// The wrapper calls this installed command by the path it was run as, so a later upgrade of the package is used at once.
-				r = installGhWrapper({ bin, dir: ghDir, PATH: shellPATH, profile, poolshark: [path.resolve(proc.argv[1]), ...(dir ? ["--setup", dir] : []), ...(configFile ? ["--config", configFile] : [])], cache, group, ...(merge ? { merge } : {}) });
+				r = installGhWrapper({ bin, dir: ghDir, PATH: shellPATH, profile, poolshark: [ghSelf, ...(dir ? ["--setup", dir] : []), ...(configFile ? ["--config", configFile] : [])], cache, group, ...(merge ? { merge } : {}) });
 			} else r = removeGhWrapper({ bin, dir: ghDir, cache, profile });
 			await out(`${r.text}\n`);
 			return (proc.exitCode = EXIT.OK);
@@ -556,7 +558,7 @@ const OWN_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), 
 /** Run the version in service with these arguments; a stop signal goes on to it. Resolves with its exit code. */
 function forward(cli, args, env, proc) {
 	return new Promise((resolve) => {
-		const child = spawn(process.execPath, [cli, ...args], { stdio: "inherit", env: { ...env, POOLSHARK_NO_FORWARD: "1" } });
+		const child = spawn(process.execPath, [cli, ...args], { stdio: "inherit", env: { ...env, POOLSHARK_NO_FORWARD: "1", POOLSHARK_GLOBAL_CLI: env.POOLSHARK_GLOBAL_CLI || proc.argv[1] } });
 		const pass = (sig) => child.kill(sig);
 		proc.on?.("SIGTERM", pass);
 		proc.on?.("SIGINT", pass);
