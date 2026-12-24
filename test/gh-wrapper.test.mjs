@@ -923,12 +923,12 @@ test("wrapper: label clone, ssh-key, gpg-key and codespace writes take a turn", 
 	install(b.opts);
 	const limiter = path.join(b.dir, "limiter");
 	fs.writeFileSync(limiter, `#!/bin/sh\nexit 1\n`, { mode: 0o755 });
-	for (const args of [["label", "clone", "src/x"], ["ssh-key", "add", "k.pub"], ["ssh-key", "delete", "1"], ["gpg-key", "add", "k"], ["codespace", "create"]]) {
+	for (const args of [["label", "clone", "src/x"], ["ssh-key", "add", "k.pub"], ["ssh-key", "delete", "1"], ["gpg-key", "add", "k"], ["codespace", "create"], ["codespace", "ports", "visibility", "80:public"]]) {
 		const r = b.call(args, { POOLSHARK_WRITE_LIMITER: limiter });
 		assert.equal(r.code, 3, `${args.join(" ")} is refused with no turn`);
 		assert.deepEqual(r.gh, []);
 	}
-	for (const args of [["ssh-key", "list"], ["gpg-key", "list"], ["codespace", "list"], ["codespace", "ssh"], ["codespace", "logs"], ["codespace", "ports"], ["codespace", "code"], ["repo", "clone", "a/b"]]) {
+	for (const args of [["ssh-key", "list"], ["gpg-key", "list"], ["codespace", "list"], ["codespace", "ssh"], ["codespace", "logs"], ["codespace", "ports"], ["codespace", "ports", "forward", "80:80"], ["codespace", "code"], ["repo", "clone", "a/b"]]) {
 		assert.equal(b.call(args, { POOLSHARK_WRITE_LIMITER: limiter }).code, 0, `${args.join(" ")} is a read`);
 	}
 });
