@@ -124,12 +124,13 @@ esac
 # only when it exits 0. A write that would go round it (a token or host of the caller's own, GH_POOL=off) and a program that
 # cannot run or exits non-zero refuse the write with exit 3, and the real gh is not run.
 # With a limiter set, an unknown verb under a write group counts as a write (gh pr revert, gh issue develop, gh cache delete)
-# unless its name is a read by pattern (list, view, get, status, ..., or ending in -list, -view, -get); a nested group (deploy-key, autolink, field, item) is judged by its third word.
+# unless its name is a read by pattern (list, view, get, status, ..., or ending in -list, -view, -get); a nested group (deploy-key, autolink, field, item, and codespace ports) is judged by its third word.
 if [ "$kind" = other ] && [ -n "\${POOLSHARK_WRITE_LIMITER:-}" ]; then
   case "\${1:-}" in pr|issue|release|repo|gist|label|secret|variable|workflow|ruleset|project|cache|run|ssh-key|gpg-key|codespace)
     v="\${2:-}"
     case "$v" in deploy-key|autolink|field|item) v="\${3:-}" ;; esac
-    case "$v" in ''|-*|list|view|get|status|checks|check|diff|verify|verify-asset|watch|download|browse|clone|checkout|search|help|ls|ssh|code|ports|logs|*-list|*-view|*-get) ;; *) kind=write ;; esac
+    [ "\${1:-}" = codespace ] && [ "$v" = ports ] && v="\${3:-}"
+    case "$v" in ''|-*|list|view|get|status|checks|check|diff|verify|verify-asset|watch|download|browse|clone|checkout|search|help|ls|ssh|code|forward|logs|*-list|*-view|*-get) ;; *) kind=write ;; esac
     # label clone creates labels in the current repository: a write, though clone reads under every other group.
     [ "\${1:-}" = label ] && [ "\${2:-}" = clone ] && kind=write ;;
   esac
