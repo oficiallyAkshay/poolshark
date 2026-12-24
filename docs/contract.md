@@ -334,7 +334,7 @@ All three are ES module objects loaded by the engine; an adapter is one file. Ad
 
 ## 9. Parity table: every behaviour to one contract line and its test file
 
-Each row keeps the plan's row order. Every test file in the table passes on poolshark.
+Every test file in the table passes on poolshark.
 
 | # | Behaviour | Contract line | Test file |
 |---|---|---|---|

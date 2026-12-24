@@ -24,7 +24,8 @@ export const DRAIN_MAX_WAIT_S = 60;
 export const RESTART_RETRY_S = 5;
 export const RESTART_RETRIES = 3;
 export const CAPACITY_RETRIES = 3;
-export const JOB_ID_RE = /^[0-9a-f]{12}$/;
+export const JOB_ID_PART = "[0-9a-f]{12}";
+export const JOB_ID_RE = new RegExp(`^${JOB_ID_PART}$`);
 // The kinds the job service takes.
 export const SERVICE_KINDS = BUILT_IN_KINDS;
 
