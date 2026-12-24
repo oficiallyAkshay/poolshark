@@ -1,43 +1,13 @@
 /**
- * src/engine/marks.mjs: the two small records the lanes leave in the state folder for `poolshark tick`.
+ * src/engine/marks.mjs: the record the lanes leave in the state folder for `poolshark tick`.
  *
- * Busy marks: one file `pool-busy/<account>.<pid>.<n>` for each pool job that runs now. A mark whose process is gone is
- * ignored, so a killed job never keeps an account busy (C-RST-4).
  * Refusals: `credit-refusals.json`, {keyName: the text of the key's last refusal}; a key that answers again is removed (C-CRD-3).
  */
 import fs from "node:fs";
 import path from "node:path";
-import { pidAlive } from "./running.mjs";
 import { writeState } from "./state-file.mjs";
 
-const BUSY_DIR = "pool-busy";
 const REFUSALS_FILE = "credit-refusals.json";
-let counter = 0;
-
-/** Marks `account` busy for this process; returns the function that removes the mark. Never throws: a mark that cannot be written is no mark. */
-export function markBusy(stateDir, account) {
-	const file = path.join(stateDir, BUSY_DIR, `${account}.${process.pid}.${counter++}`);
-	try {
-		writeState(file, "");
-	} catch {
-		return () => {};
-	}
-	return () => fs.rmSync(file, { force: true });
-}
-
-/** The set of account numbers a live pool job uses now. */
-export function readBusy(stateDir) {
-	const busy = new Set();
-	let names = [];
-	try {
-		names = fs.readdirSync(path.join(stateDir, BUSY_DIR));
-	} catch {}
-	for (const name of names) {
-		const [account, pid] = name.split(".");
-		if (/^\d+$/.test(account) && /^\d+$/.test(pid) && pidAlive(Number(pid))) busy.add(Number(account));
-	}
-	return busy;
-}
 
 /** {keyName: text} of the last refusals; {} when none were recorded or the file is unreadable. */
 export function readRefusals(stateDir) {
