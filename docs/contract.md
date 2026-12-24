@@ -332,7 +332,7 @@ All three are ES module objects loaded by the engine; an adapter is one file. Ad
 - C-MNY-5. State files are written under the owner-recorded lock (process id, start time, boot time; a dead owner's lock is taken over).
 - C-MNY-6. Spend limits and cards stay the user's fail-safe. poolshark never buys credit and never touches a card.
 
-## 9. Parity table: every behaviour of `plan.md` section 6 to one contract line and its test file
+## 9. Parity table: every behaviour to one contract line and its test file
 
 Each row keeps the plan's row order. Every test file in the table passes on poolshark.
 
@@ -375,7 +375,7 @@ Callers that must keep working unchanged:
 
 ## 11. What this contract does not cover
 
-A page or dashboard, a proxy for other people or for a chat app or IDE, buying credit, OpenAI API keys, the 5-hour reset in version one, and how a person places machines and roles. They stay out of the public surface.
+A page or dashboard, a proxy for other people or for a chat app or IDE, buying credit, the 5-hour reset in version one, and how a person places machines and roles. They stay out of the public surface.
 
 ## 12. Updates
 
