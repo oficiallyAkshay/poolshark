@@ -6,16 +6,17 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { cliOf, forwardTarget, frozenReason, plan, readState, runUpdate, updatesFault } from "../../src/update/index.mjs";
+import { cleanupVersions, cliOf, entryFile, forwardTarget, frozenReason, plan, readState, runUpdate, updatesFault } from "../../src/update/index.mjs";
 import { loadSetup } from "../../src/cli.mjs";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "ps-update-"));
 
 /** A made-up npm and node: `versions` npm lists, and per version what each check answers. Records each call. */
-function fakeExec({ versions, bad = {} }) {
+function fakeExec({ versions, bad = {}, ps = "" }) {
 	const calls = [];
 	const exec = async (file, args, opts) => {
 		calls.push([path.basename(file), ...args]);
+		if (file === "ps") return { code: 0, stdout: ps };
 		if (file === "npm" && args[0] === "view" && args[1] === "poolshark") return { code: 0, stdout: JSON.stringify(versions) };
 		if (file === "npm" && args[0] === "view") {
 			const v = args[1].split("@")[1];
@@ -43,13 +44,13 @@ function fakeExec({ versions, bad = {} }) {
 	return { exec, calls };
 }
 
-const setup = (versions, bad) => {
+const setup = (versions, bad, ps) => {
 	const home = tmp();
 	const root = tmp();
 	const kills = [];
-	const f = fakeExec({ versions, bad });
-	const go = (o = {}) => runUpdate({ home, root, own: "1.2.0", env: {}, exec: f.exec, kill: (pid, sig) => kills.push([pid, sig]), ...o });
-	return { home, root, kills, calls: f.calls, go };
+	const f = fakeExec({ versions, bad, ps });
+	const go = (o = {}) => runUpdate({ home, root, own: "1.2.0", env: {}, exec: f.exec, userHome: tmp(), kill: (pid, sig) => kills.push([pid, sig]), ...o });
+	return { home, root, kills, calls: f.calls, exec: f.exec, go };
 };
 
 test("C-UPD-1 update installs the newest fix or feature of the same major version", async () => {
@@ -183,4 +184,78 @@ test("plan: after a go-back, update says the newer version is not tried again, n
 	assert.equal(r.action, "none");
 	assert.match(r.reason, /0\.5\.3 is not tried again/);
 	assert.doesNotMatch(r.reason, /newest allowed/);
+});
+
+const seed = (home, versions) => versions.forEach((v) => fs.mkdirSync(path.join(home, "versions", v, "node_modules", "poolshark", "src"), { recursive: true }));
+const folders = (home) => fs.readdirSync(path.join(home, "versions")).filter((n) => /^\d/.test(n)).sort();
+
+test("C-UPD-7 three updates in a row keep a version a process or a written file names, and delete one nothing names", async () => {
+	const list = ["1.2.0"];
+	const s = setup(list);
+	seed(s.home, ["1.0.0", "1.0.1", "1.1.0"]);
+	const cli = (v) => path.join(s.home, "versions", v, "node_modules", "poolshark", "src", "cli.mjs");
+	// A launch file Pool Shark wrote names 1.0.0; a running process uses 1.1.0.
+	fs.mkdirSync(path.join(s.home, "bin"), { recursive: true });
+	fs.writeFileSync(path.join(s.home, "bin", "job.sh"), `exec node ${cli("1.0.0")}\n`);
+	const exec = async (file, args, opts) => (file === "ps" ? { code: 0, stdout: `node ${cli("1.1.0")} serve\n` } : s.exec(file, args, opts));
+	let last;
+	for (const v of ['1.2.1', '1.2.2', '1.2.3']) {
+		list.push(v);
+		last = await s.go({ exec });
+	}
+	assert.equal(readState(s.home).current, "1.2.3");
+	const left = folders(s.home);
+	assert.ok(left.includes("1.0.0"), "a written file names it");
+	assert.ok(left.includes("1.1.0"), "a running process names it");
+	assert.ok(!left.includes("1.0.1"), "nothing names it");
+	assert.match(last.reason, /cleanup: deleted/);
+});
+
+test("C-UPD-7 a pinned version is never deleted, and an unreadable process list keeps every older folder", async () => {
+	const home = tmp();
+	seed(home, ["1.0.0", "1.0.5", "1.1.0", "1.2.0", "1.2.1", "1.2.2"]);
+	const r = await cleanupVersions({ home, keep: ["1.0.5"], exec: async () => ({ code: 0, stdout: "" }), userHome: tmp() });
+	assert.deepEqual(r.deleted, ["1.0.0", "1.1.0"]);
+	assert.deepEqual(folders(home), ["1.0.5", "1.2.0", "1.2.1", "1.2.2"]);
+	const home2 = tmp();
+	seed(home2, ["1.0.0", "1.2.0", "1.2.1", "1.2.2"]);
+	const r2 = await cleanupVersions({ home: home2, exec: async () => ({ code: 1 }), userHome: tmp() });
+	assert.deepEqual(r2.deleted, []);
+	assert.ok(folders(home2).includes("1.0.0"));
+});
+
+test("C-UPD-7 going back one version needs no network", async () => {
+	const list = ["1.2.0", "1.2.1"];
+	const s = setup(list);
+	await s.go();
+	list.push("1.2.2");
+	await s.go();
+	const offline = async () => {
+		throw new Error("the network was used");
+	};
+	const r = await s.go({ mode: "back", exec: offline });
+	assert.equal(r.action, "back");
+	assert.equal(readState(s.home).current, "1.2.1");
+	assert.ok(fs.existsSync(cliOf(s.home, "1.2.1")));
+});
+
+test("C-UPD-7 no file Pool Shark writes holds a version folder path, and the entry runs the version in service", async () => {
+	const s = setup(["1.2.0", "1.2.1"]);
+	await s.go();
+	const bad = [];
+	const walk = (dir) => {
+		for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+			const f = path.join(dir, e.name);
+			if (e.isDirectory()) {
+				if (!/^\d+\.\d+\.\d+$/.test(e.name)) walk(f);
+			} else if (/[\\/]versions[\\/]\d[^\\/]*[\\/]/.test(fs.readFileSync(f, "utf8"))) bad.push(f);
+		}
+	};
+	walk(s.home);
+	assert.deepEqual(bad, []);
+	assert.ok(fs.existsSync(entryFile(s.home)));
+	const { spawnSync } = await import("node:child_process");
+	fs.writeFileSync(cliOf(s.home, "1.2.1"), "console.log('in service ' + process.argv[2]);\n");
+	const r = spawnSync(process.execPath, [entryFile(s.home), "hello"], { encoding: "utf8" });
+	assert.equal(r.stdout.trim(), "in service hello");
 });
