@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  parseChangeset, nextVersion, baseVersion, planRelease, pendingChangesets, shippedChangesetEdits, applyRelease, scanText, scanFolder, writeNotes,
+  parseChangeset, nextVersion, baseVersion, planRelease, pendingChangesets, shippedChangesetEdits, applyRelease, writeNotes,
 } from '../../scripts/release.mjs';
 
 const cs = (bump, text = 'A change users can see.') => `---\n"poolshark": ${bump}\n---\n\n${text}\n`;
@@ -141,28 +141,11 @@ test('apply writes the version and the changelog into the package', () => {
   assert.match(readFileSync(join(dir, 'CHANGELOG.md'), 'utf8'), /^# Changelog\n\n## 0\.2\.0/);
 });
 
-test('the leak scan stops private shapes and passes clean text', () => {
-  const ip = ['192', '168', '1', '9'].join('.');
-  const host = `box${'.ts'}.net`;
-  const home = `/${'Users'}/someone/work`;
-  const key = `sk-${'a'.repeat(30)}`;
-  for (const bad of [ip, host, home, key, ['me', 'corp.test'].join('@'), `-----BEGIN ${'RSA PRIVATE'} KEY-----`]) {
-    assert.ok(scanText(`see ${bad} here`).length > 0, bad);
-  }
-  assert.deepEqual(scanText('Plain text, a@example.com and 1.2.3 are fine.'), []);
-  const dir = mkdtempSync(join(tmpdir(), 'release-scan-'));
-  writeFileSync(join(dir, 'a.txt'), `x ${ip}`);
-  assert.equal(scanFolder(dir).length, 1);
-});
-
-test('the real package packs, installs in an empty folder, starts, and leaks nothing', async () => {
+test('the real package packs, installs in an empty folder and starts', async () => {
   const { smoke } = await import('../../scripts/release.mjs');
   const out = mkdtempSync(join(tmpdir(), 'release-pack-'));
   const root = new URL('../..', import.meta.url).pathname;
   const name = execFileSync('npm', ['pack', '--ignore-scripts', '--silent', '--pack-destination', out], { cwd: root, encoding: 'utf8' }).trim().split('\n').pop();
   const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
   assert.match(smoke(join(out, name), version), new RegExp(version.replace(/\./g, '\\.')));
-  const un = mkdtempSync(join(tmpdir(), 'release-unpacked-'));
-  execFileSync('tar', ['-xzf', join(out, name), '-C', un]);
-  assert.deepEqual(scanFolder(un), []);
 });

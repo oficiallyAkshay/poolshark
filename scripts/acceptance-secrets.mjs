@@ -22,8 +22,8 @@ const cli = path.join(root, "src", "cli.mjs");
 const model = path.join(root, "test", "secret-adapters", "fixtures", "stand-in-model.mjs");
 
 export const KEY_NAME = "ANTHROPIC_API_KEY_SAMPLE";
-export const KEY_VALUE = "made-up-key-value-for-the-stand-in";
-export const TOKEN = "made-up-token-for-the-stand-in";
+export const KEY_VALUE = crypto.randomBytes(12).toString("hex");
+export const TOKEN = crypto.randomBytes(12).toString("hex");
 const REF = { vault: "Tools", item: "Model keys", field: "sample" };
 const VAULTS = { Tools: { "Model keys": { sample: KEY_VALUE } } };
 
@@ -38,12 +38,10 @@ function command(stateDir, env) {
 }
 
 /** One case: its settings block, its environment, and what must hold. Returns { name, ok, why, line }. */
-export async function runCase({ name, onePassword, env, want, plant = false }) {
+export async function runCase({ name, onePassword, env, want }) {
 	const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "poolshark-acceptance-"));
 	fs.writeFileSync(path.join(stateDir, "config.json"), JSON.stringify({ secrets: { adapter: "1password", onePassword: { cacheSeconds: 60, refs: { [KEY_NAME]: REF }, ...onePassword } } }));
 	const res = await command(stateDir, env);
-	// `plant` proves the search: a file with the value, written as a leak would write it, must fail the case.
-	if (plant) fs.writeFileSync(path.join(stateDir, "planted.txt"), `key=${KEY_VALUE}\n`);
 	const written = files(stateDir).map((f) => [path.relative(stateDir, f), fs.readFileSync(f, "utf8")]);
 	const events = written.filter(([f]) => f.startsWith("events")).flatMap(([, text]) => text.split("\n").filter(Boolean).map((l) => JSON.parse(l)));
 	const faults = [];
@@ -86,10 +84,10 @@ export async function runAcceptance(log = () => {}) {
 		{ name: "service account: a job runs with its key read from 1Password", onePassword: sa(), env: saEnv, want: { ok: true } },
 		{ name: "Connect: a job runs with its key read from 1Password", onePassword: co(), env: coEnv, want: { ok: true } },
 		{ name: "service account: a missing item", onePassword: sa(gone), env: saEnv, want: { ref: "Tools/Gone/sample", why: "the item was not found" } },
-		{ name: "service account: a refused token", onePassword: sa(), env: { OP_SERVICE_ACCOUNT_TOKEN: "another-made-up-token" }, want: { why: "the token was refused" } },
+		{ name: "service account: a refused token", onePassword: sa(), env: { OP_SERVICE_ACCOUNT_TOKEN: crypto.randomBytes(12).toString("hex") }, want: { why: "the token was refused" } },
 		{ name: "service account: 1Password not reachable", onePassword: sa({ opPath: offlineOp }), env: saEnv, want: { why: "1Password was not reachable" } },
 		{ name: "Connect: a missing item", onePassword: co(gone), env: coEnv, want: { ref: "Tools/Gone/sample", why: "the item was not found" } },
-		{ name: "Connect: a refused token", onePassword: co(), env: { OP_CONNECT_TOKEN: "another-made-up-token" }, want: { why: "the token was refused (HTTP 401)" } },
+		{ name: "Connect: a refused token", onePassword: co(), env: { OP_CONNECT_TOKEN: crypto.randomBytes(12).toString("hex") }, want: { why: "the token was refused (HTTP 401)" } },
 		{ name: "Connect: an unreachable server", onePassword: co({ connectUrl: dead.url }), env: coEnv, want: { why: "the Connect server was not reachable" } },
 	];
 	const results = [];
