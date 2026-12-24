@@ -17,7 +17,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { maskEmail } from "../engine/room.mjs";
-import { pidAlive } from "../engine/running.mjs";
+import { withLock } from "../engine/lock.mjs";
 import { appendState, writeState } from "../engine/state-file.mjs";
 import { claimRequestId, closeRequest, listRequests, proposeRequest, readRequest, saveRequest, whyNot } from "./requests.mjs";
 
@@ -31,7 +31,6 @@ export const SOON_MS = 24 * H;
 export const TICK_MS = 15 * 60_000;
 /** A claim whose answer was lost blocks the same grant for this long. */
 export const MAYBE_SPENT_MS = 24 * H;
-const LOCK_STALE_MS = 5 * 60_000;
 
 /** A time in UTC: "Thu Dec 10, 22:00 UTC". Null stays "—". */
 export function utc(iso) {
@@ -106,30 +105,6 @@ export function appendEvent(eventsDir, event) {
 	}
 }
 
-/** One claim lock per account: a file made with the exclusive flag, holding the owner's process id. A dead or old owner's lock is taken over once. */
-export async function withClaimLock(file, fn, now = Date.now) {
-	for (let attempt = 0; ; attempt++) {
-		try {
-			writeState(file, JSON.stringify({ pid: process.pid, at: now() }), { exclusive: true });
-			break;
-		} catch (e) {
-			if (e?.code !== "EEXIST") throw e;
-			let owner = null;
-			try {
-				owner = JSON.parse(fs.readFileSync(file, "utf8"));
-			} catch {}
-			const dead = !owner || !pidAlive(owner.pid) || now() - owner.at > LOCK_STALE_MS;
-			if (!dead || attempt >= 1) throw Object.assign(new Error(`claim lock ${path.basename(file)} is held`), { name: "LockBusy" });
-			fs.rmSync(file, { force: true });
-		}
-	}
-	try {
-		return await fn();
-	} finally {
-		fs.rmSync(file, { force: true });
-	}
-}
-
 async function call(ctx, a, method, route, body) {
 	const res = await ctx.fetch(`${ctx.api ?? API}${route}`, {
 		method,
@@ -197,7 +172,7 @@ export async function claimReset(ctx, a, { grant = null, rule = null, request = 
 	const file = path.join(ctx.stateDir, "claims", `account-${a.number}.json`);
 	let result;
 	try {
-		result = await withClaimLock(path.join(ctx.stateDir, "claims", `account-${a.number}.lock`), async () => {
+		result = await withLock(path.join(ctx.stateDir, "claims", `account-${a.number}.lock`), async () => {
 			// The stored yes is read inside the lock: a second process that comes after the send finds the request `sent` or closed.
 			const req = request ? readRequest(ctx.stateDir, request) : null;
 			if (request && !(req?.state === "approved" && req.rule === rule && req.account === a.number && Date.parse(req.expires_at) > ctx.now())) {
@@ -245,7 +220,7 @@ export async function claimReset(ctx, a, { grant = null, rule = null, request = 
 			writeState(file, `${JSON.stringify({ ...record, outcome })}\n`);
 			if (sent) closeRequest(ctx.stateDir, sent, outcome === "reset" ? "claimed" : "failed", outcome === "reset" ? null : "the claim was refused", ctx.now());
 			return { outcome, grant: g.id, request_id, response: r };
-		}, ctx.now);
+		}, { waitMs: 0 });
 	} catch (e) {
 		result = e.name === "LockBusy" ? { outcome: "skipped", grant, reason: e.message } : { outcome: "error", grant, reason: e.message };
 	}
