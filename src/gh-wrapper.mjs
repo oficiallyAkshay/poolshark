@@ -123,10 +123,13 @@ esac
 # A write waits for its turn when POOLSHARK_WRITE_LIMITER names a program: the program runs with no argument and a write goes on
 # only when it exits 0. A write that would go round it (a token or host of the caller's own, GH_POOL=off) and a program that
 # cannot run or exits non-zero refuse the write with exit 3, and the real gh is not run.
-# With a limiter set, an unknown verb under a write group counts as a write (gh pr revert, gh issue develop, gh cache delete).
+# With a limiter set, an unknown verb under a write group counts as a write (gh pr revert, gh issue develop, gh cache delete)
+# unless its name is a read by pattern (list, view, get, status, ..., or ending in -list, -view, -get); a nested group (deploy-key, autolink, field, item) is judged by its third word.
 if [ "$kind" = other ] && [ -n "\${POOLSHARK_WRITE_LIMITER:-}" ]; then
   case "\${1:-}" in pr|issue|release|repo|gist|label|secret|variable|workflow|ruleset|project|cache|run)
-    case "\${2:-}" in ''|-*|view|list|status|checks|diff|checkout|browse|clone|download|watch|search|help|ls) ;; *) kind=write ;; esac ;;
+    v="\${2:-}"
+    case "$v" in deploy-key|autolink|field|item) v="\${3:-}" ;; esac
+    case "$v" in ''|-*|list|view|get|status|checks|check|diff|verify|verify-asset|watch|download|browse|clone|checkout|search|help|ls|*-list|*-view|*-get) ;; *) kind=write ;; esac ;;
   esac
 fi
 case "$kind" in write|merge|update-branch)

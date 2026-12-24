@@ -913,4 +913,17 @@ test("wrapper: a verb the write list lacks still takes a turn when a limiter is 
 		assert.equal(b.call(args, { POOLSHARK_WRITE_LIMITER: limiter }).code, 0, `${args.join(" ")} runs after its turn`);
 	}
 	assert.equal(b.call(["pr", "status"], { POOLSHARK_WRITE_LIMITER: limiter, NO_TURN: "1" }).code, 0, "a read takes no turn");
+	for (const args of [["repo", "deploy-key", "add", "k.pub"], ["repo", "autolink", "create", "X-", "u"]]) {
+		assert.equal(b.call(args, { POOLSHARK_WRITE_LIMITER: limiter, NO_TURN: "1" }).code, 3, `${args.join(" ")} is a write`);
+	}
+});
+
+test("wrapper: read verbs outside the short list take no turn when a limiter is set", () => {
+	const b = box();
+	install(b.opts);
+	const limiter = path.join(b.dir, "limiter");
+	fs.writeFileSync(limiter, `#!/bin/sh\nexit 1\n`, { mode: 0o755 });
+	for (const args of [["variable", "get", "X"], ["project", "item-list", "1"], ["project", "field-list", "1"], ["ruleset", "check", "main"], ["release", "verify", "v1"], ["repo", "deploy-key", "list"], ["repo", "autolink", "list"]]) {
+		assert.equal(b.call(args, { POOLSHARK_WRITE_LIMITER: limiter }).code, 0, `${args.join(" ")} is a read`);
+	}
 });
