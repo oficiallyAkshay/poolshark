@@ -3,7 +3,7 @@
 // small shell scripts that write down how they were called.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -24,6 +24,7 @@ echo "answer for \${GH_TOKEN:-login}"
 const FAKE_POOL = `#!/bin/sh
 printf '%s\\n' "$*" >> "$POOL_CALLS"
 case " $* " in *" lend "*)
+  [ -n "\${SPENT_UNTIL:-}" ] && { echo "no app can lend in github-reads: every app is spent until later (until_epoch=$SPENT_UNTIL)" >&2; exit 3; }
   [ -n "\${NO_LEND:-}" ] && exit 3
   echo '{"app":"engine","secret":"tok-lent","lease":"lease-1","lease_ends_at":"2030-01-10T01:00:00.000Z"}' ;;
 esac
@@ -1021,6 +1022,33 @@ test("status warns, as doctor does, when the wrapper's Pool Shark path does not 
 	const r = await cli("status", "--json");
 	assert.match(JSON.parse(r.out).ghWarnings[0], /does not run.*poolshark gh install/);
 	assert.match((await cli("status")).out, /warning: .*does not run/);
+});
+
+test("with every app spent, 100 reads start one lend and no report, and the login answers all of them; after the reset time the next read lends again", async () => {
+	const b = box();
+	install(b.opts);
+	const until = Math.floor(Date.now() / 1000) + 3000;
+	const env = { PATH: "/usr/bin:/bin", TMPDIR: path.join(b.dir, "tmp"), CALLS: b.calls, POOL_CALLS: b.poolCalls, SPENT_UNTIL: String(until) };
+	const one = () => new Promise((resolve) => {
+		const c = spawn(b.wrap, ["api", "repos/o/r"], { env });
+		let out = "";
+		c.stdout.on("data", (d) => (out += d));
+		c.on("close", (code) => resolve({ code, out }));
+	});
+	const first = await Promise.all(Array.from({ length: 100 }, one));
+	for (const r of first) assert.deepEqual(r, { code: 0, out: "answer for login\n" });
+	const more = await Promise.all(Array.from({ length: 20 }, one));
+	assert.ok(more.every((r) => r.out === "answer for login\n"));
+	const pool = b.lines(b.poolCalls);
+	assert.equal(pool.filter((l) => / lend /.test(` ${l} `)).length, 1, "one lend for all the reads");
+	assert.equal(pool.filter((l) => / report /.test(` ${l} `)).length, 0, "no report");
+	assert.equal(fs.readFileSync(b.cache, "utf8").trim(), `${until} none none`, "nothing to lend is saved until the reset time");
+	assert.ok(callLog(b).length >= 120 && callLog(b).every((l) => l === "rest login nolend"));
+	// The reset time has passed: the saved answer is old, so the next read lends and an app answers.
+	fs.writeFileSync(b.cache, `${Math.floor(Date.now() / 1000) - 5} none none\n`);
+	const r = b.call(["api", "repos/o/r"]);
+	assert.equal(r.out, "answer for tok-lent\n");
+	assert.equal(b.lines(b.poolCalls).filter((l) => / lend /.test(` ${l} `)).length, 2);
 });
 
 /** A box with a wrapper and a limiter that writes one line to `turns` for each turn it gives. */
