@@ -28,7 +28,6 @@ export const RUNNING_GRACE_MS = 2 * 60_000;
 export const RUNNING_MAX_MS = 13 * 60 * 60_000;
 export const RUNNING_LANES = Object.freeze([...EVENT_LANES, "api"]);
 export const POST_TIMEOUT_MS = 5000;
-const ID_RE = JOB_ID_RE;
 const KEY_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
 const HOSTS = ["production", "dev"];
 
@@ -57,7 +56,7 @@ export function isRunning(job, { host, now, alive = pidAlive }) {
 /** Why a job entry is not one this file may hold, or null. host is checked too. */
 export function entryFault(job) {
 	if (!job || typeof job !== "object" || Array.isArray(job)) return "the job is not an object";
-	if (!ID_RE.test(job.id ?? "")) return "id must be 12 hex characters";
+	if (!JOB_ID_RE.test(job.id ?? "")) return "id must be 12 hex characters";
 	if (job.key !== null && !KEY_RE.test(job.key ?? "")) return "key must be null or a key name";
 	if (!RUNNING_LANES.includes(job.lane)) return `lane must be one of ${RUNNING_LANES.join(", ")}`;
 	const start = Date.parse(job.started_at);

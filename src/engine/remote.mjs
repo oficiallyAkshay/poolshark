@@ -26,8 +26,6 @@ export const RESTART_RETRIES = 3;
 export const CAPACITY_RETRIES = 3;
 export const JOB_ID_PART = "[0-9a-f]{12}";
 export const JOB_ID_RE = new RegExp(`^${JOB_ID_PART}$`);
-// The kinds the job service takes.
-export const SERVICE_KINDS = BUILT_IN_KINDS;
 
 /** A new job id, made by the caller: 12 hex characters. The service refuses an id it has seen, so a job never runs twice. */
 export const newJobId = () => randomBytes(6).toString("hex");
@@ -35,7 +33,7 @@ const OUTDATED = "the job service does not serve this client's protocol version;
 
 /** Why a job cannot go to the job service, or null. */
 export function remoteBlockReason(job) {
-	if (!SERVICE_KINDS.includes(job.kind)) return `the job service takes only ${SERVICE_KINDS.join(", ")} jobs`;
+	if (!BUILT_IN_KINDS.includes(job.kind)) return `the job service takes only ${BUILT_IN_KINDS.join(", ")} jobs`;
 	if (job.noTools) return "the job service cannot switch tools off";
 	if (job.denySettings || job.disallowedTools || job.envAllow) return "the job service cannot take --deny-settings, --disallowed-tools or --env-allow";
 	if (job.cwd && !job.repo) return "--cwd names a folder on this machine; use --repo and --branch for a repository job";
@@ -88,7 +86,7 @@ export function otherBranchPushRefusal(prompt, branch) {
 export async function serviceHealth(url, fetch, signal) {
 	try {
 		const timeout = AbortSignal.timeout(4000);
-		const res = await fetch(`${url.replace(/\/+$/, "")}/health`, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+		const res = await fetch(`${url}/health`, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
 		const json = await res.json();
 		const reachable = res.status === 200 && json?.ok === true;
 		// `providers` is the service's own word: one that names none runs Claude jobs only.
@@ -105,7 +103,7 @@ export async function remoteFor(d) {
 	const r = d.config.remote;
 	if (!r) return null;
 	const token = await d.keyWalk.named(r.tokenField);
-	const urls = (r.urls ?? [r.url]).map((u) => u.replace(/\/+$/, ""));
+	const urls = r.urls ?? [r.url];
 	return token ? { url: urls[0], urls, token } : null;
 }
 

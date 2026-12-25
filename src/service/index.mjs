@@ -27,7 +27,8 @@ import path from "node:path";
 import { exec as defaultExec } from "../engine/exec.mjs";
 import { roomOf } from "../engine/room.mjs";
 import { stateFolder, writeState } from "../engine/state-file.mjs";
-import { JOB_ID_PART, JOB_ID_RE, PROTOCOL_VERSION, REMOTE_MAX_TIMEOUT_MINUTES, SERVICE_KINDS } from "../engine/remote.mjs";
+import { JOB_ID_PART, JOB_ID_RE, PROTOCOL_VERSION, REMOTE_MAX_TIMEOUT_MINUTES } from "../engine/remote.mjs";
+import { BUILT_IN_KINDS } from "../engine/planner.mjs";
 import { PROVIDERS } from "../engine/settings.mjs";
 
 export const MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -58,7 +59,7 @@ export function prePushHook(branch) {
 export function bodyError(body, repos, providers = ["claude"]) {
 	if (body === null || typeof body !== "object" || Array.isArray(body)) return { status: 400, error: "the body must be one JSON object" };
 	if (typeof body.jobId !== "string" || !JOB_ID_RE.test(body.jobId)) return { status: 400, error: "jobId must be 12 lower-case hex characters, made by the caller" };
-	if (!SERVICE_KINDS.includes(body.kind)) return { status: 400, error: `kind must be one of ${SERVICE_KINDS.join(", ")}` };
+	if (!BUILT_IN_KINDS.includes(body.kind)) return { status: 400, error: `kind must be one of ${BUILT_IN_KINDS.join(", ")}` };
 	if (typeof body.prompt !== "string" || !body.prompt.trim()) return { status: 400, error: "prompt must be text" };
 	if (body.model !== undefined && !(typeof body.model === "string" && /^[A-Za-z0-9._[\]-]+$/.test(body.model))) return { status: 400, error: "model must be a model id" };
 	if (body.caller !== undefined && !(typeof body.caller === "string" && CALLER_RE.test(body.caller))) return { status: 400, error: "caller must be a short name" };
