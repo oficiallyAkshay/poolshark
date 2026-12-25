@@ -804,3 +804,36 @@ test("gh calls prints the totals of the call log, the login's share and the firs
 	assert.deepEqual([j.total, j.complete, j.loginPercent, j.byToken], [5, false, 40, { "app:reader": 1, login: 2, merge: 1, own: 1 }]);
 	for (const args of [["gh", "calls", "--since", "soon"], ["gh", "calls", "--bin", "x"]]) assert.equal(await run(fakeProc(args, env), { env }), 2, args.join(" "));
 });
+
+test("gh check reads one pull request through the wrapper and passes only when the call log shows a lent app token", async () => {
+	const dir = setup({});
+	const env = { POOLSHARK_STATE_DIR: dir, PATH: "/usr/bin:/bin" };
+	const logs = path.join(dir, "gh-calls");
+	const now = Date.now();
+	const day = path.join(logs, "20300101");
+	const ranWith = [];
+	const ghRun = (line) => (file, args) => {
+		ranWith.push([file, args]);
+		fs.mkdirSync(logs, { recursive: true });
+		if (line) fs.writeFileSync(day, `${Math.floor(now / 1000)} ${line}\n`);
+		return { status: 0 };
+	};
+	const go = async (args, deps) => {
+		const p = fakeProc(["gh", "check", ...args], env);
+		const code = await run(p, { env, now: () => now, ...deps });
+		return { code, p };
+	};
+	const good = await go(["acme/widgets", "7"], { ghRun: ghRun("pr-read app:reader -") });
+	assert.equal(good.code, 0, good.p.err);
+	assert.match(good.p.out, /^ok: pull request read with a lent token \(app:reader\)/);
+	assert.deepEqual(ranWith[0][0], path.join(dir, "bin", "gh"));
+	assert.deepEqual(ranWith[0][1].slice(0, 5), ["pr", "view", "7", "--repo", "acme/widgets"]);
+	const login = await go(["acme/widgets", "7", "--json"], { ghRun: ghRun("pr-read login nolend") });
+	assert.equal(login.code, 1);
+	assert.deepEqual([JSON.parse(login.p.out).ok, JSON.parse(login.p.out).why], [false, "nolend"]);
+	fs.rmSync(logs, { recursive: true });
+	assert.equal((await go(["acme/widgets", "7"], { ghRun: ghRun("") })).code, 1, "no log line");
+	assert.equal((await go(["acme/widgets", "7"], { ghRun: () => ({ status: 1 }) })).code, 1, "read failed");
+	assert.equal((await go(["acme/widgets", "x"], {})).code, 2);
+	assert.equal((await go(["acme"], {})).code, 2);
+});
