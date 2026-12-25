@@ -3,7 +3,7 @@
  * 0600, on every write: a folder or file made before by a wider mode is tightened.
  *
  * `writeState` writes a whole file through a temporary file and a rename, so a reader never sees half a file. With
- * `{ exclusive: true }` it creates the file and throws EEXIST when it is there already (an id seen once, a claim lock).
+ * `{ exclusive: true }` it creates the file and throws EEXIST when it is there already (an id seen once).
  * `appendState` adds text to the end of a file (an event log line). `stateFolder` makes a folder of the state (a job's
  * scratch home). Each throws; a caller that must not fail catches.
  *
