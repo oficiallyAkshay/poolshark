@@ -211,7 +211,7 @@ export async function selfTest(d, { agent = false, role } = {}) {
 		await check(rows, "job service", "environment", async () => {
 			const token = config.remote ? await d.keyWalk.named(config.remote.tokenField) : null;
 			if (!token) throw new Error("the job service token could not be read");
-			const res = await d.fetch(`${config.remote.url.replace(/\/+$/, "")}/health`, { signal: AbortSignal.timeout(5000) });
+			const res = await d.fetch(`${config.remote.url}/health`, { signal: AbortSignal.timeout(5000) });
 			if (res.status !== 200) throw new Error(`/health answered ${res.status}`);
 		});
 	}
