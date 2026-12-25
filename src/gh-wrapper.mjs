@@ -70,18 +70,30 @@ lg() {
     [ -e "$f" ] || { mkdir -p "$LOGDIR" && find "$LOGDIR" -type f -mtime +7 -exec rm -f {} + ; }
     printf '%s %s %s %s\\n' "\${d% *}" "$1" "$2" "\${3:--}" >> "$f"; } 2>/dev/null || :
 }
+# The words of the call: w1 w2 w3 are its first three words that are not flags, found after the global and group flags that take a
+# value (-R/--repo, -c/--codespace, in both spellings). u1 and u2 say that a flag this skip does not know came before w2 or before w3 (-h and --help excepted).
+w1=""; w2=""; w3=""; u1=0; u2=0; skip=0; n=0
+for a in "$@"; do
+  if [ $skip = 1 ]; then skip=0; continue; fi
+  case "$a" in
+    -R|--repo|-c|--codespace) skip=1 ;;
+    --repo=*|--codespace=*|-R?*|-c?*|-h|--help) ;;
+    -*) [ $n -lt 1 ] && u1=1; [ $n -lt 2 ] && u2=1 ;;
+    *) n=$((n+1)); case $n in 1) w1="$a" ;; 2) w2="$a" ;; *) w3="$a"; break ;; esac ;;
+  esac
+done
 # The kind of the call: rest, graphql, pr-read, update-branch, merge, write or other; route=1 sends it to the lent token.
 kind=other; route=0; checks=0
-case "\${1:-}" in
+case "$w1" in
   run)
-    case "\${2:-}" in
+    case "$w2" in
       view|list) kind=rest; route=1 ;;
       rerun|cancel|delete) kind=write ;;
     esac ;;
   pr)
-    case "\${2:-}" in
+    case "$w2" in
       view|list|checks|diff)
-        kind=pr-read; route=1; [ "\${2:-}" = checks ] && checks=1
+        kind=pr-read; route=1; [ "$w2" = checks ] && checks=1
         # A read that depends on who asks goes with the login.
         for a in "$@"; do case "$a" in *@me*|*[Vv]iewer*) route=0 ;; esac; done ;;
       update-branch) kind=update-branch ;;
@@ -89,35 +101,54 @@ case "\${1:-}" in
       create|edit|comment|close|reopen|ready|review|lock|unlock) kind=write ;;
     esac ;;
   issue|release|repo|gist|label|secret|variable|workflow|ruleset|project)
-    case "\${2:-}" in create|edit|comment|close|reopen|delete|lock|unlock|transfer|pin|unpin|upload|rename|archive|fork|sync|run|enable|disable|set|remove|add) kind=write ;; esac ;;
+    case "$w2" in create|edit|comment|close|reopen|delete|lock|unlock|transfer|pin|unpin|upload|rename|archive|fork|sync|run|enable|disable|set|remove|add) kind=write ;; esac ;;
   api)
-    kind=rest; route=1; path=""; value=0; first=1; bad=0; fld=0; all=""
+    # -X/--method takes a value and is recorded: a call writes when the method is not GET or HEAD, or, with no method, when -f/-F/--input is given.
+    kind=rest; route=1; path=""; first=1; host=0; fld=0; inp=0; method=""; want=""; all=""
     for a in "$@"; do
       if [ $first = 1 ]; then first=0; continue; fi
-      if [ $value = 1 ]; then value=0; continue; fi
       all="$all $a"
+      case "$want" in
+        method) method="$a"; want=""; continue ;;
+        skip) want=""; continue ;;
+      esac
       case "$a" in
-        -X*|--method*|--input*|--hostname*) bad=1 ;;
-        -f*|-F*|--field*|--raw-field*) fld=1 ;;
-        -H|--header|-q|--jq|-t|--template|--cache|-p|--preview) value=1 ;;
+        -X|--method) want=method ;;
+        --method=*) method="\${a#--method=}" ;;
+        -X?*) method="\${a#-X}" ;;
+        --input) inp=1; want=skip ;;
+        --input=*) inp=1 ;;
+        --hostname) host=1; want=skip ;;
+        --hostname=*) host=1 ;;
+        -f|-F|--field|--raw-field) fld=1; want=skip ;;
+        -f?*|-F?*|--field=*|--raw-field=*) fld=1 ;;
+        -H|--header|-q|--jq|-t|--template|--cache|-p|--preview) want=skip ;;
         -*) ;;
         *) [ -z "$path" ] && path="$a" ;;
       esac
     done
+    mu=$(printf '%s' "$method" | tr '[:lower:]' '[:upper:]')
+    wr=0
+    if [ $host = 1 ]; then wr=1
+    elif [ -n "$mu" ]; then case "$mu" in GET|HEAD) ;; *) wr=1 ;; esac
+    elif [ $fld = 1 ] || [ $inp = 1 ]; then wr=1; fi
     case "$path" in
-      repos/*|/repos/*) if [ $bad = 1 ] || [ $fld = 1 ]; then route=0; kind=write; fi ;;
+      repos/*|/repos/*) if [ $wr = 1 ]; then route=0; kind=write; fi ;;
       graphql|/graphql)
         # A query goes to the lent token; a mutation, a viewer query, a query read from a file and any other call stay with the login.
+        # A query read from a file or from --input counts as a write for the limiter: its text is not seen here.
         kind=graphql; route=0
         lc=$(printf '%s' "$all" | tr '[:upper:]' '[:lower:]')
         case "$lc" in *mutation*) kind=write ;; esac
-        if [ $bad = 0 ]; then
+        case "$all" in *query=@*) kind=write ;; esac
+        [ $inp = 1 ] && kind=write
+        if [ $host = 0 ] && [ -z "$method" ] && [ $inp = 0 ]; then
           case "$all" in
             *query=@*) ;;
             *query=*) case "$lc" in *mutation*|*viewer*|*@me*) ;; *) route=1 ;; esac ;;
           esac
         fi ;;
-      *) kind=other; route=0; if [ $bad = 1 ] || [ $fld = 1 ]; then kind=write; fi ;;
+      *) kind=other; route=0; if [ $wr = 1 ]; then kind=write; fi ;;
     esac ;;
 esac
 # A write waits for its turn when POOLSHARK_WRITE_LIMITER names a program: the program runs with no argument and a write goes on
@@ -126,13 +157,15 @@ esac
 # With a limiter set, an unknown verb under a write group counts as a write (gh pr revert, gh issue develop, gh cache delete)
 # unless its name is a read by pattern (list, view, get, status, ..., or ending in -list, -view, -get); a nested group (deploy-key, autolink, field, item, and codespace ports) is judged by its third word.
 if [ "$kind" = other ] && [ -n "\${POOLSHARK_WRITE_LIMITER:-}" ]; then
-  case "\${1:-}" in pr|issue|release|repo|gist|label|secret|variable|workflow|ruleset|project|cache|run|ssh-key|gpg-key|codespace)
-    v="\${2:-}"
-    case "$v" in deploy-key|autolink|field|item) v="\${3:-}" ;; esac
-    [ "\${1:-}" = codespace ] && [ "$v" = ports ] && v="\${3:-}"
-    case "$v" in ''|-*|list|view|get|status|checks|check|diff|verify|verify-asset|watch|download|browse|clone|checkout|search|help|ls|ssh|code|forward|logs|*-list|*-view|*-get) ;; *) kind=write ;; esac
+  case "$w1" in pr|issue|release|repo|gist|label|secret|variable|workflow|ruleset|project|cache|run|ssh-key|gpg-key|codespace)
+    v="$w2"; u=$u1
+    case "$v" in deploy-key|autolink|field|item) v="$w3"; u=$u2 ;; esac
+    [ "$w1" = codespace ] && [ "$v" = ports ] && v="$w3" && u=$u2
+    # A flag the skip does not know before the verb: the verb is not found, so the call counts as a write.
+    [ "$u" = 1 ] && v=unknown-flag
+    case "$v" in ''|list|view|get|status|checks|check|diff|verify|verify-asset|watch|download|browse|clone|checkout|search|help|ls|ssh|code|forward|logs|*-list|*-view|*-get) ;; *) kind=write ;; esac
     # label clone creates labels in the current repository: a write, though clone reads under every other group.
-    [ "\${1:-}" = label ] && [ "\${2:-}" = clone ] && kind=write ;;
+    [ "$w1" = label ] && [ "$w2" = clone ] && kind=write ;;
   esac
 fi
 case "$kind" in write|merge|update-branch)
