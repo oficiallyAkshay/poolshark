@@ -11,6 +11,7 @@
  */
 import nodeFs from "node:fs";
 import crypto from "node:crypto";
+import path from "node:path";
 import { orderByBudget } from "./linear-groups.mjs";
 import { withLock } from "../engine/lock.mjs";
 import { EXIT } from "../engine/settings.mjs";
@@ -18,6 +19,8 @@ import { readFlags } from "../engine/flags.mjs";
 import { appendState, writeState } from "../engine/state-file.mjs";
 
 export const MAX_LEASE_MS = 3_600_000;
+/** A kept token is given again only with this long left, and only while its app is not known to have this few calls left. */
+const KEEP_LEAST_MS = 10 * 60_000, KEEP_LEAST_CALLS = 500;
 
 /** A refusal that carries the exit code the contract gives it (C-EXIT-3). */
 export class LendError extends Error {
@@ -83,6 +86,15 @@ function readState(fs, file) {
 	}
 }
 
+/** The kept tokens: `<group> <name>` -> { app, secret, lease, end }. */
+function readKept(fs, file) {
+	try {
+		return JSON.parse(fs.readFileSync(file, "utf8")) ?? {};
+	} catch {
+		return {};
+	}
+}
+
 function saveState(file, state, t) {
 	for (const [id, l] of Object.entries(state.leases)) if (l.end + MAX_LEASE_MS < t) delete state.leases[id];
 	// (a lease stays one more hour past its end so a late report is told "expired", not "unknown"; both exit 2)
@@ -100,11 +112,14 @@ export function parseResetAt(v) {
 }
 
 /**
- * deps: { groups (createLinearGroups), secrets, stateFile, mint?, record?, fs?, now? }; scope: { caller, repositories, permissions }.
+ * deps: { groups (createLinearGroups), secrets, stateFile, mint?, record?, works?, fs?, now? }; scope: { caller, repositories, permissions, keep }.
+ * keep: a name. The token lent under it is saved beside the state file (for this user only) and lent again to the same name, also after the
+ * caller restarts, while it has time and calls left and `works(token)` says the service still takes it. GitHub ties its "not modified"
+ * answers to the token, so a caller that restarts often would else pay for every read again. Only for a GitHub App group that reads.
  * Walks the group's apps, most budget first; an app that cannot mint is skipped. Throws when no app can lend.
  * A write group needs a name, a caller and at least one repository; the mint gets { repositories, permissions } as its third argument.
  */
-export async function lend(column, { groups, secrets, stateFile, mint = (app) => mintLinearToken(app, { secrets }), record = () => {}, fs = nodeFs, now = () => Date.now() }, { caller, repositories = [], permissions } = {}) {
+export async function lend(column, { groups, secrets, stateFile, mint = (app) => mintLinearToken(app, { secrets }), record = () => {}, fs = nodeFs, now = () => Date.now(), works = async () => true }, { caller, repositories = [], permissions, keep } = {}) {
 	const apps = groups.apps(column);
 	const name = column || groups.defaultGroup();
 	if (!apps) throw new LendError(`unknown column: ${name || "(none)"}`, EXIT.USAGE);
@@ -114,6 +129,7 @@ export async function lend(column, { groups, secrets, stateFile, mint = (app) =>
 		if (!repositories.length) throw new LendError(`the group ${name} can write: name the repositories with --repo`, EXIT.USAGE);
 		if (!caller) throw new LendError(`the group ${name} can write: name the caller with --caller`, EXIT.USAGE);
 	}
+	if (keep && (write || !/^github/i.test(name))) throw new LendError(`--keep is for a GitHub App group that only reads, not ${name}`, EXIT.USAGE);
 	const scope = write ? { repositories, ...(permissions && Object.keys(permissions).length ? { permissions } : {}) } : {};
 	const t = now();
 	const state = readState(fs, stateFile);
@@ -127,6 +143,15 @@ export async function lend(column, { groups, secrets, stateFile, mint = (app) =>
 	if (apps.length && apps.every(spentUntil)) {
 		const first = Math.min(...apps.map(spentUntil));
 		throw new LendError(`no app can lend in ${name}: every app is spent until ${new Date(first).toISOString()} (until_epoch=${Math.ceil(first / 1000)})`, EXIT.NO_LANE);
+	}
+	const keptFile = path.join(path.dirname(stateFile), "lend-kept.json");
+	const keptKey = `${name} ${keep}`;
+	if (keep) {
+		const k = readKept(fs, keptFile)[keptKey];
+		const b = k && state.budgets[k.app];
+		const low = b && Number.isFinite(b.remaining) && b.remaining < KEEP_LEAST_CALLS && Number.isFinite(b.resetAt) && b.resetAt > t;
+		if (k?.secret && apps.includes(k.app) && state.leases[k.lease] && k.end - t > KEEP_LEAST_MS && !low && (await works(k.secret).catch(() => false)))
+			return { app: k.app.toLowerCase(), secret: k.secret, lease: k.lease, lease_ends_at: new Date(k.end).toISOString() };
 	}
 	for (const app of orderByBudget(apps, state.budgets, t).filter((a) => !spentUntil(a))) {
 		let m;
@@ -142,6 +167,7 @@ export async function lend(column, { groups, secrets, stateFile, mint = (app) =>
 			const fresh = readState(fs, stateFile); // another lend may have written since
 			fresh.leases[lease] = { app, column: name, end };
 			saveState(stateFile, fresh, t);
+			if (keep) writeState(keptFile, JSON.stringify({ ...Object.fromEntries(Object.entries(readKept(fs, keptFile)).filter(([, k]) => k.end > t)), [keptKey]: { app, secret: m.token, lease, end } }));
 		});
 		if (write) record({ at: new Date(t).toISOString(), event: "lend", group: name, app: app.toLowerCase(), caller, repositories, ...(scope.permissions ? { permissions: scope.permissions } : {}), lease });
 		return { app: app.toLowerCase(), secret: m.token, lease, lease_ends_at: new Date(end).toISOString() };
@@ -166,17 +192,18 @@ export async function report(lease, { remaining, resetAt }, { stateFile, fs = no
 	});
 }
 
-/** `poolshark lend [group] [--repo a/b,c/d] [--permissions contents=write] [--caller name]` -> one JSON line. `argv` is what follows `lend`. */
+/** `poolshark lend [group] [--repo a/b,c/d] [--permissions contents=write] [--caller name] [--keep name]` -> one JSON line. `argv` is what follows `lend`. */
 export async function runLend(argv, deps) {
-	const read = readFlags(argv, { values: ["repo", "permissions", "caller"], plain: 1 });
-	const usage = "usage: poolshark lend [group] [--repo <owner/name,...>] [--permissions <name=read|write,...>] [--caller <name>]";
+	const read = readFlags(argv, { values: ["repo", "permissions", "caller", "keep"], plain: 1 });
+	const usage = "usage: poolshark lend [group] [--repo <owner/name,...>] [--permissions <name=read|write,...>] [--caller <name>] [--keep <name>]";
 	if (read.error) throw new LendError(`${read.error}\n${usage}`, EXIT.USAGE);
-	const { repo, permissions, caller } = read.flags;
+	const { repo, permissions, caller, keep } = read.flags;
 	const repositories = repo === undefined ? [] : parseRepositories(repo);
 	const perms = permissions === undefined ? undefined : parsePermissions(permissions);
 	if (!repositories || perms === null) throw new LendError(`a repository is owner/name and a permission is name=read or name=write\n${usage}`, EXIT.USAGE);
 	if (caller !== undefined && !CALLER.test(caller)) throw new LendError(`a caller is a short name\n${usage}`, EXIT.USAGE);
-	return JSON.stringify(await lend(read.positionals[0], deps, { caller, repositories, permissions: perms }));
+	if (keep !== undefined && !CALLER.test(keep)) throw new LendError(`a name to keep is a short name\n${usage}`, EXIT.USAGE);
+	return JSON.stringify(await lend(read.positionals[0], deps, { caller, repositories, permissions: perms, keep }));
 }
 
 /** `poolshark report <lease> --remaining <n> --reset-at <time>` -> one JSON line. `argv` is what follows `report`. */

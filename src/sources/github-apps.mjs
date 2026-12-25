@@ -78,6 +78,12 @@ export async function mintGithubAppToken(app, { secrets, fetch: f = globalThis.f
 	return { token: j.token, expiresInMs: Number.isFinite(end) ? Math.max(0, end - now()) : 3_600_000 };
 }
 
+/** Whether GitHub still takes a lent token. The question costs no call of its hour. */
+export async function takesToken(token, { fetch: f = globalThis.fetch, api = GITHUB_API } = {}) {
+	const res = await f(`${api}/rate_limit`, { headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "poolshark" }, signal: AbortSignal.timeout(10_000) });
+	return res.ok;
+}
+
 /** The budget of a GitHub reply, from its x-ratelimit headers (a Headers object or a plain object), or null when they are absent. */
 export function githubBudget(headers) {
 	const get = (k) => (typeof headers?.get === "function" ? headers.get(k) : (headers?.[k] ?? headers?.[k.toLowerCase()]));
