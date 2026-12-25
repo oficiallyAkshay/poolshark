@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { appJwt, appRows, canWrite, githubBudget, hasAdmin, mintGithubAppToken, pemOf } from "../../src/sources/github-apps.mjs";
+import { appJwt, appRows, canWrite, githubBudget, hasAdmin, mintGithubAppToken, pemOf, takesToken } from "../../src/sources/github-apps.mjs";
 import { lend, report } from "../../src/sources/lend.mjs";
 import { createLinearGroups } from "../../src/sources/linear-groups.mjs";
 import { createEnvSecrets } from "../../src/secret-adapters/env.mjs";
@@ -147,4 +147,12 @@ test("canWrite and hasAdmin read a permission set", () => {
 	assert.equal(hasAdmin({ issues: "write" }), false);
 	assert.equal(hasAdmin({ administration: "admin" }), true);
 	assert.equal(canWrite(undefined), false);
+});
+
+test("takesToken asks for the rate limit, which costs no call, and says whether GitHub took the token", async () => {
+	const seen = [];
+	const f = (status) => async (url, o) => (seen.push([url, o.headers.authorization]), { ok: status < 400, status });
+	assert.equal(await takesToken("t1", { fetch: f(200) }), true);
+	assert.equal(await takesToken("t1", { fetch: f(401) }), false);
+	assert.deepEqual(seen[0], ["https://api.github.com/rate_limit", "Bearer t1"]);
 });
