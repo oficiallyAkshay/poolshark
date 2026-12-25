@@ -237,6 +237,15 @@ test("lend on a group whose name starts with github mints a GitHub App installat
 	assert.deepEqual(asked, ["POST https://api.github.com/app/installations/77/access_tokens"]);
 	const rep = fakeProc(["report", lease.lease, "--remaining", "4000", "--reset-at", "2030-01-01T00:00:00Z"], env);
 	assert.equal(await run(rep, { env, fetch }), 0, rep.err);
+	// --keep: two runs of the command give one token; the second only asks whether GitHub still takes it.
+	const kept = [];
+	for (let i = 0; i < 2; i++) {
+		const p = fakeProc(["lend", "github-reads", "--keep", "engine"], env);
+		assert.equal(await run(p, { env, fetch }), 0, p.err);
+		kept.push(JSON.parse(p.out));
+	}
+	assert.deepEqual(kept[1], kept[0]);
+	assert.deepEqual(asked.slice(1), ["POST https://api.github.com/app/installations/77/access_tokens", "GET https://api.github.com/rate_limit"]);
 });
 
 test("a write group is lent by name for named repositories: GitHub is asked for those repositories and permissions, the record holds no token, a lend with no name never returns it, and doctor shows each app's permissions", async () => {
