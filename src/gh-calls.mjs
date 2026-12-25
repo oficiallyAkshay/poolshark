@@ -80,3 +80,20 @@ export function summaryText(s, windowText) {
 		...(s.complete ? [] : [`this window is incomplete: the log starts after ${s.since}`]),
 	].join("\n");
 }
+
+/**
+ * `poolshark gh check <owner/name> <number>`: reads one pull request through the installed wrapper, then reads the call log for the
+ * line that call wrote. ok only when that call was a pull request read answered by a lent app token (`app:<pool name>`).
+ * `run(file, args, { env, encoding })` is spawnSync's shape. Prints no token, title or body: only the kind, the token name and the why.
+ */
+export function checkLentRead({ wrapper, repo, pr, logDir, env, now, run }) {
+	const start = Math.floor(now() / 1000);
+	const r = run(wrapper, ["pr", "view", String(pr), "--repo", repo, "--json", "number"], { env: { ...env, GH_POOL: "", GH_PROMPT_DISABLED: "1" }, encoding: "utf8", timeout: 60_000 });
+	const fail = (reason) => ({ ok: false, reason, text: `not lent: ${reason}` });
+	if (r.error || r.status !== 0) return fail(`the read ended with exit ${r.status ?? "none"}${r.error ? " (the wrapper did not run)" : ""}`);
+	const mine = readCalls(logDir).filter((c) => c.at >= start - 1 && c.kind === "pr-read");
+	const c = mine[mine.length - 1];
+	if (!c) return fail("the wrapper wrote no pull request read line; it is not first on PATH, or the log folder is not this state folder");
+	if (!c.token.startsWith("app:")) return { ok: false, token: c.token, why: c.why, reason: c.why || c.token, text: `not lent: the read used ${c.token}${c.why ? ` (${c.why})` : ""}` };
+	return { ok: true, kind: c.kind, token: c.token, text: `ok: pull request read with a lent token (${c.token})` };
+}
