@@ -67,11 +67,23 @@ function ownWords(prompt) {
 }
 
 /**
+ * True when the `git push` at `index` starts a command, not a sentence about one: it opens its line (after a prompt or
+ * list mark), follows a backtick, a shell separator, a colon or "then"/"run", and no "not", "never" or "don't" comes first on its line.
+ */
+function isCommandPosition(text, index) {
+	const before = text.slice(text.lastIndexOf("\n", index - 1) + 1, index);
+	if (/\b(?:not|never|no|don'?t|cannot|can'?t|won'?t|without)\b/i.test(before.split(/[.;:!?]\s/).pop())) return false;
+	return /^\s*(?:[$#>]\s*|[-*+]\s+|\d+[.)]\s+)*$/.test(before) || /(?:`|(?:;|&&|\|\||\||\()\s*|:\s|\b(?:then|run|runs|running|and|finally)\s)$/i.test(before);
+}
+
+/**
  * A --repo job may push only to its own branch: a brief with a `git push` command to anywhere else is refused before it
  * runs. Only commands are read, never prose or quoted text; the push guard still stops any other push during the job.
  */
 export function otherBranchPushRefusal(prompt, branch) {
-	for (const m of ownWords(prompt).matchAll(/\bgit\s+push\b([^\n`;&|]*)/g)) {
+	const text = ownWords(prompt);
+	for (const m of text.matchAll(/\bgit\s+push\b([^\n`;&|]*)/g)) {
+		if (!isCommandPosition(text, m.index)) continue;
 		// A shell redirection (`2>`, `>>`, `<`, with or without a space before the file) is no branch.
 		const args = m[1].replace(/(?:(?<=\s)\d+)?(?:>>?|<)\s*\S*/g, " ").split(/\s+/).filter((t) => t && !t.startsWith("-"));
 		for (const spec of args.slice(1)) {

@@ -73,6 +73,15 @@ test("a repository job carries its repository and branch; a brief that pushes el
 	assert.equal(otherBranchPushRefusal("git push -u origin HEAD", "b"), null);
 });
 
+test("a sentence that mentions git push is no command; a real command still is", () => {
+	for (const prose of ["Do not run git push origin main in this job.", "Never git push to main.", "The git push origin main step is done by the engine.", "A git push to main is not allowed here."]) {
+		assert.equal(otherBranchPushRefusal(prose, "feature/x"), null, prose);
+	}
+	for (const cmd of ["git push origin main", "$ git push origin main", "- git push origin main", "1. git push origin HEAD:main", "run `git push origin main`", "build && git push origin main", "then git push origin main"]) {
+		assert.match(String(otherBranchPushRefusal(cmd, "feature/x")), /push to branch main/, cmd);
+	}
+});
+
 test("a redirection after a push is not a branch name", () => {
 	for (const tail of ["2>&1 | tail -3", "2>/dev/null", "> out.txt", ">out.txt", ">> out.txt", "&> out.txt", "< in.txt", "2> err.txt"]) {
 		assert.equal(otherBranchPushRefusal(`git push origin HEAD:feature/x ${tail}`, "feature/x"), null, tail);
