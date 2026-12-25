@@ -5,9 +5,7 @@
     "clonometer.clones_total": "2026-12-09",
     "clonometer.unique_cloners": "2026-12-09",
     "github.clones": "2026-12-10",
-    "package.downloads": "2026-12-24"
-  },
-  "pending": {
-    "github.releases": "2026-12-23"
+    "package.downloads": "2026-12-24",
+    "github.releases": "2026-12-25"
   }
 }
