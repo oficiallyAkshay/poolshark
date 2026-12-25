@@ -47,7 +47,7 @@ import { answerRequest, listRequests } from "./resets/requests.mjs";
 import { chainSecrets, createEnvSecrets, createKeychainSecrets, createOnePasswordSecrets } from "./secret-adapters/index.mjs";
 import { ONE_PASSWORD, onePasswordFault } from "./secret-adapters/onepassword.mjs";
 import { LendError, appendLendRecord, mintLinearToken, runLend, runReport } from "./sources/lend.mjs";
-import { appRows, mintGithubAppToken } from "./sources/github-apps.mjs";
+import { appRows, mintGithubAppToken, takesToken } from "./sources/github-apps.mjs";
 import { createLinearGroups } from "./sources/linear-groups.mjs";
 import { parseDuration } from "./engine/args.mjs";
 import { checkLentRead, readCalls as readGhCalls, summarize as summarizeGhCalls, summaryText as ghCallsText } from "./gh-calls.mjs";
@@ -91,7 +91,7 @@ export const HELP = [
 	"           no answer is a no)",
 	"       poolshark lend <group> [--repo <owner/name,...>]",
 	"           [--permissions <name=read|write,...>]",
-	"           [--caller <name>]",
+	"           [--caller <name>] [--keep <name>]",
 	"           (a group marked write is lent only by name, for named repositories)",
 	"       poolshark report <lease> --remaining <n> --reset-at <time>",
 	"       poolshark gh install [--bin <path of gh>] [--group <name>]",
@@ -464,7 +464,7 @@ export async function run(proc = process, deps = {}) {
 			const groups = createLinearGroups({ file: groupsSource?.file ?? path.join(stateDir, "linear-pools.json") });
 			// A group whose name starts with "github" holds GitHub Apps (sources/github-apps.mjs); any other group holds Linear apps.
 			const githubGroup = /^github/i.test(positionals[0] ?? groups.defaultGroup() ?? "");
-			const lendDeps = { groups, secrets, stateFile: path.join(stateDir, "lend-state.json"), now, record: (r) => appendLendRecord(path.join(stateDir, "lend-log.jsonl"), r), mint: (app, _s, scope = {}) => (githubGroup ? mintGithubAppToken(app, { secrets, fetch: fetchFn, now, ...scope }) : mintLinearToken(app, { secrets, fetch: fetchFn })) };
+			const lendDeps = { groups, secrets, works: (token) => takesToken(token, { fetch: fetchFn }), stateFile: path.join(stateDir, "lend-state.json"), now, record: (r) => appendLendRecord(path.join(stateDir, "lend-log.jsonl"), r), mint: (app, _s, scope = {}) => (githubGroup ? mintGithubAppToken(app, { secrets, fetch: fetchFn, now, ...scope }) : mintLinearToken(app, { secrets, fetch: fetchFn })) };
 			if (command === "lend") await out(`${await runLend(rest, lendDeps)}\n`);
 			else await runReport(rest, lendDeps);
 			return (proc.exitCode = EXIT.OK);

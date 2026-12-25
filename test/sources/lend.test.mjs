@@ -264,3 +264,58 @@ test("one spent app is passed over; after the reset time the next lend uses it a
 		clock.t += 600_001;
 		assert.equal((await lend("pages", deps)).app, "pageapp1", "the first app has room again");
 	}));
+
+/** A rig with a GitHub App group that reads, one that writes, and the default Linear group. */
+function keepRig(fn) {
+	const groups = createLinearGroups({ file: "", fallback: { groups: { "github-reads": ["READ1", "READ2"], pages: ["PAGEAPP1"] }, default: "pages" } });
+	return rig(async ({ deps, clock, dir }) => {
+		let n = 0;
+		const asked = [];
+		const d = { ...deps, groups, mint: async (app) => ({ token: `tok-${app}-${++n}`, expiresInMs: 3_600_000 }), works: async (t) => (asked.push(t), true) };
+		await fn({ deps: d, clock, asked, minted: () => n, kept: path.join(dir, "state", "lend-kept.json") });
+	});
+}
+const MIN = 60_000;
+
+test("a program that lends again with the same --keep name gets the token it had; another name or none gets its own", () =>
+	keepRig(async ({ deps, clock, asked, minted, kept }) => {
+		const lendNow = async (...argv) => JSON.parse(await runLend(["github-reads", ...argv], deps));
+		const first = await lendNow("--keep", "engine");
+		clock.t += 20 * MIN;
+		assert.deepEqual(await lendNow("--keep", "engine"), first, "the same token, lease and end");
+		assert.deepEqual(asked, [first.secret], "GitHub was asked whether it still takes it");
+		assert.notEqual((await lendNow("--keep", "other")).secret, first.secret);
+		assert.notEqual((await lendNow()).secret, first.secret);
+		assert.equal(minted(), 3);
+		assert.equal(fs.statSync(kept).mode & 0o777, 0o600, "for this user only");
+		assert.ok(!fs.readFileSync(deps.stateFile, "utf8").includes(first.secret), "the lease file holds no token");
+		await report(first.lease, { remaining: 4000, resetAt: clock.t + 30 * MIN }, deps);
+		assert.deepEqual(await lendNow("--keep", "engine"), first, "a report of plenty left changes nothing");
+	}));
+
+test("a kept token near its end, refused by GitHub, or of an app low on calls is replaced by a new one", () =>
+	keepRig(async ({ deps, clock }) => {
+		const again = (more = {}) => lend("github-reads", { ...deps, ...more }, { keep: "engine" });
+		const a = await again();
+		clock.t += 51 * MIN;
+		const b = await again();
+		assert.notEqual(b.secret, a.secret, "nine minutes left");
+		const c = await again({ works: async () => false });
+		assert.notEqual(c.secret, b.secret, "GitHub refuses it");
+		const d = await again({ works: async () => { throw new Error("no answer"); } });
+		assert.notEqual(d.secret, c.secret, "GitHub cannot be asked");
+		assert.equal((await again()).secret, d.secret);
+		await report(d.lease, { remaining: 499, resetAt: clock.t + 30 * MIN }, deps);
+		const e = await again();
+		assert.notEqual(e.secret, d.secret, "its app is low");
+		assert.notEqual(e.app, d.app);
+	}));
+
+test("--keep is refused for a Linear group, a write group and a bad name", () =>
+	keepRig(async ({ deps }) => {
+		const usage = (e) => e instanceof LendError && e.exitCode === 2;
+		await assert.rejects(runLend(["pages", "--keep", "engine"], deps), usage);
+		await assert.rejects(runLend(["github-reads", "--keep", "two words"], deps), usage);
+		const groups = { ...deps.groups, apps: () => ["READ1"], isWrite: () => true, defaultGroup: () => "pages" };
+		await assert.rejects(runLend(["github-reads", "--repo", "a/b", "--caller", "engine", "--keep", "engine"], { ...deps, groups }), usage);
+	}));

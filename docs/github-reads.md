@@ -22,6 +22,10 @@ The wrapper writes one line for each call it handles to `~/.poolshark/gh-calls` 
 
 Set `POOLSHARK_WRITE_LIMITER` to a program and each write through the wrapper (a mutation, `gh pr merge`, `gh pr update-branch`, any create, edit, comment or close) first runs that program and goes on only when it exits 0, so a limiter can give each write its turn. A write that would go round it (a token or host of the caller's own, or `GH_POOL=off`) is refused with exit 3, and so is a write when the program cannot run or exits with an error. Reads take no turn. A verb is a read when it is `list`, `view`, `get`, `status`, `checks`, `check`, `diff`, `verify`, `verify-asset`, `watch`, `download`, `browse`, `clone`, `checkout`, `search`, `help`, `ls`, `ssh`, `code`, `forward` or `logs`, or ends in `-list`, `-view` or `-get` (for `deploy-key`, `autolink` and `codespace ports` the third word decides; `codespace ports forward` and a bare `codespace ports` are reads, `codespace ports visibility` is a write); any other verb under a write group (this includes `ssh-key`, `gpg-key` and `codespace`) counts as a write, and so does `label clone`. The container image carries gh and installs the wrapper when the service starts.
 
+## Keep a token over restarts
+
+GitHub ties its "not modified" answers, which cost nothing, to the token that asks. A program that lends a new token at each start pays for every read again. `poolshark lend github-reads --keep engine` gives the token last lent under the name `engine` again while it has more than 10 minutes and 500 calls left and GitHub still takes it, else a new one. The token is saved in `lend-kept.json` in the state folder, readable by your user only, and it ends by itself within the hour. A write group and a Linear group refuse `--keep`.
+
 ## When every app has used its limit
 
 `poolshark lend github-reads` gives nothing while every app of the group is reported spent, and exits 3 with the time the first has room again. The wrapper saves "nothing to lend" until that time, so reads go straight to the login with no Pool Shark process. Reads at the same moment make one lend.
