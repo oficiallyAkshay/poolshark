@@ -36,11 +36,6 @@ const mergeStep = (merge) =>
 		? `MERGE_CALLER=${q(merge.caller)}
 MERGE_GROUP=${q(merge.group)}
 if [ "\${1:-}" = pr ] && [ "\${2:-}" = merge ] && [ "\${POOLSHARK_CALLER:-}" = "$MERGE_CALLER" ]; then
-  repo="\${GH_REPO:-}"; take=0
-  for a in "$@"; do
-    if [ $take = 1 ]; then repo="$a"; take=0; continue; fi
-    case "$a" in -R|--repo) take=1 ;; --repo=*) repo="\${a#--repo=}" ;; -R?*) repo="\${a#-R}" ;; esac
-  done
   [ -n "$repo" ] || repo=$("$REAL" repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null) || repo=""
   out=""
   [ -n "$repo" ] && out=$(pool lend "$MERGE_GROUP" --repo "$repo" --permissions contents=write,pull_requests=write --caller "$MERGE_CALLER" 2>/dev/null) || out=""
@@ -72,14 +67,18 @@ lg() {
 }
 # The words of the call: w1 w2 w3 are its first three words that are not flags, found after the global and group flags that take a
 # value (-R/--repo, -c/--codespace, in both spellings). u1 and u2 say that a flag this skip does not know came before w2 or before w3 (-h and --help excepted).
-w1=""; w2=""; w3=""; u1=0; u2=0; skip=0; n=0
+# It also records the repository (-R/--repo, else GH_REPO) in repo, for the merge step and ub.
+w1=""; w2=""; w3=""; u1=0; u2=0; skip=0; n=0; repo="\${GH_REPO:-}"; rflag=0
 for a in "$@"; do
-  if [ $skip = 1 ]; then skip=0; continue; fi
+  if [ $skip = 1 ]; then [ $rflag = 1 ] && repo="$a"; rflag=0; skip=0; continue; fi
   case "$a" in
-    -R|--repo|-c|--codespace) skip=1 ;;
-    --repo=*|--codespace=*|-R?*|-c?*|-h|--help) ;;
+    -R|--repo) skip=1; rflag=1 ;;
+    -c|--codespace) skip=1 ;;
+    --repo=*) repo="\${a#--repo=}" ;;
+    -R?*) repo="\${a#-R}" ;;
+    --codespace=*|-c?*|-h|--help) ;;
     -*) [ $n -lt 1 ] && u1=1; [ $n -lt 2 ] && u2=1 ;;
-    *) n=$((n+1)); case $n in 1) w1="$a" ;; 2) w2="$a" ;; *) w3="$a"; break ;; esac ;;
+    *) n=$((n+1)); case $n in 1) w1="$a" ;; 2) w2="$a" ;; 3) w3="$a" ;; esac ;;
   esac
 done
 # The kind of the call: rest, graphql, pr-read, update-branch, merge, write or other; route=1 sends it to the lent token.
@@ -198,12 +197,11 @@ esac
 # gh pr update-branch with no --rebase: the REST call of the same action, with the login (the GraphQL write spends the
 # login's GraphQL budget); anything it cannot read, or a refusal, goes to gh.
 ub() {
-  shift 2; repo=""; num=""
+  shift 2; num=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      -R|--repo) [ $# -ge 2 ] || return 1; repo="$2"; shift ;;
-      --repo=*) repo="\${1#--repo=}" ;;
-      -R?*) repo="\${1#-R}" ;;
+      -R|--repo) [ $# -ge 2 ] || return 1; shift ;;
+      --repo=*|-R?*) ;;
       -*) return 1 ;;
       *) [ -z "$num" ] || return 1; num="$1" ;;
     esac

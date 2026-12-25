@@ -360,8 +360,6 @@ export async function runJob(job, d) {
 	return finish({ attempts, exitCode: EXIT.NO_LANE, reason: why || "no lane available", reasonCode: serviceCode ?? "accounts-full" });
 }
 
-/** The lanes that spend a credit key; each of their steps is published while it runs. */
-
 /** The lanes whose answer was paid for by a key: a reply the caller cannot use there was billed, never refused. */
 const BILLED_LANES = Object.freeze([...EVENT_LANES, "openai"]);
 
