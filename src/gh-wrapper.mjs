@@ -203,24 +203,53 @@ ub() {
 if [ "$kind" = update-branch ] && ub "$@"; then lg update-branch login ""; echo "✓ Pull request $num branch update scheduled" >&2; exit 0; fi
 ${mergeStep(merge)}[ $route = 1 ] || { lg "$kind" login ""; exec "$REAL" "$@"; }
 
-now=$(date +%s); exp=0; lease=""; tok=""
-[ -r "$CACHE" ] && IFS=' ' read -r exp lease tok < "$CACHE"
-# The cache keeps the lent app's pool name after the lease, for the call log.
-app=unknown; case "$lease" in *~*) app="\${lease#*~}"; lease="\${lease%%~*}" ;; esac
-case "$exp" in ''|*[!0-9]*) exp=0 ;; esac
+now=$(date +%s); exp=0; lease=""; tok=""; app=unknown
+# The cache holds the expiry, the lease and the token; "none" is the saved answer "nothing to lend" until the expiry. It keeps the lent
+# app's pool name after the lease, for the call log.
+rc_cache() {
+  exp=0; lease=""; tok=""; app=unknown
+  [ -r "$CACHE" ] && IFS=' ' read -r exp lease tok < "$CACHE"
+  case "$lease" in *~*) app="\${lease#*~}"; lease="\${lease%%~*}" ;; esac
+  case "$exp" in ''|*[!0-9]*) exp=0 ;; esac
+}
+rc_cache
 if [ "$exp" -le "$now" ]; then
-  out=$(pool lend ${q(group)} 2>/dev/null) || out=""
-  tok=$(printf '%s' "$out" | sed -n 's/.*"secret":"\\([^"]*\\)".*/\\1/p')
-  lease=$(printf '%s' "$out" | sed -n 's/.*"lease":"\\([^"]*\\)".*/\\1/p')
-  app=$(printf '%s' "$out" | sed -n 's/.*"app":"\\([^"]*\\)".*/\\1/p' | tr -cd 'a-z0-9._-'); [ -n "$app" ] || app=unknown
-  umask 077
-  if [ -n "$tok" ] && [ -n "$lease" ]; then
-    printf '%s %s~%s %s\\n' "$((now + 3000))" "$lease" "$app" "$tok" > "$CACHE.$$" && mv -f "$CACHE.$$" "$CACHE"
-    # Tell the pool this App's budget, the REST one or the GraphQL one, whichever has less room, so the next lend takes the App with the most room.
-    ( b=$(GH_TOKEN="$tok" "$REAL" api rate_limit --jq '.resources|"\\(.core.remaining) \\(.core.reset) \\(.graphql.remaining) \\(.graphql.reset)"' 2>/dev/null) && set -- $b && { [ "$3" -lt "$1" ] 2>/dev/null && set -- "$3" "$4"; pool report "$lease" --remaining "$1" --reset-at "$2"; } ) >/dev/null 2>&1 &
-  else
-    tok=""; printf '%s none none\\n' "$((now + 60))" > "$CACHE.$$" && mv -f "$CACHE.$$" "$CACHE"
+  # Reads at the same moment make one lend: one holds the lock and lends, the others wait for its answer in the cache. A lock older than a
+  # minute is a dead one. A read that waited ten seconds and found no answer goes to the login.
+  LOCK="$CACHE.lock"; got=0; n=0
+  while :; do
+    if mkdir "$LOCK" 2>/dev/null; then got=1; break; fi
+    [ -n "$(find "$LOCK" -maxdepth 0 -mmin +1 2>/dev/null)" ] && rmdir "$LOCK" 2>/dev/null
+    n=$((n + 1)); [ $n -gt 100 ] && break
+    sleep 0.1
+    rc_cache; [ "$exp" -gt "$(date +%s)" ] && break
+  done
+  if [ $got = 1 ]; then
+    rc_cache
+    if [ "$exp" -le "$(date +%s)" ]; then
+      out=$(pool lend ${q(group)} 2>&1) || true
+      tok=$(printf '%s' "$out" | sed -n 's/.*"secret":"\\([^"]*\\)".*/\\1/p')
+      lease=$(printf '%s' "$out" | sed -n 's/.*"lease":"\\([^"]*\\)".*/\\1/p')
+      app=$(printf '%s' "$out" | sed -n 's/.*"app":"\\([^"]*\\)".*/\\1/p' | tr -cd 'a-z0-9._-'); [ -n "$app" ] || app=unknown
+      umask 077
+      if [ -n "$tok" ] && [ -n "$lease" ]; then
+        printf '%s %s~%s %s\\n' "$((now + 3000))" "$lease" "$app" "$tok" > "$CACHE.$$" && mv -f "$CACHE.$$" "$CACHE"
+        # Tell the pool this App's budget, the REST one or the GraphQL one, whichever has less room, so the next lend takes the App with the most room.
+        ( b=$(GH_TOKEN="$tok" "$REAL" api rate_limit --jq '.resources|"\\(.core.remaining) \\(.core.reset) \\(.graphql.remaining) \\(.graphql.reset)"' 2>/dev/null) && set -- $b && { [ "$3" -lt "$1" ] 2>/dev/null && set -- "$3" "$4"; pool report "$lease" --remaining "$1" --reset-at "$2"; } ) >/dev/null 2>&1 &
+      else
+        # Nothing to lend: every app of the group is spent, and lend names the time the first has room again (until_epoch=<seconds>).
+        # Save "none" until then, else for one minute; reads in that time go to the login with no Pool Shark process.
+        tok=""; until=$(printf '%s' "$out" | sed -n 's/.*until_epoch=\\([0-9]*\\).*/\\1/p' | head -n 1)
+        case "$until" in ''|*[!0-9]*) until=$((now + 60)) ;; esac
+        [ "$until" -gt "$((now + 3600))" ] && until=$((now + 3600))
+        [ "$until" -le "$now" ] && until=$((now + 60))
+        printf '%s none none\\n' "$until" > "$CACHE.$$" && mv -f "$CACHE.$$" "$CACHE"
+      fi
+    fi
+    rmdir "$LOCK" 2>/dev/null
   fi
+  rc_cache
+  [ "$exp" -gt "$(date +%s)" ] || tok=""
 fi
 if [ -z "$tok" ] || [ "$tok" = none ]; then lg "$kind" login nolend; exec "$REAL" "$@"; fi
 

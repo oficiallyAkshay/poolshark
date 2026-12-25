@@ -236,3 +236,31 @@ test("a failed mint of a write lend records nothing", () =>
 		await assert.rejects(lend("github-merges", { ...deps, mint }, { caller: "engine", repositories: ["owner/scratch"] }), (e) => e.exitCode === 3);
 		assert.equal(records.length, 0);
 	}));
+
+test("with every app of the group spent, lend gives no token and names the time the first has room again", () =>
+	rig(async ({ deps, clock, minted }) => {
+		const a = await lend("pages", deps);
+		await report(a.lease, { remaining: 0, resetAt: clock.t + 3_000_000 }, deps);
+		const b = await lend("pages", deps);
+		await report(b.lease, { remaining: 0, resetAt: clock.t + 1_800_000 }, deps);
+		minted.length = 0;
+		await assert.rejects(lend("pages", deps), (e) => {
+			assert.ok(e instanceof LendError);
+			assert.equal(e.exitCode, 3);
+			assert.ok(e.message.includes(`until ${new Date(clock.t + 1_800_000).toISOString()} (until_epoch=${(clock.t + 1_800_000) / 1000})`), e.message);
+			return true;
+		});
+		assert.deepEqual(minted, [], "no token is minted for a spent app");
+	}));
+
+test("one spent app is passed over; after the reset time the next lend uses it again", () =>
+	rig(async ({ deps, clock }) => {
+		const a = await lend("pages", deps);
+		await report(a.lease, { remaining: 0, resetAt: clock.t + 600_000 }, deps);
+		assert.equal((await lend("pages", deps)).app, "pageapp2");
+		const b = await lend("pages", deps);
+		await report(b.lease, { remaining: 0, resetAt: clock.t + 900_000 }, deps);
+		await assert.rejects(lend("pages", deps), LendError);
+		clock.t += 600_001;
+		assert.equal((await lend("pages", deps)).app, "pageapp1", "the first app has room again");
+	}));
