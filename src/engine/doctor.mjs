@@ -19,7 +19,7 @@ const REQUEST_TIMEOUT_MS = 10_000;
 
 /** The job service this machine sends jobs to, or serves itself: `{ url, tokenField }`, or null. */
 export function doctorTarget(config) {
-	if (config.remote) return { url: config.remote.url.replace(/\/+$/, ""), tokenField: config.remote.tokenField };
+	if (config.remote) return { url: config.remote.url, tokenField: config.remote.tokenField };
 	if (config.service) {
 		const host = config.service.host === "0.0.0.0" || config.service.host === "::" ? "127.0.0.1" : config.service.host;
 		return { url: `http://${host.includes(":") ? `[${host}]` : host}:${config.service.port}`, tokenField: config.service.tokenField };

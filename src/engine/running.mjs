@@ -113,7 +113,7 @@ export function createPublisher(d) {
 		if (!remote) return;
 		if (token === undefined) token = (await d.keyWalk?.named?.(remote.tokenField)) ?? null;
 		if (!token) return;
-		await d.fetch(`${remote.url.replace(/\/+$/, "")}/credit-running`, {
+		await d.fetch(`${remote.url}/credit-running`, {
 			method: "POST",
 			headers: { authorization: `Bearer ${token}`, "x-protocol-version": "1", "content-type": "application/json" },
 			body: JSON.stringify(body),
