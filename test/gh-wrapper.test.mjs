@@ -15,10 +15,10 @@ import { findGh, install, isWrapper, loginProfile, realOf, remove, repair, wrapp
 const FAKE_GH = `#!/bin/sh
 # stands in for the real gh
 printf '%s|%s\\n' "\${GH_TOKEN:-login}" "$*" >> "$CALLS"
-case "$*" in "api rate_limit --jq"*) echo "4999 1900000000 \${GQL_LEFT:-100} 1900000500"; exit 0 ;; esac
+case "$*" in "api rate_limit --jq"*) echo "\${REST_LEFT:-4999} 1900000000 \${GQL_LEFT:-100} 1900000500"; exit 0 ;; esac
 if [ -n "\${FAIL_PUT:-}" ] && [ -z "\${GH_TOKEN:-}" ]; then case "$*" in "api -X PUT"*) echo "gh: boom (HTTP 422)" >&2; exit 1 ;; esac; fi
 if [ -n "\${GH_TOKEN:-}" ] && [ -n "\${EXIT_RC:-}" ]; then echo "checks table"; echo "\${EXIT_ERR:-}" >&2; exit "$EXIT_RC"; fi
-if [ -n "\${GH_TOKEN:-}" ] && [ -n "\${REFUSE:-}" ]; then echo "half an answer"; echo "$REFUSE" >&2; exit 1; fi
+if [ -n "\${GH_TOKEN:-}" ] && [ -n "\${REFUSE:-}" ]; then echo "\${REFUSE_OUT:-half an answer}"; echo "$REFUSE" >&2; exit 1; fi
 echo "answer for \${GH_TOKEN:-login}"
 `;
 const FAKE_POOL = `#!/bin/sh
@@ -493,6 +493,26 @@ test("wrapper: a rate-limit answer is told to the pool with report, the token is
 	assert.equal(zero.length, 1);
 	assert.match(zero[0], /^--config .* report lease-1 --remaining 0 --reset-at \d{10}$/);
 	assert.equal(fs.existsSync(b.cache), false, "the next read asks the pool for another App");
+});
+
+test("wrapper: a rate-limit refusal rests the App until its reset only when its budget is used up, else for one minute", () => {
+	const until = (env) => {
+		const b = box();
+		install(b.opts);
+		b.call(["run", "list"], { REFUSE: "gh: You have exceeded a secondary rate limit (HTTP 403)", ...env });
+		return Number(/--remaining 0 --reset-at (\d+)$/.exec(b.lines(b.poolCalls).find((l) => /--remaining 0/.test(l)))[1]);
+	};
+	const start = Math.floor(Date.now() / 1000), left = until({}) - start;
+	assert.ok(left >= 59 && left <= 90, `an App with calls left rests about a minute, not ${left} s`);
+	assert.equal(until({ REST_LEFT: "0" }), 1900000000);
+	assert.equal(until({ GQL_LEFT: "0" }), 1900000500);
+});
+
+test("wrapper: an answer that only holds the words is no rate limit", () => {
+	const b = box();
+	install(b.opts);
+	b.call(["api", "repos/o/r"], { REFUSE: "gh: Not Found (HTTP 404)", REFUSE_OUT: "a page about a rate limit" });
+	assert.ok(!b.lines(b.poolCalls).some((l) => /--remaining 0/.test(l)));
 });
 
 test("wrapper: when the pool lends nothing the read runs with the login, and the pool is not asked again for a minute", () => {
