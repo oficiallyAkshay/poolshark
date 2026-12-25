@@ -141,7 +141,7 @@ async function gatherCodexPlan(job, d) {
 	if (remote && !remoteBlock) {
 		const urls = config.remote.urls ?? [config.remote.url];
 		const healths = await Promise.all(urls.map((u) => serviceHealth(u, d.fetch, d.signal)));
-		remoteUrls = urls.filter((u, i) => healths[i].reachable && !healths[i].draining && healths[i].providers?.includes("codex")).map((u) => u.replace(/\/+$/, ""));
+		remoteUrls = urls.filter((u, i) => healths[i].reachable && !healths[i].draining && healths[i].providers?.includes("codex"));
 		if (remoteUrls.length === 0) {
 			const up = healths.filter((h) => h.reachable);
 			if (up.length > 0 && up.every((h) => h.draining)) {
@@ -361,10 +361,9 @@ export async function runJob(job, d) {
 }
 
 /** The lanes that spend a credit key; each of their steps is published while it runs. */
-const KEY_LANES = EVENT_LANES;
 
 /** The lanes whose answer was paid for by a key: a reply the caller cannot use there was billed, never refused. */
-const BILLED_LANES = Object.freeze([...KEY_LANES, "openai"]);
+const BILLED_LANES = Object.freeze([...EVENT_LANES, "openai"]);
 
 /** How long a key step may run: its lane's own deadline. */
 function stepDeadlineMs(lane, job, config) {
@@ -378,7 +377,7 @@ function stepDeadlineMs(lane, job, config) {
  * starts on; any other lane as it is.
  */
 async function publishedLane(lane, step, { d, running, job, config }) {
-	if (!lane || !KEY_LANES.includes(step.lane)) return lane;
+	if (!lane || !EVENT_LANES.includes(step.lane)) return lane;
 	const turned = { ...step, turn: await d.keyWalk.nextTurn?.() };
 	const key = spreadKeys(turned.keys.map((id) => ({ id })), turned.turn, d.config.keyExpiry)[0]?.id ?? null;
 	return async (args) => {
