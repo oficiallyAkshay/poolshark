@@ -118,7 +118,17 @@ export async function lend(column, { groups, secrets, stateFile, mint = (app) =>
 	const t = now();
 	const state = readState(fs, stateFile);
 	const why = [];
-	for (const app of orderByBudget(apps, state.budgets, t)) {
+	// An app known to be spent (0 left until a reset time still ahead) is not lent. When every app is, nothing is lent and the error names
+	// the time the first has room again.
+	const spentUntil = (a) => {
+		const b = state.budgets[a];
+		return b && Number.isFinite(b.remaining) && b.remaining <= 0 && Number.isFinite(b.resetAt) && b.resetAt > t ? b.resetAt : 0;
+	};
+	if (apps.length && apps.every(spentUntil)) {
+		const first = Math.min(...apps.map(spentUntil));
+		throw new LendError(`no app can lend in ${name}: every app is spent until ${new Date(first).toISOString()} (until_epoch=${Math.ceil(first / 1000)})`, EXIT.NO_LANE);
+	}
+	for (const app of orderByBudget(apps, state.budgets, t).filter((a) => !spentUntil(a))) {
 		let m;
 		try {
 			m = await mint(app, secrets, scope);
