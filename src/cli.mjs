@@ -284,7 +284,7 @@ const OWN_ARGS = {
 	"resets requests": { bools: ["json"], plain: 1 },
 	"resets approve": { bools: ["json"], plain: 2 },
 	"resets reject": { bools: ["json"], plain: 2 },
-	lend: { values: ["repo", "permissions", "caller"], plain: 1 },
+	lend: { values: ["repo", "permissions", "caller", "keep"], plain: 1 },
 	report: { values: ["remaining", "reset-at"], plain: 1 },
 	"gh install": { values: ["bin", "group", "merge-caller", "merge-group"], plain: 1 },
 	"gh remove": { values: ["bin"], plain: 1 },
