@@ -275,10 +275,15 @@ if [ $rc -eq 0 ]; then lg "$kind" "app:$app" ""; cat "$t/o"; cat "$t/e" >&2; rm 
 if [ $checks = 1 ] && { [ $rc -eq 1 ] || [ $rc -eq 8 ]; } && ! grep -qiE 'rate limit|HTTP [0-9]{3}|Could not resolve|not accessible|Not Found|authentication|bad credentials' "$t/e" 2>/dev/null; then
   lg "$kind" "app:$app" ""; cat "$t/o"; cat "$t/e" >&2; rm -rf "$t"; exit $rc
 fi
-if grep -qi 'rate limit' "$t/e" "$t/o" 2>/dev/null; then
+if grep -qi 'rate limit' "$t/e" 2>/dev/null; then
   lg "$kind" login ratelimit
   rm -f "$CACHE"
-  ( pool report "$lease" --remaining 0 --reset-at "$((now + 1800))" ) >/dev/null 2>&1
+  # One refusal does not say the App is spent: GitHub also refuses calls that come too fast, and asks for a minute's pause. So ask for the
+  # App's real budget (the question is free) and rest the App until its own reset only when the budget is used up, else for one minute.
+  ( at=$((now + 60)); b=$(GH_TOKEN="$tok" "$REAL" api rate_limit --jq '.resources|"\\(.core.remaining) \\(.core.reset) \\(.graphql.remaining) \\(.graphql.reset)"' 2>/dev/null) && set -- $b && {
+      [ "$1" -eq 0 ] 2>/dev/null && [ "$2" -gt "$at" ] 2>/dev/null && at=$2
+      [ "$3" -eq 0 ] 2>/dev/null && [ "$4" -gt "$at" ] 2>/dev/null && at=$4; }
+    pool report "$lease" --remaining 0 --reset-at "$at" ) >/dev/null 2>&1
 else
   lg "$kind" login refused
 fi
