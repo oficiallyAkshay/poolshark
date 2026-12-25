@@ -611,7 +611,7 @@ test("poolshark update and tick run gh install again for a wrapper in place, so 
 test("poolshark gh: a missing or unknown word, an unknown flag, a group name that is not a GitHub group and a group with no app in the group file exit 2 with the usage line and change nothing", async () => {
 	const b = box();
 	const env = { POOLSHARK_STATE_DIR: path.join(b.dir, "state"), PATH: path.dirname(b.bin) };
-	for (const [argv, why] of [[["gh"], /gh needs install, remove or calls/], [["gh", "upgrade"], /unknown argument upgrade/], [["gh", "install", "--nope"], /unknown argument --nope/], [["gh", "remove", "--group", "github-reads"], /unknown argument --group/], [["gh", "install", "--group", "pages"], /--group must be a GitHub App group/]]) {
+	for (const [argv, why] of [[["gh"], /gh needs install, remove, calls or check/], [["gh", "upgrade"], /unknown argument upgrade/], [["gh", "install", "--nope"], /unknown argument --nope/], [["gh", "remove", "--group", "github-reads"], /unknown argument --group/], [["gh", "install", "--group", "pages"], /--group must be a GitHub App group/]]) {
 		const proc = fakeProc(argv, env);
 		assert.equal(await run(proc, { env }), 2, argv.join(" "));
 		assert.match(proc.err, why, argv.join(" "));

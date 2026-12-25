@@ -32,7 +32,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { entry, usageLine, wantsHelp } from "./engine/cli.mjs";
 import { EXIT, loadConfig } from "./engine/settings.mjs";
@@ -50,7 +50,7 @@ import { LendError, appendLendRecord, mintLinearToken, runLend, runReport } from
 import { appRows, mintGithubAppToken } from "./sources/github-apps.mjs";
 import { createLinearGroups } from "./sources/linear-groups.mjs";
 import { parseDuration } from "./engine/args.mjs";
-import { readCalls as readGhCalls, summarize as summarizeGhCalls, summaryText as ghCallsText } from "./gh-calls.mjs";
+import { checkLentRead, readCalls as readGhCalls, summarize as summarizeGhCalls, summaryText as ghCallsText } from "./gh-calls.mjs";
 import { findGh, firstOnPath, install as installGhWrapper, isWrapper, loginProfile, remove as removeGhWrapper, repair as repairGhWrapper, shellFirstGh, wrapperChecks, wrapperRow } from "./gh-wrapper.mjs";
 import { SETTINGS_FILE, hookRunner, loadPlugin, pluginFiles, setupDir } from "./setup/index.mjs";
 import { forwardTarget, noticeText, runUpdate, updatesFault, versionsHome } from "./update/index.mjs";
@@ -98,6 +98,7 @@ export const HELP = [
 	"           [--merge-caller <name> [--merge-group <name>]]",
 	"           | gh remove [--bin <path of gh>]",
 	"           | gh calls --since <window, such as 24h> [--json]",
+	"           | gh check <owner/name> <pull request number> [--json]",
 	"           (the gh wrapper: a repository's REST reads use a token lent",
 	"           from a GitHub App group, default github-reads; with",
 	"           --merge-caller, gh pr merge by that caller uses a token",
@@ -114,7 +115,7 @@ export const HELP = [
 ].join("\n");
 
 const OWN = new Set(["lend", "report", "credit", "tick", "resets", "gh", "update"]);
-const TWO_WORD = { resets: "list, claim, requests, approve or reject", gh: "install, remove or calls" };
+const TWO_WORD = { resets: "list, claim, requests, approve or reject", gh: "install, remove, calls or check" };
 const SETTING_ONLY = ["sources", "secrets", "claims", "updates"];
 export const CLAIM_MODES = ["auto", "ask", "off"];
 // The address of the usage read and the claim: https, or plain http on this machine only (a stand-in for a test).
@@ -288,6 +289,7 @@ const OWN_ARGS = {
 	"gh install": { values: ["bin", "group", "merge-caller", "merge-group"], plain: 1 },
 	"gh remove": { values: ["bin"], plain: 1 },
 	"gh calls": { values: ["since"], bools: ["json"], plain: 1 },
+	"gh check": { bools: ["json"], plain: 3 },
 	update: { bools: ["json", "check", "back"] },
 };
 
@@ -426,6 +428,13 @@ export async function run(proc = process, deps = {}) {
 				const s = summarizeGhCalls(readGhCalls(path.join(stateDir, "gh-calls")), { windowMs, now: now() });
 				await out(json ? `${JSON.stringify(s)}\n` : `${ghCallsText(s, windowText)}\n`);
 				return (proc.exitCode = EXIT.OK);
+			}
+			if (rest[0] === "check") {
+				const [, repoName, prNumber] = positionals;
+				if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repoName ?? "") || !/^\d{1,9}$/.test(prNumber ?? "")) return fail(`gh check: give a repository as owner/name and a pull request number\n${usageLine(raw, command)}`, EXIT.USAGE);
+				const r = checkLentRead({ wrapper: path.join(ghDir, "gh"), repo: repoName, pr: prNumber, logDir: path.join(stateDir, "gh-calls"), env, now, run: deps.ghRun ?? spawnSync });
+				await out(json ? `${JSON.stringify(r)}\n` : `${r.text}\n`);
+				return (proc.exitCode = r.ok ? EXIT.OK : EXIT.FAILED);
 			}
 			let r;
 			if (rest[0] === "install") {
