@@ -1022,3 +1022,53 @@ test("status warns, as doctor does, when the wrapper's Pool Shark path does not 
 	assert.match(JSON.parse(r.out).ghWarnings[0], /does not run.*poolshark gh install/);
 	assert.match((await cli("status")).out, /warning: .*does not run/);
 });
+
+/** A box with a wrapper and a limiter that writes one line to `turns` for each turn it gives. */
+function limited() {
+	const b = box();
+	install(b.opts);
+	const turns = path.join(b.dir, "turns");
+	const limiter = path.join(b.dir, "limiter");
+	fs.writeFileSync(limiter, `#!/bin/sh\necho turn >> "${turns}"\n`, { mode: 0o755 });
+	const taken = (args, env = {}) => {
+		fs.rmSync(turns, { force: true });
+		const r = b.call(args, { POOLSHARK_WRITE_LIMITER: limiter, ...env });
+		return { ...r, turns: b.lines(turns).length };
+	};
+	return { b, taken };
+}
+
+test("wrapper: flags before the verb do not hide a write from the limiter", () => {
+	const { taken } = limited();
+	for (const args of [["pr", "-R", "o/r", "merge", "7"], ["issue", "--repo", "o/r", "create", "-t", "x"], ["pr", "-R", "o/r", "update-branch", "7"], ["pr", "--repo=o/r", "merge", "7"], ["pr", "-Ro/r", "merge", "7"], ["codespace", "ports", "-c", "cs", "visibility", "80:public"], ["repo", "deploy-key", "-R", "o/r", "add", "k.pub"], ["pr", "--unknown", "merge", "7"]]) {
+		const r = taken(args);
+		assert.equal(r.turns, 1, `${args.join(" ")} takes one turn`);
+		assert.equal(r.code, 0);
+	}
+	for (const args of [["pr", "-R", "o/r", "view", "7"], ["issue", "--repo", "o/r", "list"], ["codespace", "ports", "-c", "cs"], ["pr", "--help"], ["pr", "-R", "o/r", "checks", "7"]]) {
+		assert.equal(taken(args).turns, 0, `${args.join(" ")} takes no turn`);
+	}
+});
+
+test("wrapper: a graphql query read from a file or from --input takes a turn, an inline query does not", () => {
+	const { taken } = limited();
+	for (const args of [["api", "graphql", "-F", "query=@m.graphql"], ["api", "graphql", "--input", "m.json"], ["api", "graphql", "-f", "query=mutation { x }"]]) {
+		assert.equal(taken(args).turns, 1, `${args.join(" ")} takes one turn`);
+	}
+	assert.equal(taken(["api", "graphql", "-f", "query={ repository { id } }"]).turns, 0);
+});
+
+test("wrapper: gh api reads the method, so an explicit GET takes no turn and is not refused with a token", () => {
+	const { b, taken } = limited();
+	for (const args of [["api", "-X", "GET", "repos/o/r/pulls"], ["api", "--method=GET", "repos/o/r/pulls"], ["api", "repos/o/r/issues", "-X", "GET", "-f", "state=open"], ["api", "--method", "get", "repos/o/r/pulls"]]) {
+		assert.equal(taken(args).turns, 0, `${args.join(" ")} takes no turn`);
+		const r = taken(args, { GH_TOKEN: "own-tok" });
+		assert.equal(r.code, 0, `${args.join(" ")} is not refused with a token`);
+		assert.deepEqual([r.turns, r.gh], [0, [`own-tok|${args.join(" ")}`]]);
+	}
+	// The value after a separate -X is not the path, and a lent token still serves the read.
+	assert.equal(b.call(["api", "-X", "GET", "repos/o/r/pulls"]).gh[0], "tok-lent|api -X GET repos/o/r/pulls");
+	for (const args of [["api", "-X", "POST", "repos/o/r/issues"], ["api", "repos/o/r/issues", "-f", "title=x"], ["api", "repos/o/r/issues", "--input", "b.json"], ["api", "-XDELETE", "repos/o/r/issues/1"]]) {
+		assert.equal(taken(args).turns, 1, `${args.join(" ")} takes one turn`);
+	}
+});
