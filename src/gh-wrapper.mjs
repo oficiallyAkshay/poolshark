@@ -115,15 +115,28 @@ case "$w1" in
       case "$a" in
         -X|--method) want=method ;;
         --method=*) method="\${a#--method=}" ;;
-        -X?*) method="\${a#-X}" ;;
         --input) inp=1; want=skip ;;
         --input=*) inp=1 ;;
         --hostname) host=1; want=skip ;;
         --hostname=*) host=1 ;;
         -f|-F|--field|--raw-field) fld=1; want=skip ;;
-        -f?*|-F?*|--field=*|--raw-field=*) fld=1 ;;
+        --field=*|--raw-field=*) fld=1 ;;
         -H|--header|-q|--jq|-t|--template|--cache|-p|--preview) want=skip ;;
-        -*) ;;
+        --*) ;;
+        -?*)
+          # A cluster of short flags, read as gh's flag parser reads it: a flag without a value (-i, -s) goes on to the next letter; a
+          # flag with a value (-X -f -F -H -p -q -t) takes the rest of the word, or the next word when nothing is left.
+          rest="\${a#-}"
+          while [ -n "$rest" ]; do
+            c="\${rest%"\${rest#?}"}"; rest="\${rest#?}"
+            case "$c" in
+              X|f|F|H|p|q|t)
+                [ "$c" = f ] || [ "$c" = F ] && fld=1
+                if [ -n "$rest" ]; then [ "$c" = X ] && method="$rest"
+                else want=skip; [ "$c" = X ] && want=method; fi
+                break ;;
+            esac
+          done ;;
         *) [ -z "$path" ] && path="$a" ;;
       esac
     done
@@ -159,13 +172,17 @@ esac
 if [ "$kind" = other ] && [ -n "\${POOLSHARK_WRITE_LIMITER:-}" ]; then
   case "$w1" in pr|issue|release|repo|gist|label|secret|variable|workflow|ruleset|project|cache|run|ssh-key|gpg-key|codespace)
     v="$w2"; u=$u1
-    case "$v" in deploy-key|autolink) v="$w3"; u=$u2 ;; esac
+    case "$v" in deploy-key|autolink|license|gitignore) v="$w3"; u=$u2 ;; esac
     [ "$w1" = codespace ] && [ "$v" = ports ] && v="$w3" && u=$u2
     # A flag the skip does not know before the verb: the verb is not found, so the call counts as a write.
     [ "$u" = 1 ] && v=unknown-flag
     case "$v" in ''|list|view|get|status|checks|check|diff|verify|verify-asset|watch|download|browse|clone|checkout|search|help|ls|ssh|code|forward|logs|*-list|*-view|*-get) ;; *) kind=write ;; esac
     # label clone creates labels in the current repository: a write, though clone reads under every other group.
     [ "$w1" = label ] && [ "$w2" = clone ] && kind=write ;;
+  # No call: a read of the program itself or of local state. Any other first word (an extension, a user alias, a newer group) is a write.
+  ''|api|auth|config|status|search|browse|help|version|completion) ;;
+  alias) case "$w2" in ''|list) ;; *) kind=write ;; esac ;;
+  *) kind=write ;;
   esac
 fi
 case "$kind" in write|merge|update-branch)

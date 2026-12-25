@@ -1100,3 +1100,48 @@ test("wrapper: gh api reads the method, so an explicit GET takes no turn and is 
 		assert.equal(taken(args).turns, 1, `${args.join(" ")} takes one turn`);
 	}
 });
+
+// One table of calls: each row is the argv, whether it takes a turn with a limiter set, and the route it takes with no limiter (lent token or login).
+const CASES = [
+	[["api", "repos/o/r/issues", "-if", "title=x"], true],
+	[["api", "repos/o/r/issues", "-ftitle=x"], true],
+	[["api", "-iX", "DELETE", "repos/o/r/git/refs/heads/x"], true],
+	[["api", "repos/o/r/pulls/5/merge", "-iX", "PUT"], true],
+	[["api", "repos/o/r/pulls/5/merge", "-iXPUT"], true],
+	[["api", "-X", "GET", "repos/o/r/pulls", "-f", "per_page=100"], false],
+	[["api", "-iXGET", "repos/o/r/pulls", "-f", "per_page=100"], false],
+	[["api", "-i", "repos/o/r/pulls"], false],
+	[["api", "-qH", ".x", "repos/o/r/pulls"], false],
+	[["pm", "5"], true],
+	[["my-extension", "run"], true],
+	[["extension", "install", "o/gh-x"], true],
+	[["alias", "set", "x", "pr list"], true],
+	[["repo", "license", "view", "mit"], false],
+	[["repo", "gitignore", "list"], false],
+	[["alias", "list"], false],
+	[["auth", "status"], false],
+	[["config", "get", "editor"], false],
+	[["status"], false],
+	[["search", "repos", "x"], false],
+	[["browse"], false],
+	[["help"], false],
+	[["version"], false],
+	[["completion", "-s", "zsh"], false],
+	[["--version"], false],
+	[["pr", "comment", "7"], true],
+	[["pr", "view", "7"], false],
+];
+
+test("wrapper: every call in one table takes a turn or not, and a call that takes a turn is refused with a token", () => {
+	const { taken } = limited();
+	for (const [args, turn] of CASES) {
+		const r = taken(args);
+		assert.equal(r.turns, turn ? 1 : 0, `${args.join(" ")} ${turn ? "takes" : "takes no"} turn`);
+		const t = taken(args, { GH_TOKEN: "own-tok" });
+		assert.equal(t.turns, 0, `${args.join(" ")} takes no turn with a token`);
+		if (turn) {
+			assert.equal(t.code, 3, `${args.join(" ")} is refused with a token`);
+			assert.deepEqual(t.gh, []);
+		} else assert.equal(t.code, 0, `${args.join(" ")} is not refused with a token`);
+	}
+});
