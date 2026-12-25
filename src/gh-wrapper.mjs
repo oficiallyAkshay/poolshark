@@ -474,7 +474,7 @@ export function wrapperChecks({ dir, calls = [], shellGh = null, streak = 5 }) {
 	const head = settings?.poolshark?.[0];
 	if (head && !runs(head)) rows.push(row(`the gh wrapper at ${wrapper} calls Pool Shark at ${head}, which does not run, so every lend fails and each call uses the login; run \`poolshark gh install\` to repair it`));
 	const asked = calls.filter((c) => ["rest", "graphql", "pr-read"].includes(c.kind)).slice(-streak);
-	if (asked.length === streak && asked.every((c) => c.why === "nolend")) rows.push(row(`the last ${streak} gh calls that asked for a lent token got none and used the login; run \`poolshark gh install\` to repair the wrapper, then \`poolshark lend github-reads\` to see why`));
+	if (asked.length === streak && asked.every((c) => c.why === "nolend" || c.why === "refused")) rows.push(row(`the last ${streak} gh calls that asked for a lent token got none or were refused and used the login; run \`poolshark gh install\` to repair the wrapper, then \`poolshark lend github-reads\` to see why`));
 	const found = typeof shellGh === "function" ? shellGh() : shellGh;
 	if (found && !same(found, wrapper)) rows.push(row(`a new interactive shell finds ${found} before the gh wrapper at ${wrapper}, so its gh calls skip the pool; put ${dir} first on PATH in your shell's startup file (a .zshrc that sets PATH after .zprofile wins), then open a new shell`));
 	return rows;

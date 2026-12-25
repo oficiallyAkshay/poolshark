@@ -995,6 +995,9 @@ test("doctor warns for a Pool Shark path that does not run, for repeated failed 
 	const at = (n, why) => Array.from({ length: n }, (_, i) => ({ at: i, kind: "rest", token: "login", why }));
 	assert.equal(wrapperChecks({ dir: b.wdir, calls: at(4, "nolend") }).length, 0, "four failures are not a streak");
 	assert.match(wrapperChecks({ dir: b.wdir, calls: at(5, "nolend") })[0].detail, /last 5 gh calls.*got none.*poolshark gh install/);
+	const mixed = [...at(3, "nolend"), ...at(2, "refused")];
+	assert.match(wrapperChecks({ dir: b.wdir, calls: mixed })[0].detail, /last 5 gh calls.*used the login.*poolshark gh install/, "a refused lend counts as a fall back too");
+	assert.equal(wrapperChecks({ dir: b.wdir, calls: at(5, "ratelimit") }).length, 0, "a rate limit is not a broken wrapper");
 	assert.equal(wrapperChecks({ dir: b.wdir, calls: [...at(5, "nolend"), { at: 9, kind: "rest", token: "app:x", why: "" }] }).length, 0, "a lend that worked ends the streak");
 	const [other] = wrapperChecks({ dir: b.wdir, shellGh: () => "/opt/other/gh" });
 	assert.match(other.detail, /new interactive shell finds \/opt\/other\/gh before the gh wrapper.*first on PATH/);
