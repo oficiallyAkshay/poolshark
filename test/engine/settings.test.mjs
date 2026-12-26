@@ -50,9 +50,6 @@ test("each malformed field is named", () => {
 	bad({ localOnlyCallers: ["has space"] }, "localOnlyCallers");
 	bad({ reviewLoop: 1 }, "reviewLoop");
 	bad({ oldStateFile: "rel.json" }, "oldStateFile");
-	bad({ service: { port: 70000, tokenField: "T" } }, "service.port");
-	bad({ service: { port: 1, tokenField: "lower" } }, "service.tokenField");
-	bad({ service: { port: 1, tokenField: "T", repos: { r: "rel/path" } } }, "service.repos.r");
 	bad({ defaultModel: undefined }, "defaultModel");
 	bad({ oldBatchCustomId: "has space" }, "oldBatchCustomId");
 	bad({ reviewLoop: { enabled: "yes" } }, "reviewLoop.enabled");

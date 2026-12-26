@@ -14,8 +14,7 @@
  * `npm audit signatures`, and its `self-test` must find no code fault. After the switch the new version must start
  * (`status --pool-only --json`); else the old one is put back and the new one is marked failed. A switch deletes no folder
  * at once: the cleanup keeps the newest few, the ones in service, before it or pinned, and any a running process or a file
- * Pool Shark wrote names. The stable entry <home>/poolshark-current.mjs runs the version in service. The job service drains
- * and its supervisor starts it again.
+ * Pool Shark wrote names. The stable entry <home>/poolshark-current.mjs runs the version in service.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -199,30 +198,11 @@ const defaultExec = (file, args, opts = {}) =>
 		execFile(file, args, { timeout: 300_000, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, ...opts }, (err, stdout, stderr) => resolve({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, stdout, stderr }));
 	});
 
-/** The pid in the job service's pid file, or null. */
-const servicePid = (stateDir) => {
-	const n = Number.parseInt(fs.readFileSync(path.join(stateDir, "service", "serve.pid"), { encoding: "utf8", flag: "r" }), 10);
-	return Number.isInteger(n) && n > 0 ? n : null;
-};
-
-/** Tell the job service to drain; its supervisor starts it again on the version in service. Returns true when a service heard it. */
-export function restartService(stateDir, kill = process.kill) {
-	try {
-		const pid = servicePid(stateDir);
-		if (!pid) return false;
-		kill(pid, "SIGTERM");
-		return true;
-	} catch {
-		return false;
-	}
-}
-
 /**
  * `update`, `update --check`, `update --back` and the tick's check. Resolves with { ok, action, version?, reason, ... }.
- * o: { home, root (the running copy's folder), own (its version), setting, mode: "install" | "check" | "back", stateDir
- * (the job service's), env, exec, kill }.
+ * o: { home, root (the running copy's folder), own (its version), setting, mode: "install" | "check" | "back", env, exec }.
  */
-export async function runUpdate({ home, root, own, setting = "auto", mode = "install", stateDir = home, env = process.env, exec = defaultExec, kill = process.kill, userHome = os.homedir() }) {
+export async function runUpdate({ home, root, own, setting = "auto", mode = "install", env = process.env, exec = defaultExec, userHome = os.homedir() }) {
 	const frozen = frozenReason(root);
 	if (frozen) return { ok: true, action: "none", reason: `this copy is never changed: ${frozen}` };
 	const state = readState(home);
@@ -234,8 +214,7 @@ export async function runUpdate({ home, root, own, setting = "auto", mode = "ins
 		if (!state.previous || state.current !== running) return { ok: false, action: "none", reason: "there is no version to go back to" };
 		// The version before may be the installed command itself (no folder of its own): then no forward is left.
 		saveState(home, { ...state, current: fs.existsSync(cliOf(home, state.previous)) ? state.previous : null, previous: null, failed: [...new Set([...state.failed, running])] });
-		const restarted = restartService(stateDir, kill);
-		return { ok: true, action: "back", version: state.previous, from: running, restarted, reason: `${running} -> ${state.previous}; ${running} is not tried again` };
+		return { ok: true, action: "back", version: state.previous, from: running, reason: `${running} -> ${state.previous}; ${running} is not tried again` };
 	}
 
 	const view = await exec(npm, ["view", PACKAGE, "versions", "--json"], { env: childEnv });
@@ -292,8 +271,7 @@ export async function runUpdate({ home, root, own, setting = "auto", mode = "ins
 	}
 	writeState(entryFile(home), ENTRY);
 	const clean = await cleanupVersions({ home, keep: [v, running, state.current, state.previous, SEMVER.test(setting) ? setting : null], exec, userHome });
-	const restarted = restartService(stateDir, kill);
-	return { ok: true, action: "installed", version: v, from: running, restarted, cleanup: clean.line, reason: `${running} -> ${v}; ${clean.line}` };
+	return { ok: true, action: "installed", version: v, from: running, cleanup: clean.line, reason: `${running} -> ${v}; ${clean.line}` };
 }
 
 /** The status line about a major version that waits, or null. */

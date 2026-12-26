@@ -135,33 +135,6 @@ test("on this machine: a Codex job never starts claude, also with every Codex lo
 	assert.equal(m.started("codex").length, before);
 });
 
-test("through the job service: each job runs on the provider it asked for, on the service's machine", async () => {
-	const server = machine("server", { service: { port: 0, tokenField: "POOLSHARK_SERVICE_TOKEN" } });
-	const serve = spawn(process.execPath, [CLI, "--config", server.config, "serve"], { env, stdio: ["ignore", "ignore", "pipe"] });
-	children.push(serve);
-	const port = await new Promise((resolve, reject) => {
-		let text = "";
-		serve.stderr.on("data", (d) => {
-			text += d;
-			const m = /listening on [^:]+:(\d+)/.exec(text);
-			if (m) resolve(m[1]);
-		});
-		serve.on("close", () => reject(new Error(`serve ended: ${text}`)));
-	});
-	const client = machine("client", { role: "dev", remote: { url: `http://127.0.0.1:${port}`, tokenField: "POOLSHARK_SERVICE_TOKEN" } });
-	assert.deepEqual((await (await fetch(`http://127.0.0.1:${port}/health`)).json()).providers, ["claude", "codex"]);
-	const [codex, claude] = await Promise.all([job(client, "--provider", "codex", "--json"), job(client, "--json")]);
-	assert.equal(codex.code, 0, codex.stderr);
-	assert.equal(claude.code, 0, claude.stderr);
-	assert.match(JSON.parse(codex.stdout).result, /answer from the codex stand-in on first/);
-	assert.match(JSON.parse(claude.stdout).result, /answer from the claude stand-in/);
-	assert.deepEqual([JSON.parse(codex.stdout).lane, JSON.parse(claude.stdout).lane], ["remote", "remote"]);
-	assert.deepEqual([server.started("codex").length, server.started("claude").length], [1, 1], "one start of each program, each for its own job");
-	assert.deepEqual([client.started("codex"), client.started("claude")], [[], []], "nothing ran on the calling machine");
-	assert.deepEqual([lastEvent(server).provider, lastEvent(server).asked, lastEvent(server).login], ["codex", "flag", "first"]);
-	serve.kill("SIGTERM");
-});
-
 test("on this machine: only a job that asks reaches an OpenAI key; a refused key is skipped and a cut answer is not sent again", async () => {
 	// The stand-in for the OpenAI API: it records each request's key, and answers as `mode` says.
 	const seen = [];
