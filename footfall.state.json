@@ -7,5 +7,8 @@
     "github.clones": "2026-12-10",
     "package.downloads": "2026-12-24",
     "github.releases": "2026-12-25"
+  },
+  "pending": {
+    "github.unique_visitors": "2026-12-26"
   }
 }
