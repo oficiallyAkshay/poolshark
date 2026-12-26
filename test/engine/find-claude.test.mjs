@@ -32,7 +32,7 @@ test("findClaude finds claude on PATH and the agent SDK beside it, as a shell wo
 	assert.equal(findClaude({ PATH: path.join(npmPrefix({ sdk: false }), "bin") }).sdkPath, null);
 });
 
-test("the several-machines guide's one-machine config gets the installed claude, and a named path still wins", () => {
+test("a one-machine config gets the installed claude, and a named path still wins", () => {
 	const prefix = npmPrefix();
 	const state = fs.mkdtempSync(path.join(os.tmpdir(), "find-claude-state-"));
 	fs.writeFileSync(path.join(state, "config.json"), JSON.stringify({ ownLogin: true, secrets: { adapter: "env" } }));

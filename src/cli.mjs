@@ -71,9 +71,6 @@ export const HELP = [
 	"       poolshark keys [--json]",
 	"       poolshark api            (one versioned envelope on stdin)",
 	"       poolshark collect <job-id> | wait <job-id> | cancel <job-id>",
-	"       poolshark serve",
-	"           (the job service: the config's service block;",
-	"           another machine's run sends it jobs)",
 	"       poolshark self-test [--json]",
 	"       poolshark doctor [--json] [--repo <name>]",
 	"           (why a run would find no lane: the job service, its token,",
@@ -128,7 +125,7 @@ const adapterNames = (adapter) => {
 };
 // What a plug-in fault stops: the secrets plug-in every command that reads a secret, the caller guard every command that runs a job.
 const NO_SECRETS = new Set(["credit", "resets", "gh"]);
-const GUARDED = new Set(["run", "serve"]);
+const GUARDED = new Set(["run"]);
 const HOOKED = new Set(["run", "tick"]);
 
 const runProgram = (file) =>
@@ -385,9 +382,8 @@ export async function run(proc = process, deps = {}) {
 	// Help works on every command (contract section 2): it is checked before this file's own commands run anything.
 	if (!OWN.has(argv[0]) || wantsHelp(argv)) {
 		const readResets = ctx ? async () => resetsRows(await readRows(ctx, await accountsOf())) : undefined;
-		const selfCommand = [process.execPath, self, ...(dir ? ["--setup", dir] : []), ...(configFile ? ["--config", configFile] : [])];
 		const updateNotice = () => noticeText(versionsHome(env, deps.home));
-		const providers = { updateNotice, vault: makeVault(secrets, raw.keyPattern, env, ownSecrets?.list ? () => ownSecrets.list() : null, vaultId(setup, ownSecrets)), secrets, env, now, readResets, selfCommand, doctorRows: async () => [wrapperRow({ PATH: shellPATH, dir: ghDir }), ...wrapperChecks({ dir: ghDir, calls: readGhCalls(path.join(stateDir, "gh-calls")), shellGh: () => shellFirstGh(env.SHELL, env) }), ...(await appRows({ groups: createLinearGroups({ file: groupsSource?.file ?? path.join(stateDir, "linear-pools.json") }), secrets, fetch: fetchFn, now }))], hook, ...(ownGuard ? { callerGuard: ownGuard } : {}), ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
+		const providers = { updateNotice, vault: makeVault(secrets, raw.keyPattern, env, ownSecrets?.list ? () => ownSecrets.list() : null, vaultId(setup, ownSecrets)), secrets, env, now, readResets, doctorRows: async () => [wrapperRow({ PATH: shellPATH, dir: ghDir }), ...wrapperChecks({ dir: ghDir, calls: readGhCalls(path.join(stateDir, "gh-calls")), shellGh: () => shellFirstGh(env.SHELL, env) }), ...(await appRows({ groups: createLinearGroups({ file: groupsSource?.file ?? path.join(stateDir, "linear-pools.json") }), secrets, fetch: fetchFn, now }))], hook, ...(ownGuard ? { callerGuard: ownGuard } : {}), ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
 		proc.argv = [...proc.argv.slice(0, 2), ...argv];
 		return entry(raw, providers, proc);
 	}
@@ -412,9 +408,9 @@ export async function run(proc = process, deps = {}) {
 	try {
 		if (command === "update") {
 			const mode = flags.back ? "back" : flags.check ? "check" : "install";
-			const r = await runUpdate({ home: versionsHome(env, deps.home), root: deps.root ?? ROOT, own: OWN_VERSION, setting: setup.updates, mode, stateDir, env, ...(deps.updateExec ? { exec: deps.updateExec } : {}), ...(deps.kill ? { kill: deps.kill } : {}) });
+			const r = await runUpdate({ home: versionsHome(env, deps.home), root: deps.root ?? ROOT, own: OWN_VERSION, setting: setup.updates, mode, env, ...(deps.updateExec ? { exec: deps.updateExec } : {}) });
 			if (mode === "install") Object.assign(r, ghRepair());
-			await out(json ? `${JSON.stringify(r)}\n` : `${[`${r.action}: ${r.reason}${r.restarted ? " (the job service drains and starts again)" : ""}`, ...(r.gh ? [`gh: ${r.gh}`] : []), ...(r.ghFault ? [`warning: ${r.ghFault}`] : [])].join("\n")}\n`);
+			await out(json ? `${JSON.stringify(r)}\n` : `${[`${r.action}: ${r.reason}`, ...(r.gh ? [`gh: ${r.gh}`] : []), ...(r.ghFault ? [`warning: ${r.ghFault}`] : [])].join("\n")}\n`);
 			return (proc.exitCode = r.ok ? EXIT.OK : EXIT.FAILED);
 		}
 		if (command === "gh") {
@@ -507,7 +503,7 @@ export async function run(proc = process, deps = {}) {
 				}
 			}
 			// The same check as `update`; a dry run only says what it would do. A fault is a warning, never a failed tick.
-			const u = await runUpdate({ home: versionsHome(env, deps.home), root: deps.root ?? ROOT, own: OWN_VERSION, setting: setup.updates, mode: dryRun ? "check" : "install", stateDir, env, ...(deps.updateExec ? { exec: deps.updateExec } : {}), ...(deps.kill ? { kill: deps.kill } : {}) }).catch((e) => ({ ok: false, action: "none", reason: String(e?.message ?? e) }));
+			const u = await runUpdate({ home: versionsHome(env, deps.home), root: deps.root ?? ROOT, own: OWN_VERSION, setting: setup.updates, mode: dryRun ? "check" : "install", env, ...(deps.updateExec ? { exec: deps.updateExec } : {}) }).catch((e) => ({ ok: false, action: "none", reason: String(e?.message ?? e) }));
 			if (u.action !== "none" || !u.ok) result.update = { action: u.action, ...(u.version ? { version: u.version } : {}), reason: u.reason };
 			if (!u.ok) result.warnings.push({ kind: "update-failed", detail: u.reason.slice(0, 200) });
 			if (!dryRun) {

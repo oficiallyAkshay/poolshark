@@ -7,7 +7,7 @@
  *   token     the job service token can be read
  *   repos     the job service lists its repositories (with --repo, that one is on the list)
  *   accounts  at least one pool account has room: the service's own (GET /room), else this machine's
- * The service is the config's `remote` (the dev role), else this machine's own `service` block. With neither, jobs run here
+ * The service is the config's `remote` (the dev role). Without one, jobs run here
  * only: the three service checks pass as not needed. A failed check names its cause with a code of NO_LANE_REASONS.
  */
 import { PROTOCOL_VERSION, serviceHealth } from "./remote.mjs";
@@ -17,14 +17,9 @@ import { NO_LANE_REASONS } from "./settings.mjs";
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
-/** The job service this machine sends jobs to, or serves itself: `{ url, tokenField }`, or null. */
+/** The job service this machine sends jobs to: `{ url, tokenField }`, or null. */
 export function doctorTarget(config) {
-	if (config.remote) return { url: config.remote.url, tokenField: config.remote.tokenField };
-	if (config.service) {
-		const host = config.service.host === "0.0.0.0" || config.service.host === "::" ? "127.0.0.1" : config.service.host;
-		return { url: `http://${host.includes(":") ? `[${host}]` : host}:${config.service.port}`, tokenField: config.service.tokenField };
-	}
-	return null;
+	return config.remote ? { url: config.remote.url, tokenField: config.remote.tokenField } : null;
 }
 
 /** One authorized GET: `{ status, json }`, or `{ error }` when there is no answer. */

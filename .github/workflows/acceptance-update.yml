@@ -1,5 +1,5 @@
 # The acceptance run of self-update: the real command installs the version before the newest (a copy of this checkout),
-# updates it to the newest while the job service of the old version runs, and keeps the old one when a planted broken
+# updates it to the newest, and keeps the old one when a planted broken
 # version fails its check; then goes back by hand. A stand-in npm, no network, no secrets. Every merge to main and nightly.
 name: acceptance-update
 

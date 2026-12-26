@@ -2,7 +2,7 @@
  * src/engine/cli.mjs: the command line. The command's name and help text come from the config object;
  * this file names neither. The wrapping bin calls entry(rawConfig, providers).
  *
- * Commands in this file: help, api, keys, run, collect, status, wait, cancel, serve, self-test, doctor. Exit codes are EXIT in settings.mjs.
+ * Commands in this file: help, api, keys, run, collect, status, wait, cancel, self-test, doctor. Exit codes are EXIT in settings.mjs.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -23,7 +23,6 @@ import { cancelRepoJob, prepareRepoJob, pushRepoJob } from "./repo-job.mjs";
 import { checkRepoBranch, JOB_ID_RE, jobAction, locateJob, otherBranchPushRefusal, pollJob, REMOTE_MAX_TIMEOUT_MINUTES, remoteFor, remoteRepoRefusal } from "./remote.mjs";
 import { EXIT, helpText, loadConfig, NO_LANE_REASONS } from "./settings.mjs";
 import { selfTest, selfTestLine } from "./selftest.mjs";
-import { serve } from "../service/index.mjs";
 import { collectStatus, renderStatus } from "./status.mjs";
 
 export const STDIN_OPTIONAL_WAIT_MS = 300;
@@ -136,11 +135,6 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 	const ctx = { config, deps, io, env, keyWalk, fetch, usage };
 	if (command === "run") return runCommand(rest, ctx);
 	if (command === "wait" || command === "cancel") return jobCommand(command, rest, ctx);
-	if (command === "serve") {
-		if (rest.length > 0) return usage("serve takes no arguments; its settings are the config's service block");
-		const token = config.service ? await keyWalk.named(config.service.tokenField) : null;
-		return serve({ config, token, command: deps.selfCommand ?? [process.execPath, process.argv[1]], signal: deps.signal, stderr: io.stderr, env, exec: deps.exec, readPoolList: routerDeps(ctx).readPoolList });
-	}
 	if (command === "doctor") {
 		let repo;
 		for (let i = 0; i < rest.length; i++) {

@@ -10,7 +10,6 @@ import { createKeyWalk } from "../../src/engine/keys.mjs";
 import { gatherPlan, runJob, runLogFile } from "../../src/engine/router.mjs";
 import { columnProvider, EXIT, OPENAI_ORIGIN } from "../../src/engine/settings.mjs";
 import { classifyOpenAI, openaiCost, openaiVerdict } from "../../src/runners/openai.mjs";
-import { bodyError } from "../../src/service/index.mjs";
 import { fakeFetch, fakeVault, json, lockOpts, readEventsSync, testConfig, tmpDir } from "./fixtures/helpers.mjs";
 
 const NOW = Date.parse("2026-11-16T10:00:00Z");
@@ -169,8 +168,6 @@ test("the config and the flags keep a paid key behind the job's own ask", () => 
 	assert.match(s.job(["--provider", "openai", "--batchable"]).error, /--batchable/);
 	assert.match(parseRunArgs(["--kind", "mechanical", "--provider", "openai", "--", "p"], testConfig()).error, /needs an openai-keys source/);
 	assert.match(parseRunArgs(["--kind", "mechanical", "--provider", "openai", "--", "p"], testConfig({ sources: { paid } })).error, /names no model/);
-	// The job service runs no OpenAI job: a body that names it is refused.
-	assert.equal(bodyError({ jobId: "0123456789ab", kind: "mechanical", prompt: "p", provider: "openai" }, {}, ["claude", "codex"]).status, 422);
 });
 
 test("a Codex job runs on a key only when the config allows keys for Codex jobs, after every login", async () => {

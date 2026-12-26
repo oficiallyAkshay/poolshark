@@ -89,7 +89,6 @@ const ENV_NAME_RE = /^[A-Z][A-Z0-9_]*$/;
 const MODEL_RE = /^[A-Za-z0-9._-]+$/;
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
 const CALLER_NAME_RE = /^[A-Za-z0-9._/-]{1,80}$/;
-const SERVICE_REPO_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
 export const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
@@ -238,29 +237,6 @@ function checkKindColumns(raw, columns, codex, openai) {
 	return Object.freeze({ ...map });
 }
 
-/**
- * The job service this machine serves (`serve`), or null: `{ port, host, tokenField, maxConcurrent, maxLoad, minFreeMemMb, repos }`.
- * `repos` maps a repository name to the absolute path of a clone on this machine; a repository job names one of them.
- * `maxLoad` (the 1-minute load average for each processor) and `minFreeMemMb` (free memory) are the machine's limits: a new
- * job is refused while the machine is over one of them. Null means no limit.
- */
-function checkService(raw) {
-	const svc = optional(raw, "service", (v) => v === null || isObject(v), "must be an object", null);
-	if (!svc) return null;
-	if (!(Number.isInteger(svc.port) && svc.port >= 0 && svc.port < 65536)) throw new ConfigError("service.port", "must be a port number");
-	if (!envName(svc.tokenField)) throw new ConfigError("service.tokenField", "must be a key name");
-	if (svc.host !== undefined && !(typeof svc.host === "string" && svc.host.length > 0)) throw new ConfigError("service.host", "must be a host name or address");
-	if (svc.maxConcurrent !== undefined && !wholePositive(svc.maxConcurrent)) throw new ConfigError("service.maxConcurrent", "must be a whole number above 0");
-	for (const limit of ["maxLoad", "minFreeMemMb"]) if (svc[limit] !== undefined && !(Number.isFinite(svc[limit]) && svc[limit] > 0)) throw new ConfigError(`service.${limit}`, "must be a number above 0");
-	const repos = svc.repos ?? {};
-	if (!isObject(repos)) throw new ConfigError("service.repos", "must map repository names to clone paths");
-	for (const [name, dir] of Object.entries(repos)) {
-		if (!SERVICE_REPO_RE.test(name)) throw new ConfigError(`service.repos.${name}`, "is not a repository name");
-		if (!absolute(dir)) throw new ConfigError(`service.repos.${name}`, "must be an absolute path");
-	}
-	return Object.freeze({ port: svc.port, host: svc.host ?? "127.0.0.1", tokenField: svc.tokenField, maxConcurrent: svc.maxConcurrent ?? 2, maxLoad: svc.maxLoad ?? null, minFreeMemMb: svc.minFreeMemMb ?? null, repos: Object.freeze({ ...repos }) });
-}
-
 const serviceUrl = (v) => typeof v === "string" && /^https?:\/\//.test(v);
 
 /**
@@ -353,7 +329,6 @@ export function loadConfig(raw) {
 		settingsChannelEnv: optional(raw, "settingsChannelEnv", envName, "must be an environment name", null),
 		// Callers that never send a job to the job service: a name matches itself and every `<name>:<anything>`.
 		localOnlyCallers: Object.freeze([...optional(raw, "localOnlyCallers", (v) => Array.isArray(v) && v.every((c) => typeof c === "string" && CALLER_NAME_RE.test(c)), "must be a list of caller names", [])]),
-		service: checkService(raw),
 		// Tool names every pool job is denied (`--disallowedTools`), and plugin names (any marketplace) turned off for a pool job only.
 		disallowedTools: Object.freeze([...optional(raw, "disallowedTools", list, "must be a list of tool names", DEFAULT_DISALLOWED_TOOLS)]),
 		pluginsOff: Object.freeze([...optional(raw, "pluginsOff", list, "must be a list of plugin names", [])]),
