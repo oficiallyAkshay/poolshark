@@ -26,7 +26,7 @@ jobs:
         with:
           node-version: 22
       - name: Refuse a key or private file in the new commits
-        uses: oficiallyAkshay/spillproof@f111f517e6447d79d2fe1494180a2c7cb52fae0e # v0.2.0
+        uses: oficiallyAkshay/spillproof@45c1587657a5159385b83ae00f3cd6a7935d15f9 # v0.3.0
       - run: npm test
       - name: Refuse a change to a changeset that already shipped
         run: node scripts/release.mjs check
