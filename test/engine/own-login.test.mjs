@@ -15,15 +15,13 @@ test("a machine with its own login keeps the login's token and folder for claude
 	assert.equal(plain.CLAUDE_CODE_OAUTH_TOKEN, undefined);
 });
 
-test("the settings take a list of service machines and the machine's limits, and refuse a bad one", () => {
+test("the settings take a list of service machines and refuse a bad one", () => {
 	const dir = tmpDir("urls");
-	const c = loadConfig(rawConfig(dir, { role: "dev", remote: { urls: ["http://one:1/", "http://two:2"], tokenField: "TEST_T" }, service: { port: 1, tokenField: "TEST_T", maxLoad: 1.5, minFreeMemMb: 256 } }));
+	const c = loadConfig(rawConfig(dir, { role: "dev", remote: { urls: ["http://one:1/", "http://two:2"], tokenField: "TEST_T" } }));
 	assert.deepEqual([...c.remote.urls], ["http://one:1", "http://two:2"]);
 	assert.equal(c.remote.url, "http://one:1");
-	assert.deepEqual([c.service.maxLoad, c.service.minFreeMemMb], [1.5, 256]);
 	assert.throws(() => loadConfig(rawConfig(dir, { role: "dev", remote: { urls: ["ftp://x"], tokenField: "TEST_T" } })), /remote.urls/);
 	assert.throws(() => loadConfig(rawConfig(dir, { role: "dev", remote: { url: "http://a", urls: ["http://b"], tokenField: "TEST_T" } })), /url or urls/);
-	assert.throws(() => loadConfig(rawConfig(dir, { service: { port: 1, tokenField: "TEST_T", maxLoad: 0 } })), /maxLoad/);
 });
 
 test("a machine with its own login lists one account with room, so a job runs there with no switch tool", async () => {

@@ -1,5 +1,5 @@
 // A job runs on a Codex login only when it asks (C-PRV-1 to C-PRV-6): the config, the flags, the plan, the run, the limits
-// Codex reports, the event line and the job service.
+// Codex reports, the event line and the job service client.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -14,7 +14,6 @@ import { columnProvider, EXIT } from "../../src/engine/settings.mjs";
 import { collectStatus, renderStatus } from "../../src/engine/status.mjs";
 import { classifyCodex, codexArgs, codexEnv } from "../../src/runners/codex.mjs";
 import { loginRow, NO_LOGIN, NOT_READ, orderLogins, readCodexLogins } from "../../src/sources/codex-logins.mjs";
-import { bodyError, runArgs } from "../../src/service/index.mjs";
 import { fakeFetch, fakeVault, json, lockOpts, readEventsSync, testConfig, tmpDir } from "./fixtures/helpers.mjs";
 
 const NOW = Date.parse("2026-11-16T10:00:00Z");
@@ -233,13 +232,7 @@ test("a Codex verdict: ok, a full login, a signed-out login, a failure", () => {
 	assert.throws(() => makeProviderEvent({ provider: "claude", asked: "flag", lane: "pool", exitCode: 0 }, NOW), /writes no provider event/);
 });
 
-test("the job service: only a body that names Codex becomes a Codex job, and only a service that says so gets one", async () => {
-	const body = { jobId: "0123456789ab", kind: "judgment", prompt: "p" };
-	assert.deepEqual(runArgs({ ...body, provider: "codex" }), ["run", "--kind", "judgment", "--json", "--caller", "service", "--provider", "codex", "--timeout", "15"]);
-	assert.equal(runArgs(body).includes("--provider"), false);
-	assert.equal(bodyError({ ...body, provider: "codex" }, {}, ["claude", "codex"]), null);
-	assert.deepEqual(bodyError({ ...body, provider: "codex" }, {}), { status: 422, error: "this service runs no codex jobs" });
-	assert.equal(bodyError({ ...body, provider: "gpt" }, {}, ["claude", "codex"]).status, 400);
+test("the job service: only one that says it runs Codex gets a Codex job", async () => {
 	const remote = { role: "dev", remote: { url: "http://service.invalid", tokenField: "SERVICE_TOKEN" } };
 	const health = (providers) => fakeFetch(() => json(200, { ok: true, draining: false, ...(providers ? { providers } : {}) }));
 	assert.deepEqual((await serviceHealth("http://service.invalid", health())).providers, ["claude"]);

@@ -47,10 +47,9 @@ function fakeExec({ versions, bad = {}, ps = "" }) {
 const setup = (versions, bad, ps) => {
 	const home = tmp();
 	const root = tmp();
-	const kills = [];
 	const f = fakeExec({ versions, bad, ps });
-	const go = (o = {}) => runUpdate({ home, root, own: "1.2.0", env: {}, exec: f.exec, userHome: tmp(), kill: (pid, sig) => kills.push([pid, sig]), ...o });
-	return { home, root, kills, calls: f.calls, exec: f.exec, go };
+	const go = (o = {}) => runUpdate({ home, root, own: "1.2.0", env: {}, exec: f.exec, userHome: tmp(), ...o });
+	return { home, root, calls: f.calls, exec: f.exec, go };
 };
 
 test("C-UPD-1 update installs the newest fix or feature of the same major version", async () => {
@@ -140,21 +139,16 @@ test("C-UPD-5 a version that does not start goes back to the old one and is not 
 	assert.equal(r.action, "back");
 	assert.equal(readState(s.home).current, null);
 	assert.deepEqual(readState(s.home).failed, ["1.2.1"]);
-	assert.equal(s.kills.length, 0, "the job service is not touched");
 	assert.equal((await s.go()).action, "none");
 });
 
-test("C-UPD-5 update --back puts the version before back in service, and the job service drains", async () => {
+test("C-UPD-5 update --back puts the version before back in service", async () => {
 	const s = setup(["1.2.0", "1.2.1", "1.2.2"]);
-	fs.mkdirSync(path.join(s.home, "service"), { recursive: true });
-	fs.writeFileSync(path.join(s.home, "service", "serve.pid"), "4242\n");
 	await s.go();
-	assert.deepEqual(s.kills, [[4242, "SIGTERM"]]);
 	const r = await s.go({ own: "1.2.0", mode: "back" });
 	assert.equal(r.action, "back");
 	assert.equal(readState(s.home).current, null, "the installed command runs itself again");
 	assert.deepEqual(readState(s.home).failed, ["1.2.2"]);
-	assert.equal(s.kills.length, 2);
 	assert.equal((await s.go({ mode: "back" })).ok, false, "nothing left to go back to");
 });
 
@@ -197,7 +191,7 @@ test("C-UPD-7 three updates in a row keep a version a process or a written file 
 	// A launch file Pool Shark wrote names 1.0.0; a running process uses 1.1.0.
 	fs.mkdirSync(path.join(s.home, "bin"), { recursive: true });
 	fs.writeFileSync(path.join(s.home, "bin", "job.sh"), `exec node ${cli("1.0.0")}\n`);
-	const exec = async (file, args, opts) => (file === "ps" ? { code: 0, stdout: `node ${cli("1.1.0")} serve\n` } : s.exec(file, args, opts));
+	const exec = async (file, args, opts) => (file === "ps" ? { code: 0, stdout: `node ${cli("1.1.0")} tick\n` } : s.exec(file, args, opts));
 	let last;
 	for (const v of ['1.2.1', '1.2.2', '1.2.3']) {
 		list.push(v);

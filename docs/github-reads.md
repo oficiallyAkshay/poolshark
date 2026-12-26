@@ -30,6 +30,6 @@ GitHub ties its "not modified" answers, which cost nothing, to the token that as
 
 `poolshark lend github-reads` gives nothing while every app of the group is reported spent, and exits 3 with the time the first has room again. The wrapper saves "nothing to lend" until that time, so reads go straight to the login with no Pool Shark process. Reads at the same moment make one lend.
 
-## Check a cell reads with a lent token
+## Check a machine reads with a lent token
 
-On a job service cell (or any machine), run `poolshark gh check owner/name 123` with a pull request you can read. It runs `gh pr view` through the wrapper, then reads the call log for that call. It prints `ok: pull request read with a lent token (app:<pool name>)` and exits 0 only when a lent app token answered. It prints `not lent: ...` and exits 1 when the login answered (the reason is `nolend`, `refused` or `ratelimit`), when the wrapper wrote no line (it is not first on `PATH`, or the state folder differs), or when the read failed. It prints no token, title or body.
+On any machine, run `poolshark gh check owner/name 123` with a pull request you can read. It runs `gh pr view` through the wrapper, then reads the call log for that call. It prints `ok: pull request read with a lent token (app:<pool name>)` and exits 0 only when a lent app token answered. It prints `not lent: ...` and exits 1 when the login answered (the reason is `nolend`, `refused` or `ratelimit`), when the wrapper wrote no line (it is not first on `PATH`, or the state folder differs), or when the read failed. It prints no token, title or body.
