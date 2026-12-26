@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { prePushHook } from "../../src/engine/repo-job.mjs";
 
 const CLI = fileURLToPath(new URL("../../src/cli.mjs", import.meta.url));
 const BRANCH = "of/T-1";
@@ -188,4 +189,21 @@ test("cancel while the clone runs: the job line comes before the clone, and the 
 	assert.notEqual(r.code, 0, "the cancelled job does not end as done");
 	assert.doesNotMatch(w.said(), /cwd /, "no agent ran");
 	assert.equal(git(w.origin, "rev-parse", BRANCH), git(w.clone, "rev-parse", "HEAD"), "the branch did not move");
+});
+
+test("the push guard lets a job push only its own branch, never a delete", () => {
+	const hook = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "repo-job-hook-")), "pre-push");
+	fs.writeFileSync(hook, prePushHook("feature/x"), { mode: 0o700 });
+	const push = (line) => {
+		try {
+			execFileSync(hook, [], { input: `${line}\n`, stdio: ["pipe", "ignore", "ignore"] });
+			return 0;
+		} catch (e) {
+			return e.status;
+		}
+	};
+	const sha = "1".repeat(40);
+	assert.equal(push(`refs/heads/feature/x ${sha} refs/heads/feature/x ${sha}`), 0);
+	assert.equal(push(`refs/heads/feature/x ${sha} refs/heads/main ${sha}`), 1);
+	assert.equal(push(`(delete) ${"0".repeat(40)} refs/heads/feature/x ${sha}`), 1);
 });

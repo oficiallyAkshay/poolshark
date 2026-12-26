@@ -16,7 +16,9 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { EVENT_LANES } from "./events.mjs";
 import { withLock } from "./lock.mjs";
+import { JOB_ID_RE } from "./remote.mjs";
 import { writeState } from "./state-file.mjs";
 
 export const RUNNING_FILE = "credit-running.json";
@@ -24,9 +26,8 @@ export const RUNNING_FILE = "credit-running.json";
 export const RUNNING_GRACE_MS = 2 * 60_000;
 /** A step's deadline is at most this long after its start (the longest batch wait is 12 hours). */
 export const RUNNING_MAX_MS = 13 * 60 * 60_000;
-export const RUNNING_LANES = Object.freeze(["credit", "batch", "agent", "api"]);
+export const RUNNING_LANES = Object.freeze([...EVENT_LANES, "api"]);
 export const POST_TIMEOUT_MS = 5000;
-const ID_RE = /^[0-9a-f]{12}$/;
 const KEY_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
 const HOSTS = ["production", "dev"];
 
@@ -55,7 +56,7 @@ export function isRunning(job, { host, now, alive = pidAlive }) {
 /** Why a job entry is not one this file may hold, or null. host is checked too. */
 export function entryFault(job) {
 	if (!job || typeof job !== "object" || Array.isArray(job)) return "the job is not an object";
-	if (!ID_RE.test(job.id ?? "")) return "id must be 12 hex characters";
+	if (!JOB_ID_RE.test(job.id ?? "")) return "id must be 12 hex characters";
 	if (job.key !== null && !KEY_RE.test(job.key ?? "")) return "key must be null or a key name";
 	if (!RUNNING_LANES.includes(job.lane)) return `lane must be one of ${RUNNING_LANES.join(", ")}`;
 	const start = Date.parse(job.started_at);
@@ -112,7 +113,7 @@ export function createPublisher(d) {
 		if (!remote) return;
 		if (token === undefined) token = (await d.keyWalk?.named?.(remote.tokenField)) ?? null;
 		if (!token) return;
-		await d.fetch(`${remote.url.replace(/\/+$/, "")}/credit-running`, {
+		await d.fetch(`${remote.url}/credit-running`, {
 			method: "POST",
 			headers: { authorization: `Bearer ${token}`, "x-protocol-version": "1", "content-type": "application/json" },
 			body: JSON.stringify(body),

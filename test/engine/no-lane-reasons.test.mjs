@@ -4,8 +4,8 @@ import http from "node:http";
 import { test } from "node:test";
 import { main } from "../../src/engine/cli.mjs";
 import { EXIT, NO_LANE_REASONS } from "../../src/engine/settings.mjs";
-import { createService } from "../../src/service/index.mjs";
 import { capture, fakeVault, lockOpts, testConfig, tmpDir } from "./fixtures/helpers.mjs";
+import { standInService } from "./fixtures/stand-in-service.mjs";
 
 const JOB = "0123456789ab";
 const TOKEN = "made-up-service-token";
@@ -18,15 +18,6 @@ async function closedPort() {
 	const { port } = server.address();
 	await new Promise((resolve) => server.close(resolve));
 	return port;
-}
-
-/** A real job service on a free port, holding the repository `app`. */
-async function liveService(t, over = {}) {
-	const config = testConfig({ service: { port: 1, tokenField: "TEST_SERVED_TOKEN", repos: { app: "/clones/app" } } }, tmpDir("svc"));
-	const s = createService({ config, token: TOKEN, command: ["node", "cli.mjs"], env: {}, exec: async () => ({ code: 0, stdout: "{}", stderr: "" }), ...over });
-	await new Promise((resolve) => s.server.listen(0, "127.0.0.1", resolve));
-	t.after(() => new Promise((resolve) => s.server.close(resolve)));
-	return `http://127.0.0.1:${s.server.address().port}`;
 }
 
 async function run(argv, { url = "http://127.0.0.1:1", vaultValues = { TEST_SERVICE_TOKEN: TOKEN }, poolList = null, remote = true } = {}) {
@@ -47,19 +38,19 @@ test("a client pointed at a closed port: reason=unreachable, exit 3", async () =
 });
 
 test("an empty token store: reason=no-token, exit 3", async (t) => {
-	const r = await run(["--kind", "judgment", "--", "p"], { url: await liveService(t), vaultValues: {} });
+	const r = await run(["--kind", "judgment", "--", "p"], { url: (await standInService(t, { token: TOKEN })).url, vaultValues: {} });
 	assert.equal(r.code, EXIT.NO_LANE);
 	assert.match(r.stderr, line("no-token"));
 });
 
 test("a token the service refuses: reason=no-token, exit 3", async (t) => {
-	const r = await run(["--kind", "judgment", "--", "p"], { url: await liveService(t), vaultValues: { TEST_SERVICE_TOKEN: "made-up-wrong-token" } });
+	const r = await run(["--kind", "judgment", "--", "p"], { url: (await standInService(t, { token: TOKEN })).url, vaultValues: { TEST_SERVICE_TOKEN: "made-up-wrong-token" } });
 	assert.equal(r.code, EXIT.NO_LANE);
 	assert.match(r.stderr, line("no-token"));
 });
 
 test("--repo with a name the service does not hold: reason=repo-not-listed, exit 1 as before", async (t) => {
-	const url = await liveService(t);
+	const url = (await standInService(t, { token: TOKEN })).url;
 	const live = await run(["--kind", "judgment", "--repo", "other", "--branch", "b", "--", "p"], { url });
 	assert.equal(live.code, EXIT.FAILED);
 	assert.match(live.stderr, line("repo-not-listed"));

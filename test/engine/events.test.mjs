@@ -14,7 +14,7 @@ test("an event is typed, names its caller and lands in the UTC day's file", asyn
 	const [e] = await readEvents(dir, NOW);
 	assert.deepEqual(
 		{ ...e, detail: e.detail.length },
-		{ at: "2026-11-16T23:59:59.000Z", type: "credit", caller: "book-pass", lane: "batch", outcome: "pending", result: "pending", status: 200, key: null, input_tokens: 4, output_tokens: 1, reported_cost_usd: 0.01, detail: 200 },
+		{ at: "2026-11-16T23:59:59.000Z", type: "credit", caller: "book-pass", lane: "batch", outcome: "pending", result: "pending", status: 200, key: null, key_source: null, input_tokens: 4, output_tokens: 1, reported_cost_usd: 0.01, detail: 200 },
 	);
 });
 

@@ -66,3 +66,27 @@ test('the corner cell of the results table has a name for screen readers', () =>
   const head = html.match(/<table class="res">\s*<thead>(.*?)<\/thead>/s)[1];
   for (const th of head.match(/<th>.*?<\/th>/g)) assert.notEqual(th.replace(/<[^>]+>/g, '').trim(), '', th);
 });
+
+test('the claimed reset chip draws ink on the amber fill at 4.5:1 or better', () => {
+  for (const sel of ['.tk-claimed .tk-t', '.tk-claimed .tk-i', '.tk-claimed .tk-s']) {
+    const body = css.match(new RegExp(sel.replace(/\./g, '\\.') + '\\{([^}]*)\\}'))[1];
+    const colour = body.match(/(?:fill|stroke):var\(--([\w-]+)\)/)?.[1];
+    assert.equal(colour, 'ink', sel);
+  }
+  assert.ok(ratio(vars.ink, vars.amber) >= 4.5, `ink on amber is ${ratio(vars.ink, vars.amber).toFixed(2)}:1`);
+});
+
+test('touch controls are 44 px and no monospace text is under 14 px', () => {
+  assert.match(css, /\.seg button\{[^}]*height:44px/);
+  assert.match(css, /\.rt-replay\{[^}]*height:44px/);
+  assert.match(css, /\.re-b button\{width:44px;height:44px/);
+  assert.match(css, /\.re-def\{[^}]*min-height:44px/);
+  const small = [...css.matchAll(/font:\d+ ([\d.]+)px var\(--mono\)/g)].filter((m) => parseFloat(m[1]) < 14);
+  assert.equal(small.length, 0, small.map((m) => m[0]).join(', '));
+});
+
+test('the header patch has an empty alt and no two images share an alt', () => {
+  assert.match(html, /class="mark-patch"[^>]*alt=""/);
+  const alts = [...html.matchAll(/<img[^>]*\salt="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(new Set(alts).size, alts.length, alts.join('|'));
+});

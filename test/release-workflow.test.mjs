@@ -1,4 +1,4 @@
-// The release workflow publishes the tagged commit with no per-release hash approval (owner, 2026-12-19).
+// The release workflow releases every merge with pending changesets, with no hand step.
 // It publishes straight to latest, so the trusted publisher needs no dist-tag permission, and it then
 // proves the registry holds the built tarball.
 import { test } from 'node:test';
@@ -31,6 +31,20 @@ test('engines.node is the floor of the node-version every workflow uses, and CI 
   assert.match(workflows.find((w) => w.f === 'ci.yml').yml, /run: npm test/);
 });
 
+test('CI refuses a change to a shipped changeset, with the tags it needs to see one', () => {
+  const ci = workflows.find((w) => w.f === 'ci.yml').yml;
+  assert.match(ci, /fetch-depth: 0/);
+  assert.match(ci, /run: node scripts\/release\.mjs check\n/);
+});
+
+test('the required check runs Spillproof as one step, pinned to a full commit, and no workflow runs it as its own job', () => {
+  const ci = workflows.find((w) => w.f === 'ci.yml').yml;
+  assert.match(ci, /^\s+uses: oficiallyAkshay\/spillproof@[0-9a-f]{40} # v\d+\.\d+\.\d+$/m);
+  assert.doesNotMatch(ci, /spillproof@[0-9a-f]{40}[^\n]*\n\s+with:/);
+  assert.deepEqual([...ci.matchAll(/^  ([\w-]+):\n    runs-on:/gm)].map((m) => m[1]), ['ci']);
+  for (const w of workflows.filter((x) => x.f !== 'ci.yml')) assert.doesNotMatch(w.yml, /spillproof/i, w.f);
+});
+
 test('every workflow that runs node sets up its Node version first', () => {
   for (const w of workflows) {
     const at = w.yml.search(/^[^#\n]*\bnode [\w./-]+\.m?js\b/m);
@@ -49,29 +63,21 @@ test('the Pages deploy fills the hero counts before it uploads the site', () => 
   assert.ok(fill < pages.indexOf('actions/upload-pages-artifact@'), 'fill comes before the upload');
 });
 
-test('the first job refuses, before the tests, a version the registry already holds', async () => {
-  const { execFileSync } = await import('node:child_process');
-  const { mkdtempSync, writeFileSync, chmodSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  const check = yml.slice(yml.indexOf('\n  check:'), yml.indexOf('\n  build:'));
-  const at = check.indexOf('- name: Refuse when the registry already holds this version');
-  assert.ok(at >= 0, 'the check job has the step');
-  assert.ok(check.indexOf('actions/checkout@') < at, 'the step reads a checked-out package.json');
-  const script = check.slice(at).split('run: |\n')[1].split('\n').filter((l) => l.startsWith('          ')).map((l) => l.slice(10)).join('\n');
-  const runStep = (registryHolds) => {
-    const dir = mkdtempSync(join(tmpdir(), 'release-check-'));
-    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'sample-pkg', version: '1.2.3' }));
-    const npm = join(dir, 'npm');
-    writeFileSync(npm, registryHolds ? '#!/bin/sh\n[ "$2" = "sample-pkg@1.2.3" ] && echo 1.2.3\n' : '#!/bin/sh\necho "npm error 404" >&2\nexit 1\n');
-    chmodSync(npm, 0o755);
-    try {
-      execFileSync('bash', ['-e', '-c', script], { cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }, stdio: 'pipe' });
-      return 'passed';
-    } catch (e) {
-      return String(e.stdout);
-    }
-  };
-  assert.match(runStep(true), /refused: the registry already holds sample-pkg@1\.2\.3/);
-  assert.equal(runStep(false), 'passed');
+test('a merge to main starts the release, runs one at a time, and checks before it publishes', () => {
+  assert.match(yml, /^on:\n  push:\n    branches: \[main\]/m);
+  assert.match(yml, /concurrency:\n  group: release\n  cancel-in-progress: false/);
+  const at = (needle) => yml.indexOf(needle);
+  assert.ok(at('npm test') > 0 && at('npm test') < at('release.mjs smoke'));
+  assert.ok(at('release.mjs smoke') < at('npm publish ./dist'));
+  assert.ok(at('npm publish ./dist') < at('gh release create'), 'the tag comes last, so a failure leaves it as it was');
+  assert.match(yml, /npm publish [^\n]*--provenance/);
+});
+
+// npm can take minutes to serve a version it just took; a check that gives up early leaves the release with no tag,
+// and every later merge then plans the same version again and fails.
+test('the registry check waits at least 5 minutes for the new version before it gives up', () => {
+  const check = yml.slice(yml.indexOf('- name: Check the registry holds the built tarball'));
+  const tries = Number(/for _ in \$\(seq 1 (\d+)\)/.exec(check)?.[1]);
+  const pause = Number(/^\s+sleep (\d+)$/m.exec(check)?.[1]);
+  assert.ok(tries * pause >= 300, `the check waits ${tries * pause} seconds`);
 });

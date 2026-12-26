@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { appJwt, githubBudget, mintGithubAppToken, pemOf } from "../../src/sources/github-apps.mjs";
+import { appJwt, appRows, canWrite, githubBudget, hasAdmin, mintGithubAppToken, pemOf, takesToken } from "../../src/sources/github-apps.mjs";
 import { lend, report } from "../../src/sources/lend.mjs";
 import { createLinearGroups } from "../../src/sources/linear-groups.mjs";
 import { createEnvSecrets } from "../../src/secret-adapters/env.mjs";
@@ -94,4 +94,65 @@ test("a key the macOS keychain printed as hex, or one with \\n for each line bre
 	const { f } = fakeGithub();
 	const m = await mintGithubAppToken("POOL1", { secrets: env({ GITHUB_APP_POOL1_PRIVATE_KEY: Buffer.from(PEM).toString("hex") }), fetch: f, now: () => T });
 	assert.equal(m.token, "ghs_fake");
+});
+
+test("a scoped mint names the repositories (owner cut off) and permissions in the token request, and no scope sends no body", async () => {
+	const bodies = [];
+	const f = async (url, opts = {}) => {
+		if (/access_tokens$/.test(url)) {
+			bodies.push(opts.body);
+			return { ok: true, status: 201, json: async () => ({ token: "ghs_fake", expires_at: new Date(T + 3_600_000).toISOString() }) };
+		}
+		return { ok: true, status: 200, json: async () => [{ id: 77 }] };
+	};
+	const secrets = env();
+	await mintGithubAppToken("POOL1", { secrets, fetch: f, now: () => T, repositories: ["owner/scratch"], permissions: { contents: "write", pull_requests: "write" } });
+	await mintGithubAppToken("POOL1", { secrets, fetch: f, now: () => T });
+	assert.deepEqual(JSON.parse(bodies[0]), { repositories: ["scratch"], permissions: { contents: "write", pull_requests: "write" } });
+	assert.equal(bodies[1], undefined);
+});
+
+test("doctor rows show each GitHub app's permissions, and warn when a read group holds a writer or a write group holds an admin", async () => {
+	const secrets = env({ GITHUB_APP_WRITER_ID: "5", GITHUB_APP_WRITER_PRIVATE_KEY: PEM, GITHUB_APP_ADMIN_ID: "6", GITHUB_APP_ADMIN_PRIVATE_KEY: PEM });
+	const answers = { 123: { metadata: "read", contents: "read" }, 5: { contents: "write", pull_requests: "write" }, 6: { administration: "admin", contents: "write" } };
+	const f = async (url, opts) => {
+		const id = JSON.parse(Buffer.from(opts.headers.Authorization.split(".")[1], "base64url")).iss;
+		return { ok: true, status: 200, json: async () => ({ permissions: answers[id] }) };
+	};
+	const groups = createLinearGroups({ file: "", fallback: { groups: { "github-reads": ["POOL1", "WRITER"], "github-merges": ["WRITER"], "github-bad": ["ADMIN"], pages: ["X"] }, default: "github-reads", write: ["github-merges", "github-bad"] } });
+	const rows = await appRows({ groups, secrets, fetch: f, now: () => T });
+	const by = (name, g) => rows.find((r) => r.name === name && r.detail.includes(`group ${g}:`));
+	assert.equal(rows.length, 4, "the pages group holds no GitHub app and gets no row");
+	assert.equal(by("github-app pool1", "github-reads").warn, undefined);
+	assert.match(by("github-app pool1", "github-reads").detail, /in read group github-reads: contents=read, metadata=read$/);
+	assert.match(by("github-app writer", "github-reads").detail, /warning: a read group holds an app that can write/);
+	assert.equal(by("github-app writer", "github-merges").warn, undefined);
+	assert.match(by("github-app writer", "github-merges").detail, /in write group github-merges: contents=write, pull_requests=write$/);
+	assert.match(by("github-app admin", "github-bad").detail, /warning: a write group holds an app with admin rights/);
+	assert.ok(rows.every((r) => r.ok === true));
+});
+
+test("a doctor row for an app whose permissions cannot be read warns in words with no value", async () => {
+	const groups = createLinearGroups({ file: "", fallback: { groups: { "github-reads": ["POOL1"] }, default: "github-reads" } });
+	const f = async () => ({ ok: false, status: 401, json: async () => ({}) });
+	const rows = await appRows({ groups, secrets: env(), fetch: f, now: () => T });
+	assert.equal(rows.length, 1);
+	assert.ok(rows[0].warn && /could not be read.*401/.test(rows[0].detail));
+	assert.ok(!JSON.stringify(rows).includes("BEGIN"));
+});
+
+test("canWrite and hasAdmin read a permission set", () => {
+	assert.equal(canWrite({ contents: "read" }), false);
+	assert.equal(canWrite({ contents: "read", issues: "write" }), true);
+	assert.equal(hasAdmin({ issues: "write" }), false);
+	assert.equal(hasAdmin({ administration: "admin" }), true);
+	assert.equal(canWrite(undefined), false);
+});
+
+test("takesToken asks for the rate limit, which costs no call, and says whether GitHub took the token", async () => {
+	const seen = [];
+	const f = (status) => async (url, o) => (seen.push([url, o.headers.authorization]), { ok: status < 400, status });
+	assert.equal(await takesToken("t1", { fetch: f(200) }), true);
+	assert.equal(await takesToken("t1", { fetch: f(401) }), false);
+	assert.deepEqual(seen[0], ["https://api.github.com/rate_limit", "Bearer t1"]);
 });

@@ -56,6 +56,16 @@ test("run flags are checked", () => {
 	assert.equal(parseDuration("5m"), 300_000);
 });
 
+test("a value flag given twice is refused by name, so a second tool list never replaces the first", () => {
+	assert.equal(parse("--kind", "mechanical", "--disallowed-tools", "Bash", "--disallowed-tools", "WebFetch", "--", "p").error, "--disallowed-tools is given twice; give it once");
+	assert.equal(parse("--kind", "mechanical", "--model=m1", "--model", "m2", "--", "p").error, "--model is given twice; give it once");
+	assert.equal(parse("--kind", "mechanical", "--json", "--json", "--", "p").json, true);
+	assert.equal(parse("--kind", "mechanical", "--json=yes", "--", "p").error, "--json takes no value");
+	assert.equal(parse("--kind", "mechanical", "stray", "--", "p").error, "unknown argument stray");
+	assert.equal(parse("--kind", "mechanical", "--system", "-be brief", "--", "a", "--b").system, "-be brief");
+	assert.equal(parse("--kind", "mechanical", "--", "a", "--b").prompt, "a --b");
+});
+
 test("a deny-settings file holds only a permissions block", () => {
 	assert.equal(denySettingsError('{"permissions":{"deny":["Bash"]}}'), null);
 	assert.match(denySettingsError("{bad"), /not JSON/);
@@ -190,7 +200,7 @@ test("each exit code has its own stderr line", async () => {
 	const spent = fakeFetch(() => apiError(402, "billing_error", "credit balance is too low"));
 	const noLane = setup({ fetch: spent, poolList: null });
 	assert.equal(await noLane.run(["run", "--kind", "mechanical", "--json", "--", "p"]), EXIT.NO_LANE);
-	assert.equal(noLane.out.stderr, "[lanes] lane=none reason=accounts-full every account and key is at its limit (pool: account list unavailable; credit credit: unavailable (credit: every key is spent))\n");
+	assert.equal(noLane.out.stderr, "[lanes] lane=none reason=accounts-full no account, login or key here can take this job (pool: account list unavailable; credit credit: unavailable (credit: every key is spent))\n");
 	assert.equal(JSON.parse(noLane.out.stdout).result, null);
 	const failed = setup({ exec: async () => ({ code: 1, stdout: "", stderr: "broke" }) });
 	assert.equal(await failed.run(["run", "--kind", "judgment", "--", "p"]), EXIT.FAILED);
