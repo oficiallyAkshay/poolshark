@@ -354,10 +354,11 @@ async function sendJob({ job, d }) {
 }
 
 /** The submit and poll against one service machine. `outcome: "unavailable"` means that machine did not take the job. */
-async function submitTo({ job, d, remote, jobId, patient }) {
+async function submitTo({ job, d, remote, jobId: ownId, patient }) {
 	const sleep = d.sleep ?? abortableSleep(d.signal);
 	// The service took no job yet, so a stop during a wait sends nothing more.
 	const notSent = { outcome: "unavailable", detail: "stopped before the job was sent again" };
+	let jobId = ownId;
 	const body = { protocol: PROTOCOL_VERSION, jobId, kind: job.kind, prompt: job.system ? `${job.system}\n\n${job.prompt}` : job.prompt, detach: true };
 	if (job.model) body.model = job.model;
 	if (job.timeoutMs !== undefined) body.timeoutMin = Math.ceil(job.timeoutMs / 60_000);
@@ -407,6 +408,8 @@ async function submitTo({ job, d, remote, jobId, patient }) {
 	// The service has seen this id: the job was sent before, so it is never run again here or there.
 	if (res.status === 409 && json?.seen === true) return { outcome: "unknown", settled: true, jobId, detail: `the job service has already seen job ${jobId}; read it with ${d.config.name} collect ${jobId}` };
 	if (res.status !== 202) return remoteVerdict(res.status, json);
+	// A service that makes its own job ids names the one it gave in its answer: that id is the job there, so it is the one polled.
+	if (typeof json?.jobId === "string" && json.jobId && json.jobId !== jobId) jobId = json.jobId;
 	// A batch is a cheaper, slower way the caller allows, not one it needs: the job runs, and the caller is told how.
 	if (job.batchable || job.batchTimeoutMs !== undefined) d.stderr?.(`[${d.config.name}] job ${jobId} runs now, not as a batch: the job service has no batch lane, so --batchable and --batch-timeout do nothing there\n`);
 	if (job.detach) return { outcome: "pending", jobId, intentId: jobId, detail: `job ${jobId} was sent detached` };
