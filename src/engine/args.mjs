@@ -11,7 +11,7 @@ import { JOB_ID_RE } from "./remote.mjs";
 
 export const MAX_BATCH_TIMEOUT_MS = 12 * 60 * 60 * 1000;
 const VALUE_FLAGS = ["kind", "model", "cwd", "permission-mode", "allowed-tools", "add-dir", "system", "max-tokens", "batch-timeout", "timeout", "repo", "branch", "caller", "deny-settings", "disallowed-tools", "env-allow", "batch-jobs", "column", "job-id", "provider"];
-const BOOL_FLAGS = ["batchable", "credit-only", "text-only", "dry-run", "json"];
+const BOOL_FLAGS = ["batchable", "credit-only", "text-only", "dry-run", "json", "detach"];
 const PERMISSION_MODE_RE = /^[A-Za-z][A-Za-z-]*$/;
 const REPO_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const BRANCH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/;
@@ -92,6 +92,7 @@ export function parseRunArgs(rest, config) {
 		if (!(out.batchJobs >= 1)) return { error: "--batch-jobs must be a whole number from 1" };
 		if (!out.dryRun) return { error: "--batch-jobs goes with --dry-run: it asks whether a batch fits, and starts nothing" };
 	}
+	if (out.detach && !config.remote) return { error: "--detach needs a job service: this machine is not set up to reach one" };
 	if (out.provider === "codex") {
 		const unfit = codexRefusal(out);
 		if (unfit) return { error: `--provider codex does not take this job: ${unfit}` };
