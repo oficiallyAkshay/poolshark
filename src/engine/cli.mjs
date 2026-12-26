@@ -210,6 +210,7 @@ function routerDeps({ config, deps, io, env, keyWalk, fetch }) {
 		now: deps.now,
 		sleep: deps.sleep,
 		signal: deps.signal,
+		holdStop: deps.holdStop,
 		marker: io.marker,
 		stderr: io.stderr,
 		events: deps.events,
@@ -500,6 +501,8 @@ export async function report(res, { config, args, io, hook }) {
 
 /**
  * The process entry: check the config, wire SIGTERM to an abort signal, run main and exit with its code.
+ * While a job is on the job service (`holdStop`), SIGINT does the same and a repeated signal does not end the process, so
+ * the job there can be stopped first (the starting command passes on a signal the terminal already sent to both).
  * `proc` defaults to the real process; tests pass a stand-in.
  */
 export async function entry(rawConfig, providers = {}, proc = process) {
@@ -512,13 +515,19 @@ export async function entry(rawConfig, providers = {}, proc = process) {
 		return EXIT.USAGE;
 	}
 	const ac = new AbortController();
-	const onTerm = () => {
+	const onTerm = (signal = "SIGTERM") => {
 		// The time of the signal rides on the abort reason: runJob names it on the failure line.
-		const reason = new Error("SIGTERM");
+		const reason = new Error(signal);
 		reason.at = new Date((providers.now ?? Date.now)()).toISOString();
 		ac.abort(reason);
 	};
 	proc.once("SIGTERM", onTerm);
+	const HELD = ["SIGINT", "SIGTERM"];
+	const holdStop = () => {
+		const held = HELD.map((signal) => [signal, () => onTerm(signal)]);
+		for (const [signal, on] of held) proc.on(signal, on);
+		return () => held.forEach(([signal, on]) => proc.removeListener(signal, on));
+	};
 	const io = {
 		stdout: (chunk) => new Promise((resolve, reject) => proc.stdout.write(chunk, (err) => (err ? reject(err) : resolve()))),
 		stderr: (text) => proc.stderr.write(text),
@@ -528,7 +537,7 @@ export async function entry(rawConfig, providers = {}, proc = process) {
 	};
 	let code;
 	try {
-		code = await main(proc.argv.slice(2), { config, deps: { ...providers, env: providers.env ?? proc.env, signal: ac.signal }, io });
+		code = await main(proc.argv.slice(2), { config, deps: { ...providers, env: providers.env ?? proc.env, signal: ac.signal, holdStop }, io });
 	} catch (e) {
 		proc.stderr.write(`[${config.name}] fatal: ${String(e?.message ?? e).slice(0, 300)}\n`);
 		code = EXIT.FAILED;

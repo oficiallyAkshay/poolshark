@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
 import { test } from "node:test";
 import { main } from "../../src/engine/cli.mjs";
 import { otherBranchPushRefusal, pollJob, PROTOCOL_VERSION, remoteBlockReason, remoteVerdict } from "../../src/engine/remote.mjs";
 import { EXIT } from "../../src/engine/settings.mjs";
-import { KEY_A, capture, fakeFetch, fakeVault, json, lockOpts, testConfig } from "./fixtures/helpers.mjs";
+import { KEY_A, capture, fakeFetch, fakeVault, json, lockOpts, testConfig, tmpDir } from "./fixtures/helpers.mjs";
 
 const JOB = "0123456789ab";
 const devConfig = (over = {}) => testConfig({ role: "dev", remote: { url: "http://service:8000/", tokenField: "TEST_SERVICE_TOKEN" }, keyPattern: "^NO_CREDIT_[A-Z]+$", ...over });
@@ -87,6 +91,15 @@ test("a redirection after a push is not a branch name", () => {
 		assert.equal(otherBranchPushRefusal(`git push origin HEAD:feature/x ${tail}`, "feature/x"), null, tail);
 		assert.match(String(otherBranchPushRefusal(`git push origin HEAD:main ${tail}`, "feature/x")), /push to branch main/, tail);
 	}
+});
+
+test("a closing mark after a branch name is not part of it", () => {
+	for (const mark of ["`", "\\`", "`.", ")", ").", "**", "]", "}", '"', '".', "'", "”", "’", ",", ":", ";", "!", "?", "...", "…"]) {
+		assert.equal(otherBranchPushRefusal(`run git push origin feature/x${mark}`, "feature/x"), null, mark);
+		assert.equal(otherBranchPushRefusal(`run git push origin HEAD:feature/x${mark}`, "feature/x"), null, mark);
+		assert.match(String(otherBranchPushRefusal(`run git push origin main${mark}`, "feature/x")), /push to branch main,/, mark);
+	}
+	assert.match(String(otherBranchPushRefusal("git push origin feature/x_", "feature/x")), /branch feature\/x_,/, "a mark a branch name may end with stays");
 });
 
 test("safeguards that only a local run honours are refused for the service, never dropped", () => {
@@ -305,7 +318,7 @@ test("an abort stops polling before a fetch and after a sleep, and a sleep that 
 	const fetchMid = running();
 	const v = await pollJob({ fetch: fetchMid, signal: mid.signal, sleep: async () => mid.abort() }, remote, JOB, Date.now() + 60_000);
 	assert.equal(v.aborted, true);
-	assert.equal(fetchMid.calls.length, 1, "no request after the sleep that the abort cut");
+	assert.equal(fetchMid.calls.filter((c) => c.url.includes("/jobs/")).length, 1, "no request after the sleep that the abort cut");
 	const slow = new AbortController();
 	// The sleep is a long poll wait, so only the abort can end it before the test times out. It starts when it listens for the abort.
 	let asleep;
@@ -345,7 +358,8 @@ test("a client that gets SIGTERM while it polls settles at exit 5 with line 1 al
 	const deps = { vault: fakeVault({ values: { TEST_SERVICE_TOKEN: "service-token" } }), env: {}, lockOpts, fetch, now: () => Date.parse("2026-11-16T10:00:00Z"), signal: ac.signal, readPoolList: async () => null };
 	assert.equal(await main(["run", "--job-id", JOB, "--kind", "judgment", "--", "sigterm while polling"], { config: devConfig(), deps, io: out.io }), EXIT.SETTLED);
 	assert.match(out.stderr, new RegExp(`\\[lanes\\] settled: lanes got SIGTERM at ${at.replaceAll(".", "\\.")} \\(a host restart or its caller\\)\\. It may be billed; do not re-run\\n`));
-	assert.equal(fetch.calls.filter((c) => c.url.includes("/jobs/")).length, 1, "polling stopped at the abort");
+	assert.equal(fetch.calls.filter((c) => c.url.includes("/jobs/") && !c.url.endsWith("/cancel")).length, 1, "polling stopped at the abort");
+	assert.equal(fetch.calls.filter((c) => c.url.endsWith("/cancel")).length, 1, "the job it sent is stopped");
 });
 
 test("a --repo job with a branch that is not pushed exits 2 before anything starts", async () => {
@@ -453,6 +467,8 @@ test("a stop aborts a pending POST /run, and every other request to the service 
 	const seen = [];
 	// The service never answers: each request ends only when its signal aborts.
 	const fetch = (url, init) => {
+		// After the stop only the cancel of the sent job goes out, on its own time limit.
+		if (stop.signal.aborted) return Promise.resolve(json(200, { state: "cancelled" }));
 		seen.push({ path: new URL(url).pathname, signal: init.signal });
 		return new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true }));
 	};
@@ -468,4 +484,162 @@ test("a stop aborts a pending POST /run, and every other request to the service 
 	assert.equal(repos, null);
 	assert.equal(poll.aborted, true, "a stopped poll ends as stopped");
 	assert.deepEqual(health, { reachable: false, draining: false }, "a stopped health request ends at once as not reachable");
+});
+
+/** The time between two questions about the job, in seconds, for a service that answers `polls` of them with "running". */
+async function askTimes(polls, routes = {}, answerIn = () => 0) {
+	const at = [];
+	const urls = [];
+	const clock = { t: 0 };
+	const fetch = fakeFetch((url) => {
+		const u = new URL(url);
+		if (u.pathname === "/version") return routes.version ?? json(404, {});
+		at.push(clock.t / 1000);
+		urls.push(u.search);
+		clock.t += answerIn(at.length);
+		return at.length <= polls ? json(202, { status: "running" }) : json(200, { jobId: JOB, exitCode: 0, result: "done" });
+	});
+	const v = await pollJob({ config: devConfig(), fetch, now: () => clock.t, sleep: async (ms) => (clock.t += ms) }, { url: "http://service:8000", token: "t" }, JOB, 10 * 60_000);
+	assert.equal(v.text, "done");
+	return { at, urls };
+}
+
+test("a service that cannot wait is asked after 1, 2, 4 ... seconds, at most 20", async () => {
+	assert.deepEqual((await askTimes(7)).at, [0, 1, 3, 7, 15, 31, 51, 71]);
+});
+
+test("a service that can wait holds the question until the job ends; one that answers early is asked with pauses", async () => {
+	const version = json(200, { waits: true });
+	const held = await askTimes(3, { version }, (n) => (n === 1 ? 0 : n === 4 ? 500 : 20_000));
+	assert.deepEqual(held.at, [0, 0, 20, 40], "no pause between two held questions");
+	assert.deepEqual(held.urls, ["?steps=1", ...Array(3).fill("?steps=1&waitMs=20000")]);
+	assert.deepEqual((await askTimes(4, { version: json(200, { waits: true }) })).at, [0, 0, 1, 3, 7], "a service that does not hold the question is not asked in a tight loop");
+});
+
+test("--max-tokens and --text-only go to a service that lists them; else the job runs on this machine", async () => {
+	const argv = ["run", "--kind", "judgment", "--max-tokens", "500", "--text-only", "--caller", "tool:a", "--", "p"];
+	const done = { "POST /run": () => json(202, { jobId: JOB }), [`GET /jobs/${JOB}`]: () => json(200, { jobId: JOB, exitCode: 0, result: "there" }) };
+	const able = service({ ...done, "GET /version": () => json(200, { callOptions: ["maxTokens", "textOnly"] }) });
+	const s = localSetup(able);
+	assert.equal(await s.run(argv), EXIT.OK);
+	assert.equal(s.out.stdout, "there\n");
+	const body = able.calls.find((c) => c.url.endsWith("/run")).body;
+	assert.deepEqual([body.maxTokens, body.textOnly, body.caller], [500, true, "tool:a"]);
+	for (const [version, why] of [
+		[() => json(404, {}), /does not take --max-tokens and --text-only/],
+		[() => json(200, { callOptions: ["maxTokens"] }), /does not take/],
+		[() => json(401, {}), /refused the token/],
+	]) {
+		const fetch = service({ ...done, "GET /version": version });
+		const here = localSetup(fetch);
+		assert.equal(await here.run(argv), EXIT.OK);
+		assert.equal(here.out.stdout, "local answer\n");
+		assert.equal(fetch.calls.some((c) => c.url.endsWith("/run")), false);
+		const plan = localSetup(fetch);
+		await plan.run([...argv.slice(0, -2), "--dry-run", "--json", "--", "p"]);
+		assert.match(JSON.parse(plan.out.stdout).skipped[0], why);
+	}
+	const plain = service(done);
+	await localSetup(plain).run(["run", "--kind", "judgment", "--", "p"]);
+	const sent = plain.calls.find((c) => c.url.endsWith("/run")).body;
+	assert.deepEqual([sent.maxTokens, sent.textOnly], [undefined, undefined], "the default number is not sent as the caller's");
+	assert.match(remoteBlockReason({ kind: "judgment", repo: "r", maxTokens: 5 }), /only for a job with no repository/);
+});
+
+test("of several services only the ones that list the option get the job", async () => {
+	const config = devConfig({ remote: { urls: ["http://old:8000", "http://new:8000"], tokenField: "TEST_SERVICE_TOKEN" } });
+	const fetch = fakeFetch((url) => {
+		const u = new URL(url);
+		if (u.pathname === "/version") return json(200, u.host === "new:8000" ? { callOptions: ["maxTokens"] } : {});
+		if (u.pathname === "/run") return json(202, { jobId: JOB });
+		return json(200, { jobId: JOB, exitCode: 0, result: "x" });
+	});
+	assert.equal(await setup(fetch, config).run(["run", "--kind", "judgment", "--max-tokens", "9", "--", "p"]), EXIT.OK);
+	assert.deepEqual(fetch.calls.filter((c) => c.url.endsWith("/run")).map((c) => new URL(c.url).host), ["new:8000"]);
+});
+
+test("--batchable and --batch-timeout do not keep a job off the service, and the caller is told", async () => {
+	const s = setup(service({ "POST /run": json(202, { jobId: JOB }), [`GET /jobs/${JOB}`]: json(200, { jobId: JOB, exitCode: 0, result: "x" }) }));
+	assert.equal(await s.run(["run", "--kind", "judgment", "--batchable", "--batch-timeout", "30m", "--", "p"]), EXIT.OK);
+	assert.match(s.out.stderr, /runs now, not as a batch/);
+});
+
+test("--json of a remote job holds the model, token counts and cost the service gave", async () => {
+	const answer = { jobId: JOB, exitCode: 0, result: "x", model: "model-a", usage: { input_tokens: 12, output_tokens: 3, cache_read_input_tokens: 0, other: 5, cache_creation_input_tokens: "7" }, cost: 0.25 };
+	const fields = (r) => [r.model, r.input_tokens, r.output_tokens, r.cache_read_input_tokens, r.cache_creation_input_tokens, r.total_cost_usd];
+	const go = async (json200, argv) => {
+		const s = setup(service({ "POST /run": json(202, { jobId: JOB }), [`GET /jobs/${JOB}`]: json(200, json200) }));
+		assert.equal(await s.run(argv), EXIT.OK);
+		return fields(JSON.parse(s.out.stdout));
+	};
+	assert.deepEqual(await go(answer, ["run", "--kind", "judgment", "--json", "--", "p"]), ["model-a", 12, 3, 0, null, 0.25]);
+	assert.deepEqual(await go(answer, ["collect", JOB, "--json"]), ["model-a", 12, 3, 0, null, 0.25]);
+	assert.deepEqual(await go({ jobId: JOB, exitCode: 0, result: "x" }, ["run", "--kind", "judgment", "--model", "m", "--json", "--", "p"]), ["m", null, null, null, null, null]);
+});
+
+test("--detach returns once the service took the job, and a stop during the send leaves the job there", async () => {
+	const fetch = service({ "POST /run": json(202, { jobId: JOB }) });
+	const s = setup(fetch);
+	assert.equal(await s.run(["run", "--detach", "--kind", "judgment", "--", "p"]), EXIT.PENDING);
+	assert.equal(s.out.stdout, `${JOB}\n`);
+	assert.equal(fetch.calls.some((c) => c.url.includes("/jobs/")), false);
+	const { runRemote } = await import("../../src/engine/remote.mjs");
+	for (const detach of [true, false]) {
+		const stop = new AbortController();
+		let cancels = 0;
+		const cut = async (url) => {
+			// The id is not known at the first cancel: the cut request is still on its way there.
+			if (url.endsWith("/cancel")) return ++cancels === 1 ? json(404, {}) : json(200, { state: "cancelled" });
+			stop.abort(new Error("SIGTERM"));
+			throw stop.signal.reason;
+		};
+		const v = await runRemote({ job: { kind: "judgment", prompt: "p", jobId: JOB, detach }, d: { config: devConfig(), keyWalk: { named: async () => "t" }, fetch: cut, signal: stop.signal } });
+		assert.equal(v.outcome, "unknown");
+		assert.equal(cancels, detach ? 0 : 2);
+	}
+	const none = capture();
+	assert.equal(await main(["run", "--detach", "--kind", "judgment", "--", "p"], { config: testConfig(), deps: { vault: fakeVault(), env: {}, lockOpts }, io: none.io }), EXIT.USAGE);
+});
+
+test("a job that cannot be stopped is named with the command that stops it", async () => {
+	for (const [answer, words] of [[json(500, {}), /could not be stopped \(the job service answered 500\); stop it with: lanes cancel 0123456789ab/], [json(200, { state: "already-done" }), /had already ended; read it with/]]) {
+		const ac = new AbortController();
+		const s = setup(service({ "POST /run": json(202, { jobId: JOB }), [`GET /jobs/${JOB}`]: () => (ac.abort(new Error("SIGTERM")), json(202, {})), [`POST /jobs/${JOB}/cancel`]: answer }));
+		s.deps.signal = ac.signal;
+		assert.equal(await s.run(["run", "--kind", "judgment", "--", "p"]), EXIT.SETTLED);
+		assert.match(s.out.stderr, words);
+	}
+});
+
+test("SIGINT and SIGTERM to the real command stop the job it sent, also when the signal comes twice", async (t) => {
+	for (const signal of ["SIGINT", "SIGTERM"]) {
+		const dir = tmpDir();
+		let cancelled = 0;
+		let child;
+		const server = http.createServer((req, res) => {
+			const send = (status, body) => (res.writeHead(status, { "content-type": "application/json" }), res.end(JSON.stringify(body)));
+			req.resume();
+			if (req.url === "/health") return send(200, { ok: true });
+			if (req.url === "/version") return send(200, { waits: true });
+			if (req.url === "/run") return send(202, { jobId: JOB });
+			if (req.url.endsWith("/cancel")) return setTimeout(() => (cancelled++, send(200, { state: "cancelled" })), 200);
+			if (!req.url.includes("waitMs")) return send(202, { status: "running" });
+			// The question is held: the command is waiting. The second signal comes while the job is being stopped.
+			child.kill(signal);
+			setTimeout(() => child.kill(signal), 100);
+		});
+		await new Promise((r) => server.listen(0, "127.0.0.1", r));
+		t.after(() => (server.closeAllConnections(), server.close()));
+		const config = path.join(dir, "config.json");
+		fs.writeFileSync(config, JSON.stringify({ stateDir: dir, eventsDir: path.join(dir, "events"), role: "dev", remote: { url: `http://127.0.0.1:${server.address().port}`, tokenField: "TEST_SERVICE_TOKEN" }, secrets: { adapter: "env" } }));
+		const cli = path.resolve(import.meta.dirname, "../../src/cli.mjs");
+		child = spawn(process.execPath, [cli, "--config", config, "run", "--job-id", JOB, "--kind", "judgment", "--", "p"], { env: { PATH: process.env.PATH, HOME: dir, POOLSHARK_STATE_DIR: dir, POOLSHARK_NO_FORWARD: "1", TEST_SERVICE_TOKEN: "t" }, stdio: ["ignore", "pipe", "pipe"] });
+		let err = "";
+		child.stderr.on("data", (c) => (err += c));
+		const code = await new Promise((r) => child.on("close", r));
+		assert.equal(code, EXIT.SETTLED, err);
+		assert.equal(cancelled, 1);
+		assert.match(err, /was stopped on the job service/);
+		assert.match(err, new RegExp(`got ${signal} at`));
+	}
 });
