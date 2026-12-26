@@ -12,9 +12,12 @@ import { listIntents } from "../runners/batch.mjs";
 import { readLedger, spentToday } from "./ledger.mjs";
 import { probeAll } from "./probe.mjs";
 import { NOT_READ } from "../credit/index.mjs";
+import { openRequests } from "../resets/requests.mjs";
+import { NO_LOGINS, noLogins } from "./planner.mjs";
 import { serviceHealth } from "./remote.mjs";
 import { accountRoom, activeAccount, maskEmail } from "./room.mjs";
 import { runLogFile } from "./router.mjs";
+import { loginLabel, readCodexLogins } from "../sources/codex-logins.mjs";
 
 export const RECENT_JOBS = 10;
 // A tick older than this is a warning: tick runs every 15 minutes (C-CMD table, plan section 9 row j).
@@ -76,6 +79,8 @@ export async function collectStatus(d, { poolOnly = false } = {}) {
 		date_utc: new Date(nowMs).toISOString().slice(0, 10),
 		agent: { not_covered_since: (await readNotCovered(config))?.at ?? null, spent_today_usd: spentToday(await readLedger(config, nowMs)), self_tested_claude: (await readSelfTest(config))?.claudeVersion ?? null },
 	});
+	// The Codex logins, only when the config has them: each row is what Codex itself last reported, or "not read".
+	if (config.codex) out.codex = await (d.readCodexLogins ?? (() => readCodexLogins(config, nowMs)))();
 	const warnings = [];
 	const lastTick = await readJson(path.join(config.stateDir, "last-tick.json"));
 	out.last_tick_at = typeof lastTick?.at === "string" ? lastTick.at : null;
@@ -93,6 +98,11 @@ export async function collectStatus(d, { poolOnly = false } = {}) {
 			warnings.push(`resets not read: ${String(e?.message ?? e).slice(0, 200)}`);
 		}
 	}
+	// The reset requests that wait for an answer (claims.mode ask): files of this machine, read only.
+	out.reset_requests = openRequests(config.stateDir, nowMs);
+	// A major version of the package waits for a person (src/update/index.mjs).
+	const notice = d.updateNotice?.();
+	if (notice) warnings.push(notice);
 	out.warnings = warnings;
 	try {
 		out.rows = JSON.parse(await fs.readFile(path.join(config.stateDir, "status-rows.json"), "utf8"));
@@ -117,20 +127,22 @@ export function renderStatus(status, config) {
 	if (status.browser_key) rows.push(["browser", status.browser_key.id, keyAnswerLabel(status.browser_key)]);
 	rows.push(["agent", "-", status.agent.not_covered_since ? `not covered since ${status.agent.not_covered_since}` : `spent today $${status.agent.spent_today_usd.toFixed(2)}`]);
 	if (status.remote) rows.push(["pool", "-", `remote job service: ${status.remote.restarting ? "restarting (not ready)" : status.remote.reachable ? "reachable" : "unreachable"}`]);
-	else if (!status.pool) rows.push(["pool", "-", "account list unavailable"]);
+	else if (!status.pool) rows.push(["pool", "-", noLogins(config) ? NO_LOGINS : "account list unavailable"]);
 	for (const p of status.pool ?? []) {
 		const room = p.room ? "room" : `no room (usage ${p.usage_status ?? "unknown"})`;
 		rows.push(["pool", `${p.number} ${p.email ?? ""}`.trim(), [room, p.headroom === null ? null : `headroom ${Math.round(p.headroom)}%`, p.resets_at ? `resets ${p.resets_at}` : null, p.active ? "active" : null].filter(Boolean).join(", ")]);
 	}
+	for (const c of status.codex ?? []) rows.push(["codex", c.login, loginLabel(c)]);
 	const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
 	const lines = rows.map((r) => r.map((cell, i) => cell.padEnd(widths[i])).join("  ").trimEnd());
 	lines.splice(1, 0, widths.map((w) => "-".repeat(w)).join("  "));
 	const counts = Object.entries(status.decisions_today)
-		.map(([lane, n]) => `${lane} ${n}`)
+		.map(([lane, n]) => `${lane === "none" ? "no lane" : lane} ${n}`)
 		.join(", ");
 	lines.push("", `active login: ${status.active_login ? `${status.active_login.number} ${status.active_login.email ?? ""}`.trim() : "unknown"}`, `open batches: ${status.open_batches}`, `runs today (${status.date_utc} UTC): ${counts || "none"}`);
 	for (const j of status.recent_jobs ?? []) lines.push(`job ${j.ts}  ${String(j.lane).padEnd(6)}  ${j.used ?? "-"}  ${j.caller ?? "-"}`);
 	for (const r of Array.isArray(status.rows) ? status.rows : []) lines.push(`${r.name ?? "row"}: ${r.state ?? ""}`);
+	for (const q of status.reset_requests ?? []) lines.push(`reset request ${q.id}: rule ${q.rule} on account ${q.account}, answer before ${q.expires_at} (poolshark resets approve ${q.id} | resets reject ${q.id})`);
 	for (const w of status.warnings ?? []) lines.push(`warning: ${w}`);
 	return lines.join("\n");
 }

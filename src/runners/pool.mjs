@@ -10,7 +10,6 @@
 import nodeFs from "node:fs";
 import path from "node:path";
 import { READ_ONLY_TOOLS } from "../engine/guard.mjs";
-import { markBusy } from "../engine/marks.mjs";
 import { pluginIds } from "../engine/plugins.mjs";
 import { stateFolder } from "../engine/state-file.mjs";
 
@@ -45,7 +44,8 @@ export function jobGrant(config, job) {
 /** A child environment with every key name removed. `extra` is added last. */
 export function childEnv(config, base, extra = {}) {
 	const env = { ...base };
-	const names = new Set([...STRIPPED, ...config.handedKeyNames, config.browserKey, config.remote?.tokenField, config.service?.tokenField].filter(Boolean));
+	// A machine with its own login (a container) keeps the login's token and folder: they are how claude signs in there.
+	const names = new Set([...STRIPPED.filter((n) => !(config.ownLogin && (n === "CLAUDE_CODE_OAUTH_TOKEN" || n === "CLAUDE_CONFIG_DIR"))), ...config.handedKeyNames, config.browserKey, config.remote?.tokenField, config.service?.tokenField].filter(Boolean));
 	for (const name of Object.keys(env)) if (names.has(name) || config.keyPattern.test(name)) delete env[name];
 	return { ...env, CLAUDE_CODE_PROMPT_CACHE_TTL: "5m", ...extra };
 }
@@ -245,19 +245,13 @@ export async function runPool({ config, job, step, exec, env, signal, now }) {
 	}
 	let cmd = claude;
 	let argv = args;
-	if (step.switch) {
+	if (step.switch && !config.ownLogin) {
 		if (!config.cswapPath) return { outcome: "error", detail: "the account option needs cswapPath in config", account: step.account };
 		cmd = config.cswapPath;
 		argv = ["run", "--require-session", "--share-history", String(step.account), "--", ...args];
 		if (path.isAbsolute(claude)) childEnvironment.PATH = [path.dirname(claude), ...String(childEnvironment.PATH ?? "").split(":").filter((d) => d && d !== path.dirname(claude))].join(":");
 	}
 	const input = job.system ? `${job.system}\n\n${job.prompt}` : job.prompt;
-	const done = markBusy(config.stateDir, step.account);
-	let r;
-	try {
-		r = await exec(cmd, argv, { env: childEnvironment, cwd, input, timeoutMs: job.timeoutMs ?? RUN_TIMEOUT_MS, signal });
-	} finally {
-		done();
-	}
+	const r = await exec(cmd, argv, { env: childEnvironment, cwd, input, timeoutMs: job.timeoutMs ?? RUN_TIMEOUT_MS, signal });
 	return { ...classifyRun(r, job.model, now), account: step.account };
 }

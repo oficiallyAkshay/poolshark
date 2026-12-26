@@ -31,7 +31,7 @@
 <header class="top">
   <div class="wrap top-in">
     <a class="mark" href="#">
-      <img class="mark-patch" src="art/infinity-patch-64.png" width="36" height="36" alt="poolshark patch" onerror="this.style.visibility='hidden'">
+      <img class="mark-patch" src="art/infinity-patch-64.png" width="36" height="36" alt="" onerror="this.style.visibility='hidden'">
       <span class="mark-t" role="img" aria-label="poolshark">p<svg viewBox="0 0 100 50" aria-hidden="true"><path d="M50 25C38 8 9 6 9 25s29 17 41 0 41-19 41 0-29 17-41 0Z"/></svg>lshark</span>
     </a>
     <nav class="top-nav">
@@ -121,7 +121,7 @@
 <text x="226" y="545" class="rt-note" text-anchor="end"></text>
 <g class="tk-claimed">
 <rect x="54" y="500" width="178" height="26" rx="6" class="tk-r"></rect>
-<line x1="192" x2="192" y1="503" y2="523" class="tk-s"></line>
+<line x1="196" x2="196" y1="503" y2="523" class="tk-s"></line>
 <circle cx="54" cy="513" r="4.5" fill="#fff"></circle>
 <circle cx="232" cy="513" r="4.5" fill="#fff"></circle>
 <text x="68" y="517.5" class="tk-t">ends Sun 12:00</text>
@@ -158,11 +158,11 @@
       <div class="part-t">
         <i class="pn">1</i>
         <h3>It pulls your API keys.</h3>
-        <p>Keys are read by name from your environment or the macOS keychain. Credit keys take turns, and a key that refuses is skipped.</p>
+        <p>Keys are read by name from your environment, the macOS keychain or 1Password. Credit keys take turns, and a key that refuses is skipped.</p>
       </div>
       <div class="viz viz-keys" data-reveal>
         <div class="kc">
-          <p class="viz-l"><svg class="ic"><use href="#i-lock"/></svg>macOS keychain <span>or your environment</span></p>
+          <p class="viz-l"><svg class="ic"><use href="#i-lock"/></svg>macOS keychain <span>1Password or your environment</span></p>
           <ul>
             <li id="ks-a"><svg class="ic"><use href="#i-key"/></svg>org-a</li>
             <li id="ks-b"><svg class="ic"><use href="#i-key"/></svg>org-b</li>
@@ -292,14 +292,14 @@
       <div class="part-t">
         <i class="pn">6</i>
         <h3>Adapters plug in each source.</h3>
-        <p>Sources, secret stores and runners are plugs, and lend-a-key hands a key to your Linear apps.</p>
+        <p>Sources, secret stores and runners are plugs, and lend-a-key hands a key to your Linear and GitHub apps.</p>
         <p class="note">poolshark reads your logins from a program you write and does not replace your login tool. One source owns each login, and poolshark never refreshes a login that a source owns.</p>
       </div>
       <div class="viz viz-ad" data-reveal>
         <div class="ad">
           <div class="ad-g ad-sec">
             <h4>Secret adapters</h4>
-            <ul><li>Environment</li><li>macOS keychain</li></ul>
+            <ul><li>Environment</li><li>macOS keychain</li><li>1Password</li></ul>
           </div>
           <div class="ad-g ad-src">
             <h4>Source adapters</h4>
@@ -320,13 +320,13 @@
             <ul>
               <li>Claude Code headless</li>
               <li>The Anthropic API</li>
-              <li class="off">Codex <small>not yet</small></li>
-              <li class="off">OpenAI keys <small>not yet</small></li>
+              <li>Codex logins <small>on request</small></li>
+              <li>OpenAI keys <small>on request</small></li>
             </ul>
           </div>
           <div class="ad-g ad-lend">
             <h4>Lend-a-key</h4>
-            <ul><li>Linear apps</li></ul>
+            <ul><li>Linear apps</li><li>GitHub Apps</li></ul>
           </div>
         </div>
         <div class="runs">
@@ -383,7 +383,7 @@
 
 <section class="close">
   <div class="wrap">
-    <img class="close-patch" src="art/infinity-patch.png" width="220" height="220" alt="poolshark patch" onerror="this.style.visibility='hidden'">
+    <img class="close-patch" src="art/infinity-patch.png" width="220" height="220" alt="" onerror="this.style.visibility='hidden'">
     <h2>Use all of what you already pay for.</h2>
     <div class="cta">
       <a class="btn" href="https://www.npmjs.com/package/poolshark">Install</a>

@@ -5,21 +5,14 @@ import http from "node:http";
 import { test } from "node:test";
 import { main } from "../../src/engine/cli.mjs";
 import { EXIT } from "../../src/engine/settings.mjs";
-import { createService } from "../../src/service/index.mjs";
 import { capture, fakeVault, lockOpts, testConfig, tmpDir } from "./fixtures/helpers.mjs";
+import { standInService } from "./fixtures/stand-in-service.mjs";
 
 const TOKEN = "made-up-service-token";
 const roomy = { activeAccountNumber: 1, accounts: [{ number: 1, usageStatus: "ok", usage: { fiveHour: { pct: 10 }, sevenDay: { pct: 10 } } }, { number: 2, usageStatus: "ok", usage: { fiveHour: { pct: 99 }, sevenDay: { pct: 10 } } }] };
 const full = { activeAccountNumber: 1, accounts: [{ number: 1, usageStatus: "ok", usage: { fiveHour: { pct: 99 }, sevenDay: { pct: 10 } } }] };
 
-/** A real job service on a free port, holding `app` and reading `poolList` as its accounts. */
-async function liveService(t, poolList = roomy) {
-	const config = testConfig({ service: { port: 1, tokenField: "TEST_SERVED_TOKEN", repos: { app: "/clones/app" } } }, tmpDir("svc"));
-	const s = createService({ config, token: TOKEN, command: ["node", "cli.mjs"], env: {}, readPoolList: async () => poolList });
-	await new Promise((resolve) => s.server.listen(0, "127.0.0.1", resolve));
-	t.after(() => new Promise((resolve) => s.server.close(resolve)));
-	return { url: `http://127.0.0.1:${s.server.address().port}`, drain: s.drain };
-}
+const liveService = (t, poolList = roomy) => standInService(t, { token: TOKEN, poolList });
 
 async function closedPort() {
 	const server = http.createServer();
@@ -94,7 +87,7 @@ test("doctor: no account with room fails the accounts check with reason=accounts
 
 test("doctor: a draining service fails the service check with reason=draining", async (t) => {
 	const svc = await liveService(t);
-	await svc.drain();
+	svc.drain();
 	const r = await doctor([], { url: svc.url });
 	assert.equal(r.code, EXIT.NO_LANE);
 	assert.match(r.lines[0], /^FAIL service: reason=draining /);
@@ -112,4 +105,17 @@ test("doctor: with no job service, the service checks are not needed and the acc
 test("doctor: a stray argument is a usage error", async () => {
 	const r = await doctor(["--bogus"], { remote: false });
 	assert.equal(r.code, EXIT.USAGE);
+});
+
+test("doctor: a service that answers its health check as not ready names what is missing, not 'does not answer'", async (t) => {
+	const server = http.createServer((req, res) => {
+		res.writeHead(503, { "content-type": "application/json" });
+		res.end(JSON.stringify({ ok: false, draining: false, failed: ["git does not start"] }));
+	});
+	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	t.after(() => new Promise((resolve) => server.close(resolve)));
+	const r = await doctor([], { url: `http://127.0.0.1:${server.address().port}` });
+	assert.equal(r.code, EXIT.NO_LANE);
+	assert.match(r.lines[0], /^FAIL service: reason=unreachable .*answers but is not ready: git does not start/);
+	assert.doesNotMatch(r.lines[0], /does not answer/);
 });

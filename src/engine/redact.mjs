@@ -44,8 +44,9 @@ export function redactSecrets(text, { values = [], patterns = [], longRuns = fal
 	let s = String(text ?? "");
 	for (const v of values) if (typeof v === "string" && v.length >= 8) s = s.split(v).join(mark);
 	s = s.replace(fresh(URL_CREDENTIAL), `${mark}@`);
-	// A value that is itself a variable name (`key=LANE_KEY_A`) names a key and is no secret: it stays.
-	for (const re of CONTEXT_SHAPES) s = s.replace(fresh(re), (m, lead) => (/^[A-Z][A-Z0-9_]*$/.test(m.slice(lead.length)) ? m : `${lead}${mark}`));
+	// A value that is itself a variable name (`key=LANE_KEY_A`) names a key and is no secret: it stays. The underscore is required, so an
+	// all-capital key or hash (`API_KEY=A1B2C3...`) is still redacted.
+	for (const re of CONTEXT_SHAPES) s = s.replace(fresh(re), (m, lead) => (/^[A-Z][A-Z0-9]*_[A-Z0-9_]*$/.test(m.slice(lead.length)) ? m : `${lead}${mark}`));
 	for (const re of [...TOKEN_SHAPES, ...patterns]) s = s.replace(re.global ? fresh(re) : new RegExp(re.source, `${re.flags}g`), mark);
 	if (longRuns) s = s.replace(fresh(LONG_RUN), mark);
 	return s;

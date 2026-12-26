@@ -1,0 +1,29 @@
+# The acceptance run of reset requests (claims.mode ask): the real command against stand-in accounts and a stand-in claim
+# address on the runner. It covers approve, reject, no answer, a second yes and a rule that stopped holding.
+# It runs on every merge to main and once a night. Read-only token, no secrets, no real account.
+name: acceptance-resets
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: acceptance-resets-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  acceptance-resets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm run acceptance:resets

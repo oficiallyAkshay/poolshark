@@ -22,7 +22,11 @@
     "README.md"
   ],
   "scripts": {
-    "test": "node --test \"test/**/*.test.mjs\""
+    "test": "node --test \"test/**/*.test.mjs\"",
+    "acceptance:resets": "node --test test/acceptance/resets.test.mjs",
+    "acceptance:update": "node --test test/acceptance/update.acceptance.mjs",
+    "test:acceptance-providers": "node --test test/acceptance/providers.acceptance.mjs",
+    "acceptance:private-setup": "node --test test/private-setup.test.mjs"
   },
   "engines": {
     "node": ">=22"

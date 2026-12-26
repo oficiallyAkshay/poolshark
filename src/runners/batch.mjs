@@ -15,9 +15,10 @@
  * pruneIntents, which deletes a done or failed intent, or a file that does not parse, last written more than that ago.
  * Intents older than 48 hours (past batch expiry) are settled by `collect`: their result, or a failed mark with a reason.
  */
-import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { sha256 } from "../engine/hash.mjs";
 import { withLock } from "../engine/lock.mjs";
 import { writeState } from "../engine/state-file.mjs";
 import { classifyReply, keyHeaders, SendError, send } from "../engine/messages.mjs";
@@ -34,7 +35,7 @@ export const INTENT_ID_RE = /^[A-Za-z0-9_-]{1,23}-[0-9a-f]{40}$/;
 const BATCH_ID_RE = /^[A-Za-z0-9_-]{1,100}$/;
 const ENDED_FAILED = new Set(["errored", "canceled", "expired"]);
 
-export const batchHash = (job) => createHash("sha256").update(JSON.stringify([job.model ?? null, job.system ?? null, job.prompt ?? null, job.maxTokens ?? null])).digest("hex");
+export const batchHash = (job) => sha256(JSON.stringify([job.model ?? null, job.system ?? null, job.prompt ?? null, job.maxTokens ?? null]));
 export const intentId = (config, hash) => `${config.macId}-${hash.slice(0, 40)}`;
 export const intentsDir = (config) => path.join(config.stateDir, "batch-intents");
 const intentFile = (config, id) => path.join(intentsDir(config), `${id}.json`);
@@ -107,7 +108,7 @@ function client({ config, fetch, marker, event, sleep, origin = API_ORIGIN, now 
 		if (!res.ok) throw new Error(`batch read answered ${res.status}`);
 		return res.json();
 	};
-	return { config, call, json, event, sleep: sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))), origin, now };
+	return { config, call, json, event, sleep: sleep ?? delay, origin, now };
 }
 
 /** Our request's line in an ended batch's results: `{ type, message?, error? }`, or null when it is not there. */

@@ -32,6 +32,19 @@ test("listed names are read from the vault once and kept for 10 minutes", async 
 	assert.equal(vault.calls.list, 2, "a 10-minute-old listing is read again");
 });
 
+test("a names file written under another vault setup is listed again, so a newly named vault key is used at once", async () => {
+	const config = testConfig();
+	const before = fakeVault({ names: [], values: {} });
+	before.id = "env";
+	assert.deepEqual((await walk(config, before).creditKeys()).keys, []);
+	const after = fakeVault({ names: [KEY_A], values: { [KEY_A]: "value-a" } });
+	after.id = "env+1password:" + KEY_A;
+	assert.deepEqual((await walk(config, after).creditKeys()).keys.map((k) => k.id), [KEY_A]);
+	assert.equal(after.calls.list, 1);
+	await walk(config, after).creditKeys();
+	assert.equal(after.calls.list, 1, "the same setup is still served from the names file");
+});
+
 test("a key added to the vault after the caller started is used", async () => {
 	const config = testConfig();
 	const vault = fakeVault({ names: [KEY_A], values: { [KEY_A]: "value-a", [KEY_B]: "value-b" } });

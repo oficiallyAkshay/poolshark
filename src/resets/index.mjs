@@ -8,14 +8,18 @@
  * Rule 1 (column dry) is `claimColumnDry`: the engine calls it when a column has no room. Rule 2 (before it is lost) is
  * `tick`. `tick({dryRun: true})` is what `status` calls: it reports what a tick would claim and sends no POST.
  * The 5-hour reset is read and shown, never claimed.
+ *
+ * With `ctx.mode` "ask" a rule claims nothing by itself: it makes one request (requests.mjs), and `claimReset` sends a claim
+ * only for a request whose stored state is `approved`. Every claim goes through `claimReset`, so that check is the one gate.
  */
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { maskEmail } from "../engine/room.mjs";
-import { pidAlive } from "../engine/running.mjs";
+import { withLock } from "../engine/lock.mjs";
 import { appendState, writeState } from "../engine/state-file.mjs";
+import { claimRequestId, closeRequest, listRequests, proposeRequest, readRequest, saveRequest, whyNot } from "./requests.mjs";
 
 const H = 3_600_000;
 export const API = "https://api.anthropic.com";
@@ -27,7 +31,6 @@ export const SOON_MS = 24 * H;
 export const TICK_MS = 15 * 60_000;
 /** A claim whose answer was lost blocks the same grant for this long. */
 export const MAYBE_SPENT_MS = 24 * H;
-const LOCK_STALE_MS = 5 * 60_000;
 
 /** A time in UTC: "Thu Dec 10, 22:00 UTC". Null stays "—". */
 export function utc(iso) {
@@ -79,13 +82,11 @@ export function evaluate({ weekly, grants }, now) {
 }
 
 /**
- * Rule 2 is due when the reset's end, or the account's own weekly reset if that comes first, is no more than two ticks away:
- * one late or missed tick still leaves a check before the reset is lost.
+ * Rule 2 is due when the reset's own end is no more than two ticks away: one late or missed tick still leaves a check before
+ * the reset is lost. The account's own weekly reset does not count: the reset stays valid after it.
  */
-export function rule2Due(row, grant, now, tickMs = TICK_MS) {
-	const weeklyAt = Date.parse(row.weekly?.resetsAt ?? "");
-	const last = Math.min(endOf(grant), Number.isFinite(weeklyAt) && weeklyAt > now ? weeklyAt : Infinity);
-	return last - now <= 2 * tickMs;
+export function rule2Due(grant, now, tickMs = TICK_MS) {
+	return endOf(grant) - now <= 2 * tickMs;
 }
 
 /** Rule 1 for the pool: among the rows whose rule 1 holds, the account whose weekly reset is furthest away. Null when none. */
@@ -101,30 +102,6 @@ export function appendEvent(eventsDir, event) {
 		appendState(path.join(eventsDir, `${event.at.slice(0, 10)}.jsonl`), `${JSON.stringify(event)}\n`);
 	} catch {
 		// the log is secondary
-	}
-}
-
-/** One claim lock per account: a file made with the exclusive flag, holding the owner's process id. A dead or old owner's lock is taken over once. */
-export async function withClaimLock(file, fn, now = Date.now) {
-	for (let attempt = 0; ; attempt++) {
-		try {
-			writeState(file, JSON.stringify({ pid: process.pid, at: now() }), { exclusive: true });
-			break;
-		} catch (e) {
-			if (e?.code !== "EEXIST") throw e;
-			let owner = null;
-			try {
-				owner = JSON.parse(fs.readFileSync(file, "utf8"));
-			} catch {}
-			const dead = !owner || !pidAlive(owner.pid) || now() - owner.at > LOCK_STALE_MS;
-			if (!dead || attempt >= 1) throw Object.assign(new Error(`claim lock ${path.basename(file)} is held`), { name: "LockBusy" });
-			fs.rmSync(file, { force: true });
-		}
-	}
-	try {
-		return await fn();
-	} finally {
-		fs.rmSync(file, { force: true });
 	}
 }
 
@@ -184,14 +161,23 @@ export function resetsRows(rows) {
  * claimed again. `rule` 1 or 2 checks that rule on the fresh reading; null is a claim by hand. Returns
  * {outcome, grant, request_id, response?, reason?}; outcome is `reset`, `refused`, `unknown` (the send may have spent it),
  * `skipped` (nothing was sent) or `error` (nothing was sent).
+ *
+ * `request` is the id of a reset request. In ask mode a claim without one sends nothing, and with one it sends only when the
+ * stored request is `approved` for this rule, account and reset: the request is marked `sent` before the send, so it claims once.
  */
-export async function claimReset(ctx, a, { grant = null, rule = null } = {}) {
+export async function claimReset(ctx, a, { grant = null, rule = null, request = null } = {}) {
 	const now = ctx.now();
+	if (ctx.mode === "ask" && !request) return { outcome: "skipped", grant, reason: "claims.mode is ask: a claim needs an approved request (poolshark resets requests)" };
 	if (expired(a, now)) return { outcome: "skipped", grant, reason: "login expired" };
 	const file = path.join(ctx.stateDir, "claims", `account-${a.number}.json`);
 	let result;
 	try {
-		result = await withClaimLock(path.join(ctx.stateDir, "claims", `account-${a.number}.lock`), async () => {
+		result = await withLock(path.join(ctx.stateDir, "claims", `account-${a.number}.lock`), async () => {
+			// The stored yes is read inside the lock: a second process that comes after the send finds the request `sent` or closed.
+			const req = request ? readRequest(ctx.stateDir, request) : null;
+			if (request && !(req?.state === "approved" && req.rule === rule && req.account === a.number && Date.parse(req.expires_at) > ctx.now())) {
+				return { outcome: "skipped", grant: req?.grant ?? grant, reason: `request ${request} has no stored yes (${req ? `it is ${req.state}` : "no such request"})` };
+			}
 			const fresh = parseUsage(await call(ctx, a, "GET", USAGE_ROUTE));
 			const ev = evaluate(fresh, ctx.now());
 			let g;
@@ -199,6 +185,13 @@ export async function claimReset(ctx, a, { grant = null, rule = null } = {}) {
 			else if (rule === 2) g = ev.rule2;
 			else if (grant) g = fresh.grants.find((x) => x.id === grant && isUsable(x) && endOf(x) > ctx.now()) ?? null;
 			else g = fresh.grants.filter((x) => isUsable(x) && kindOf(x) === "weekly" && endOf(x) > ctx.now()).sort((x, y) => endOf(x) - endOf(y))[0] ?? null;
+			if (req) {
+				const why = whyNot(req, fresh, g, ctx.now());
+				if (why) {
+					closeRequest(ctx.stateDir, req, "not-claimed", why, ctx.now());
+					return { outcome: "skipped", grant: req.grant, reason: why };
+				}
+			}
 			if (!g || (grant && rule && g.id !== grant)) return { outcome: "skipped", grant: g?.id ?? grant, reason: `rule ${rule ?? "by hand"} does not hold on a fresh reading` };
 			let prior = null;
 			try {
@@ -210,21 +203,24 @@ export async function claimReset(ctx, a, { grant = null, rule = null } = {}) {
 			let org = a.organizationUuid;
 			if (!org) org = (await call(ctx, a, "GET", "/api/oauth/profile"))?.organization?.uuid;
 			if (!org) return { outcome: "skipped", grant: g.id, reason: "no organization uuid" };
-			const request_id = randomUUID();
+			const request_id = req ? claimRequestId(req.id) : randomUUID();
 			const record = { request_id, grant: g.id, rule, at: new Date(ctx.now()).toISOString(), outcome: null };
 			writeState(file, `${JSON.stringify(record)}\n`);
+			const sent = req ? saveRequest(ctx.stateDir, { ...req, state: "sent", claim_request_id: request_id }) : null;
 			let r;
 			try {
 				r = await call(ctx, a, "POST", `/api/organizations/${org}/reset_rate_limits`, { program: "cedar_ember", grant_id: g.id, request_id });
 			} catch (e) {
 				const outcome = e.status ? "refused" : "unknown";
 				writeState(file, `${JSON.stringify({ ...record, outcome })}\n`);
+				if (sent) closeRequest(ctx.stateDir, sent, "failed", outcome === "unknown" ? "the claim's answer was lost; it may have spent the reset" : `the claim was refused (${e.message})`, ctx.now());
 				return { outcome, grant: g.id, request_id, reason: e.message };
 			}
 			const outcome = r?.result === "reset" ? "reset" : "refused";
 			writeState(file, `${JSON.stringify({ ...record, outcome })}\n`);
+			if (sent) closeRequest(ctx.stateDir, sent, outcome === "reset" ? "claimed" : "failed", outcome === "reset" ? null : "the claim was refused", ctx.now());
 			return { outcome, grant: g.id, request_id, response: r };
-		}, ctx.now);
+		}, { waitMs: 0 });
 	} catch (e) {
 		result = e.name === "LockBusy" ? { outcome: "skipped", grant, reason: e.message } : { outcome: "error", grant, reason: e.message };
 	}
@@ -235,17 +231,48 @@ export async function claimReset(ctx, a, { grant = null, rule = null } = {}) {
 /** Rule 1: the engine found the column dry. Claims one reset on the best account, or says why none. */
 export async function claimColumnDry(ctx, accounts) {
 	const rows = await readRows(ctx, accounts);
-	// A busy account is still a candidate: rule 1 only holds at 95% weekly use, so it is the account out of room.
+	if (ctx.mode === "ask") settleRequests(ctx, rows);
 	const best = pickRule1(rows);
 	if (!best) return { claimed: null, reason: "no account is at 95% weekly use with a usable weekly reset and a far weekly reset", rows };
 	const a = accounts.find((x) => x.number === best.number);
-	const res = await claimReset(ctx, a, { grant: best.rule1.id, rule: 1 });
+	let request = null;
+	if (ctx.mode === "ask") {
+		const toReset = Date.parse(best.weekly.resetsAt) - ctx.now();
+		request = requestFor(ctx, { rule: 1, account: a, row: best, grant: best.rule1, reason: `every credit key and account is out of room; account #${best.number} is at ${Math.round(best.weekly.pct)}% weekly use and refills by itself in ${span(toReset)}` }).request;
+		if (request.state !== "approved") return { claimed: null, account: best.number, reason: `reset request ${request.id} ${stateWords(request)}`, request: request.id, rows };
+	}
+	const res = await claimReset(ctx, a, { grant: best.rule1.id, rule: 1, request: request?.id ?? null });
 	return { claimed: res.outcome === "reset" ? res : null, account: best.number, result: res, rows };
+}
+
+const stateWords = (q) => (q.state === "open" ? `waits for an answer (poolshark resets approve ${q.id})` : q.state === "rejected" ? "was rejected" : `is ${q.state}${q.why ? ` (${q.why})` : ""}`);
+
+/** The request for a rule's reset, made when there is none, with its one `reset-request` event. A dry run makes none. */
+function requestFor(ctx, want, { write = true } = {}) {
+	const out = proposeRequest(ctx.stateDir, want, ctx.now(), { write });
+	const q = out.request;
+	if (out.created) appendEvent(ctx.eventsDir, { at: q.created_at, type: "reset-request", id: q.id, account: q.account, grant: q.grant, rule: q.rule, reason: q.reason, weekly_pct: q.weekly_pct, weekly_resets_at: q.weekly_resets_at, reset_ends_at: q.reset_ends_at, expires_at: q.expires_at });
+	return out;
+}
+
+/** Closes each waiting request whose rule no longer holds on these rows, with the reason. A row that was not read closes none. */
+export function settleRequests(ctx, rows) {
+	const now = ctx.now();
+	for (const q of listRequests(ctx.stateDir, now)) {
+		if (q.state !== "open" && q.state !== "approved") continue;
+		const row = rows.find((r) => r.number === q.account);
+		if (!row || row.status !== "ok" || !row.weekly) continue;
+		const why = whyNot(q, row, q.rule === 1 ? row.rule1 : row.rule2, now);
+		if (why) closeRequest(ctx.stateDir, q, "not-claimed", why, now);
+	}
 }
 
 /**
  * `poolshark tick`, the resets part: rule 2 and the expiry warnings. With `dryRun` nothing is claimed (the `status` path) and
  * `planned` lists what would be. Returns {claimed, planned, warnings, rows}.
+ *
+ * In ask mode a reset with 24 hours left becomes a request (`requested` lists the new ids), and only an approved one is
+ * claimed, still in the last two ticks.
  */
 export async function tick(ctx, accounts, { dryRun = false } = {}) {
 	const now = ctx.now();
@@ -253,6 +280,9 @@ export async function tick(ctx, accounts, { dryRun = false } = {}) {
 	const claimed = [];
 	const planned = [];
 	const warnings = [];
+	const requested = [];
+	const ask = ctx.mode === "ask";
+	if (ask && !dryRun) settleRequests(ctx, rows);
 	for (const r of rows) {
 		for (const g of r.grants) {
 			const left = endOf(g) - now;
@@ -261,25 +291,48 @@ export async function tick(ctx, accounts, { dryRun = false } = {}) {
 			}
 		}
 		if (!r.rule2) continue;
-		if (!rule2Due(r, r.rule2, now, ctx.tickMs ?? TICK_MS)) {
-			warnings.push({ kind: "reset-expiry", detail: `#${r.number}: reset ${r.rule2.id} ends in ${span(endOf(r.rule2) - now)}; it is claimed when it ends within two ticks` });
-			continue;
-		}
-		if (ctx.busy?.has(r.number) && !(r.weekly?.pct >= FULL_PCT)) continue;
-		if (dryRun) {
-			planned.push({ account: r.number, grant: r.rule2.id, rule: 2 });
-			continue;
-		}
 		const a = accounts.find((x) => x.number === r.number);
-		const res = await claimReset(ctx, a, { grant: r.rule2.id, rule: 2 });
+		let q = null;
+		if (ask) {
+			const made = requestFor(ctx, { rule: 2, account: a, row: r, grant: r.rule2, reason: `the reset ends in ${span(endOf(r.rule2) - now)} and is lost if it is not claimed; a yes claims it in its last 30 minutes` }, { write: !dryRun });
+			q = made.request;
+			if (made.created) requested.push(q.id);
+		}
+		if (!rule2Due(r.rule2, now, ctx.tickMs ?? TICK_MS)) {
+			warnings.push({ kind: "reset-expiry", detail: `#${r.number}: reset ${r.rule2.id} ends in ${span(endOf(r.rule2) - now)}; it is claimed when it ends within two ticks${q ? `; request ${q.id} ${stateWords(q)}` : ""}` });
+			continue;
+		}
+		if (ask && q?.state !== "approved") {
+			if (q) warnings.push({ kind: "claim-not-made", detail: `#${r.number}: reset ${r.rule2.id} ends in ${span(endOf(r.rule2) - now)} and is not claimed: request ${q.id} ${stateWords(q)}` });
+			continue;
+		}
+		if (dryRun) {
+			planned.push({ account: r.number, grant: r.rule2.id, rule: 2, ...(q ? { request: q.id } : {}) });
+			continue;
+		}
+		const res = await claimReset(ctx, a, { grant: r.rule2.id, rule: 2, request: q?.id ?? null });
 		if (res.outcome === "reset") claimed.push({ account: r.number, grant: res.grant, rule: 2, request_id: res.request_id });
 		else warnings.push({ kind: "claim-not-made", detail: `#${r.number}: ${res.outcome}${res.reason ? ` (${res.reason})` : ""}` });
 	}
-	return { claimed, planned, warnings, rows };
+	return { claimed, planned, warnings, rows, ...(ask ? { requested } : {}) };
+}
+
+/** Text for `resets requests`. */
+export function requestsText(requests) {
+	if (!requests.length) return "no reset request";
+	const lines = [];
+	for (const q of requests) {
+		lines.push(`${q.id}  ${q.state}  rule ${q.rule}  account #${q.account} ${q.email ?? "—"}  weekly ${q.weekly_pct == null ? "?" : `${Math.round(q.weekly_pct)}%`}, resets by itself ${utc(q.weekly_resets_at)}  reset ${q.grant} ends ${utc(q.reset_ends_at)}`);
+		lines.push(`   ${q.reason}`);
+		if (q.state === "open") lines.push(`   answer before ${utc(q.expires_at)}: poolshark resets approve ${q.id} | poolshark resets reject ${q.id}  (no answer is a no)`);
+		else if (q.why) lines.push(`   ${q.why}`);
+	}
+	return lines.join("\n");
 }
 
 /** Text for `resets list`. */
 export function listText(rows) {
+	if (!rows.length) return "no login: the accounts command printed an empty list";
 	const lines = [];
 	for (const r of rows) {
 		const w = r.weekly ? `weekly ${r.weekly.pct == null ? "?" : `${Math.round(r.weekly.pct)}%`}, resets ${utc(r.weekly.resetsAt)}` : r.status;
@@ -292,6 +345,6 @@ export function listText(rows) {
 }
 
 /** The context a caller builds: its logins' beta header, Claude Code's version, the state and events folders. */
-export function makeContext({ beta, claudeVersion, stateDir = path.join(os.homedir(), ".poolshark"), eventsDir = path.join(stateDir, "events"), fetch: fetchFn = fetch, now = Date.now, api = API, busy, tickMs } = {}) {
-	return { beta, claudeVersion, stateDir, eventsDir, fetch: fetchFn, now, api, busy, tickMs };
+export function makeContext({ beta, claudeVersion, stateDir = path.join(os.homedir(), ".poolshark"), eventsDir = path.join(stateDir, "events"), fetch: fetchFn = fetch, now = Date.now, api = API, tickMs, mode = "auto" } = {}) {
+	return { beta, claudeVersion, stateDir, eventsDir, fetch: fetchFn, now, api, tickMs, mode };
 }

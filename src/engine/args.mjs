@@ -3,11 +3,15 @@
  * --caller, --deny-settings, --disallowed-tools and --env-allow. --lane is gone (the cloud lane was removed).
  */
 import { BUILT_IN_KINDS } from "./planner.mjs";
-import { MAX_RUN_MINUTES } from "./settings.mjs";
+import { codexRefusal } from "../runners/codex.mjs";
+import { openaiRefusal } from "../runners/openai.mjs";
+import { columnProvider, MAX_RUN_MINUTES, PROVIDERS } from "./settings.mjs";
+import { readFlags } from "./flags.mjs";
+import { JOB_ID_RE } from "./remote.mjs";
 
 export const MAX_BATCH_TIMEOUT_MS = 12 * 60 * 60 * 1000;
-const VALUE_FLAGS = new Set(["--kind", "--model", "--cwd", "--permission-mode", "--allowed-tools", "--add-dir", "--system", "--max-tokens", "--batch-timeout", "--timeout", "--repo", "--branch", "--caller", "--deny-settings", "--disallowed-tools", "--env-allow", "--batch-jobs", "--column", "--job-id"]);
-const BOOL_FLAGS = new Set(["--batchable", "--credit-only", "--text-only", "--dry-run", "--json"]);
+const VALUE_FLAGS = ["kind", "model", "cwd", "permission-mode", "allowed-tools", "add-dir", "system", "max-tokens", "batch-timeout", "timeout", "repo", "branch", "caller", "deny-settings", "disallowed-tools", "env-allow", "batch-jobs", "column", "job-id", "provider"];
+const BOOL_FLAGS = ["batchable", "credit-only", "text-only", "dry-run", "json", "detach"];
 const PERMISSION_MODE_RE = /^[A-Za-z][A-Za-z-]*$/;
 const REPO_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const BRANCH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/;
@@ -25,30 +29,32 @@ export function parseDuration(text) {
 
 /** Parse `run` flags (the words after `run`). Returns the options or `{ error }`. */
 export function parseRunArgs(rest, config) {
-	const out = { batchable: false, creditOnly: false, textOnly: false, dryRun: false, json: false, prompt: null };
-	for (let i = 0; i < rest.length; i++) {
-		const arg = rest[i];
-		if (arg === "--") {
-			out.prompt = rest.slice(i + 1).join(" ");
-			break;
-		}
-		const [flag, inline] = arg.includes("=") ? [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)] : [arg, undefined];
-		if (flag === "--lane") return { error: "--lane is gone: the lanes are chosen from the job (the cloud lane was removed)" };
-		if (VALUE_FLAGS.has(flag)) {
-			const value = inline ?? rest[++i];
-			if (value === undefined) return { error: `${flag} needs a value` };
-			out[camel(flag)] = value;
-		} else if (BOOL_FLAGS.has(flag)) {
-			out[camel(flag)] = true;
-		} else {
-			return { error: `unknown argument ${arg}` };
-		}
-	}
+	const read = readFlags(rest, { values: VALUE_FLAGS, bools: BOOL_FLAGS, prompt: true });
+	if (/^unknown argument --lane(=|$)/.test(read.error ?? "")) return { error: "--lane is gone: the lanes are chosen from the job (the cloud lane was removed)" };
+	if (read.error) return { error: read.error };
+	const out = { batchable: false, creditOnly: false, textOnly: false, dryRun: false, json: false, prompt: read.prompt };
+	for (const [name, value] of Object.entries(read.flags)) out[camel(`--${name}`)] = value;
 	const kinds = [...BUILT_IN_KINDS, ...Object.keys(config.kinds).filter((k) => !BUILT_IN_KINDS.includes(k))];
 	if (!kinds.includes(out.kind)) return { error: `--kind must be one of ${kinds.join(", ")}` };
 	if (out.column !== undefined && !(out.column in config.columns)) return { error: `--column must be one of ${Object.keys(config.columns).join(", ")}` };
+	if (out.provider !== undefined && !PROVIDERS.includes(out.provider)) return { error: `--provider must be one of ${PROVIDERS.join(", ")}` };
+	// A job is a Codex job only when it asks: by --provider codex, or by --column with a Codex column. Nothing else sends it there.
+	const columnOf = out.column !== undefined ? columnProvider(config, out.column) : null;
+	if (out.provider !== undefined && columnOf && out.provider !== columnOf) return { error: `--provider ${out.provider} does not go with --column ${out.column}, a ${columnOf} column` };
+	if ((out.provider ?? columnOf) === "codex") {
+		const column = out.column ?? Object.keys(config.columns).find((c) => columnProvider(config, c) === "codex");
+		if (column === undefined) return { error: "--provider codex needs a codex-logins source in the config" };
+		out.providerAsked = out.provider === "codex" ? "flag" : "column";
+		Object.assign(out, { provider: "codex", column });
+	} else if ((out.provider ?? columnOf) === "openai") {
+		// The same rule for a paid OpenAI key: only the job's own --provider openai, or its --column with an OpenAI column.
+		const column = out.column ?? Object.keys(config.columns).find((c) => columnProvider(config, c) === "openai");
+		if (column === undefined) return { error: "--provider openai needs an openai-keys source in the config" };
+		out.providerAsked = out.provider === "openai" ? "flag" : "column";
+		Object.assign(out, { provider: "openai", column });
+	} else delete out.provider;
 	if (out.model !== undefined && !MODEL_RE.test(out.model)) return { error: "--model must be a model id" };
-	if (out.jobId !== undefined && !/^[0-9a-f]{12}$/.test(out.jobId)) return { error: "--job-id must be 12 lower-case hex characters" };
+	if (out.jobId !== undefined && !JOB_ID_RE.test(out.jobId)) return { error: "--job-id must be 12 lower-case hex characters" };
 	if (out.caller !== undefined && !CALLER_RE.test(out.caller)) return { error: "--caller must be a short name of letters, digits and ._:/-" };
 	const toolFlags = ["cwd", "permissionMode", "allowedTools", "addDir", "repo"];
 	if (out.textOnly) {
@@ -85,6 +91,15 @@ export function parseRunArgs(rest, config) {
 		out.batchJobs = /^\d+$/.test(out.batchJobs) ? Number(out.batchJobs) : 0;
 		if (!(out.batchJobs >= 1)) return { error: "--batch-jobs must be a whole number from 1" };
 		if (!out.dryRun) return { error: "--batch-jobs goes with --dry-run: it asks whether a batch fits, and starts nothing" };
+	}
+	if (out.detach && !config.remote) return { error: "--detach needs a job service: this machine is not set up to reach one" };
+	if (out.provider === "codex") {
+		const unfit = codexRefusal(out);
+		if (unfit) return { error: `--provider codex does not take this job: ${unfit}` };
+	}
+	if (out.provider === "openai") {
+		const unfit = openaiRefusal(out, config);
+		if (unfit) return { error: `--provider openai does not take this job: ${unfit}` };
 	}
 	if (out.envAllow !== undefined) {
 		const names = out.envAllow.split(",").filter(Boolean);

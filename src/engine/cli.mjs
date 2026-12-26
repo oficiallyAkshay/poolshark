@@ -2,7 +2,7 @@
  * src/engine/cli.mjs: the command line. The command's name and help text come from the config object;
  * this file names neither. The wrapping bin calls entry(rawConfig, providers).
  *
- * Commands in this file: help, api, keys, run, collect, status, wait, cancel, serve, self-test, doctor. Exit codes are EXIT in settings.mjs.
+ * Commands in this file: help, api, keys, run, collect, status, wait, cancel, self-test, doctor. Exit codes are EXIT in settings.mjs.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -20,10 +20,9 @@ import { autoTextOnly, isTextJob } from "./planner.mjs";
 import { batchRoom } from "./room.mjs";
 import { appendRun, buildRecord, DEFAULT_MODE, gatherPlan, isRunCaller, jobModel, poolUsePerJob, resultFailure, runJob } from "./router.mjs";
 import { cancelRepoJob, prepareRepoJob, pushRepoJob } from "./repo-job.mjs";
-import { checkRepoBranch, JOB_ID_RE, jobAction, otherBranchPushRefusal, pollJob, REMOTE_MAX_TIMEOUT_MINUTES, remoteFor, remoteRepoRefusal } from "./remote.mjs";
+import { checkRepoBranch, JOB_ID_RE, jobAction, locateJob, otherBranchPushRefusal, pollJob, REMOTE_MAX_TIMEOUT_MINUTES, remoteFor, remoteRepoRefusal } from "./remote.mjs";
 import { EXIT, helpText, loadConfig, NO_LANE_REASONS } from "./settings.mjs";
 import { selfTest, selfTestLine } from "./selftest.mjs";
-import { serve } from "../service/index.mjs";
 import { collectStatus, renderStatus } from "./status.mjs";
 
 export const STDIN_OPTIONAL_WAIT_MS = 300;
@@ -64,6 +63,8 @@ export function readStdin(stream, { optional = false, waitMs = STDIN_OPTIONAL_WA
 
 /** The account list as the account-switch tool prints it, read with a key-free environment; null when unreadable. */
 export async function readPoolList({ config, exec, env }) {
+	// A machine with its own login (a container) has one account; the login's own limit answers if it is full.
+	if (config.ownLogin) return { activeAccountNumber: 1, accounts: [{ number: 1, active: true, usageStatus: "ok", usageAgeSeconds: 0, usage: { fiveHour: { pct: 0 }, sevenDay: { pct: 0 } } }] };
 	if (!config.cswapPath) return null;
 	const r = await exec(config.cswapPath, ["list", "--json"], { env: childEnv(config, env), timeoutMs: POOL_LIST_TIMEOUT_MS });
 	if (r.code !== 0) return null;
@@ -134,11 +135,6 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 	const ctx = { config, deps, io, env, keyWalk, fetch, usage };
 	if (command === "run") return runCommand(rest, ctx);
 	if (command === "wait" || command === "cancel") return jobCommand(command, rest, ctx);
-	if (command === "serve") {
-		if (rest.length > 0) return usage("serve takes no arguments; its settings are the config's service block");
-		const token = config.service ? await keyWalk.named(config.service.tokenField) : null;
-		return serve({ config, token, command: deps.selfCommand ?? [process.execPath, process.argv[1]], signal: deps.signal, stderr: io.stderr, env, exec: deps.exec, readPoolList: routerDeps(ctx).readPoolList });
-	}
 	if (command === "doctor") {
 		let repo;
 		for (let i = 0; i < rest.length; i++) {
@@ -149,6 +145,8 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 			} else if (flag !== "--json") return usage(`unknown argument ${rest[i]}`);
 		}
 		const r = await doctor(routerDeps(ctx), { repo });
+		// Rows a plug-in adds (the gh wrapper's state): told, never a cause of "no lane", so they do not change the exit code.
+		r.checks.push(...(await deps.doctorRows?.() ?? []));
 		await io.stdout(rest.includes("--json") ? `${JSON.stringify(r)}\n` : `${doctorLines(r)}\n`);
 		return r.ok ? EXIT.OK : EXIT.NO_LANE;
 	}
@@ -169,8 +167,11 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 		const stray = rest.find((a) => a !== "--json" && a !== "--pool-only");
 		if (stray !== undefined) return usage(`unknown argument ${stray}`);
 		const d = routerDeps(ctx);
-		const status = await collectStatus({ ...d, readResets: deps.readResets }, { poolOnly: rest.includes("--pool-only") });
-		await io.stdout(rest.includes("--json") ? `${JSON.stringify(status, null, 2)}\n` : `${renderStatus(status, config)}\n`);
+		const status = await collectStatus({ ...d, readResets: deps.readResets, updateNotice: deps.updateNotice }, { poolOnly: rest.includes("--pool-only") });
+		// The gh wrapper warnings `doctor` gives (a dead Pool Shark path, failed lends, another gh first), each naming its repair.
+		const warnings = (await deps.doctorRows?.() ?? []).filter((c) => c.warn && c.name === "gh").map((c) => c.detail);
+		if (warnings.length) status.ghWarnings = warnings;
+		await io.stdout(rest.includes("--json") ? `${JSON.stringify(status, null, 2)}\n` : `${renderStatus(status, config)}\n${warnings.map((w) => `warning: ${w}\n`).join("")}`);
 		return EXIT.OK;
 	}
 	if (command === "collect") return collectCommand(rest, { config, deps, io, keyWalk, fetch, usage });
@@ -188,8 +189,13 @@ export function usageLine(config, command) {
 	if (!command || command.startsWith("-")) return null;
 	const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 	const re = new RegExp(`(?:${esc(config.name)}(?: \\[[^\\]]*\\])*|\\|) ${esc(command)}(?: |$)`);
-	const line = helpText(config).split("\n").find((l) => re.test(l));
-	return line ? `usage: ${line.replace(/^(usage:)?\s*/, "")}` : null;
+	const lines = helpText(config).split("\n");
+	const at = lines.findIndex((l) => re.test(l));
+	if (at < 0) return null;
+	// The command's wrapped lines (indented deeper than a command line) belong to it.
+	let end = at + 1;
+	while (end < lines.length && /^ {10,}\S/.test(lines[end])) end++;
+	return [`usage: ${lines[at].replace(/^(usage:)?\s*/, "")}`, ...lines.slice(at + 1, end)].join("\n");
 }
 
 /** The edges the router and status share. */
@@ -204,6 +210,7 @@ function routerDeps({ config, deps, io, env, keyWalk, fetch }) {
 		now: deps.now,
 		sleep: deps.sleep,
 		signal: deps.signal,
+		holdStop: deps.holdStop,
 		marker: io.marker,
 		stderr: io.stderr,
 		events: deps.events,
@@ -211,6 +218,9 @@ function routerDeps({ config, deps, io, env, keyWalk, fetch }) {
 		lockOpts: deps.lockOpts,
 		agentState: deps.agentState,
 		deadlineSignal: deps.deadlineSignal,
+		readCodexLogins: deps.readCodexLogins,
+		providerEvents: deps.providerEvents,
+		secrets: deps.secrets,
 		readPoolList: deps.readPoolList ?? (() => readPoolList({ config, exec, env })),
 	};
 }
@@ -294,15 +304,18 @@ async function runCommand(rest, { config, deps, io, env, keyWalk, fetch, usage }
 		}
 		return steps.length > 0 ? EXIT.OK : job.creditOnly ? EXIT.FAILED : EXIT.NO_LANE;
 	}
-	if (job.repo && !config.remote) return localRepoJob(job, d, { config, args, io, cwd: path.resolve(job.cwd ?? deps.cwd ?? process.cwd()), usage });
-	return report(await runJob(job, d), { config, args, io });
+	// The event hooks of a private setup (the `hook` provider): a request here, a failed job in report. Neither holds the prompt.
+	const hook = deps.hook;
+	await hook?.("request", { at: new Date((deps.now ?? Date.now)()).toISOString(), caller: job.caller ?? null, kind: job.kind, column: job.column ?? null, model: job.model ?? null, repo: job.repo ?? null });
+	if (job.repo && !config.remote) return localRepoJob(job, d, { config, args, io, hook, cwd: path.resolve(job.cwd ?? deps.cwd ?? process.cwd()), usage });
+	return report(await runJob(job, d), { config, args, io, hook });
 }
 
 /**
  * A repository job with no job service: it runs on this machine in a fresh clone of its branch (repo-job.mjs), on the
  * lane with room, as a folder job. Commits it did not push are pushed to its branch after an ok run.
  */
-async function localRepoJob(job, d, { config, args, io, cwd, usage }) {
+async function localRepoJob(job, d, { config, args, io, hook, cwd, usage }) {
 	const announce = (id) => io.stderr(`[${config.name}] job ${id} is running on this machine in a fresh checkout of ${job.branch}\n`);
 	const work = await prepareRepoJob(job, d, { cwd, announce });
 	if (work.usage) return usage(work.usage);
@@ -311,9 +324,9 @@ async function localRepoJob(job, d, { config, args, io, cwd, usage }) {
 		const res = await runJob({ ...rest, cwd: work.dir, prompt: `${work.brief}${job.prompt}` }, { ...d, env: work.env });
 		if (res.exitCode === EXIT.OK) {
 			const fault = await pushRepoJob(job, work, d);
-			if (fault) return report({ ...res, exitCode: EXIT.FAILED, reason: fault }, { config, args, io });
+			if (fault) return report({ ...res, exitCode: EXIT.FAILED, reason: fault }, { config, args, io, hook });
 		}
-		return report(res, { config, args, io });
+		return report(res, { config, args, io, hook });
 	} finally {
 		work.cleanup();
 	}
@@ -373,7 +386,7 @@ function collectRecord({ lane, account, v, exitCode, deps }) {
 async function serviceOrUsage(jobId, ctx) {
 	const remote = ctx.config.remote ? await remoteFor({ config: ctx.config, keyWalk: ctx.keyWalk }) : null;
 	if (!remote) return { code: ctx.usage(`job ${jobId} is on the job service, which this machine is not set up to reach`) };
-	return { remote };
+	return { remote: await locateJob({ fetch: ctx.fetch, signal: ctx.deps.signal }, remote, jobId) };
 }
 
 /** `collect <job-id>`: read a detached job from the job service. */
@@ -464,13 +477,16 @@ export function noLaneLine(config, code, detail) {
 	return `[${config.name}] lane=none reason=${code} ${NO_LANE_REASONS[code]}${said}\n`;
 }
 
-/** Print one run's outcome: the answer (or the JSON record) on stdout, one status line on stderr. */
-export async function report(res, { config, args, io }) {
+/** Print one run's outcome: the answer (or the JSON record) on stdout, one status line on stderr. A run that did not end ok or pending fires the `failedJob` hook first. */
+export async function report(res, { config, args, io, hook }) {
 	const n = config.name;
 	const rec = res.record;
+	if (res.exitCode !== EXIT.OK && res.exitCode !== EXIT.PENDING) await hook?.("failedJob", { at: rec.ts ?? null, caller: rec.caller ?? null, kind: rec.kind ?? null, lane: rec.lane ?? null, exitCode: res.exitCode, reasonCode: res.reasonCode ?? null, reason: res.reason ? scrub(res.reason) : null });
 	const who = rec.key_item_id ? `key=${rec.key_item_id}` : `account=${rec.account}`;
 	const noLane = res.exitCode === EXIT.NO_LANE || Boolean(res.reasonCode);
-	if (!noLane) io.stderr(`[${n}] lane=${rec.lane} ${who} model=${rec.model ?? "default"} cost=${rec.total_cost_usd ?? "not reported"}\n`);
+	// A job that asked for Codex or OpenAI says so on its status line.
+	const asked = args.provider === "codex" || args.provider === "openai" ? ` provider=${args.provider} asked=${args.providerAsked}` : "";
+	if (!noLane) io.stderr(`[${n}] lane=${rec.lane} ${who} model=${rec.model ?? "default"} cost=${rec.total_cost_usd ?? "not reported"}${asked}\n`);
 	if (res.exitCode === EXIT.PENDING) io.stderr(`[${n}] still processing: collect with ${n} collect ${res.intentId}\n`);
 	else if (res.exitCode === EXIT.SETTLED) io.stderr(`[${n}] settled: ${scrub(res.reason)}. It may be billed; do not re-run\n`);
 	else if (noLane) io.stderr(noLaneLine(config, res.reasonCode ?? "accounts-full", res.reason));
@@ -485,6 +501,8 @@ export async function report(res, { config, args, io }) {
 
 /**
  * The process entry: check the config, wire SIGTERM to an abort signal, run main and exit with its code.
+ * While a job is on the job service (`holdStop`), SIGINT does the same and a repeated signal does not end the process, so
+ * the job there can be stopped first (the starting command passes on a signal the terminal already sent to both).
  * `proc` defaults to the real process; tests pass a stand-in.
  */
 export async function entry(rawConfig, providers = {}, proc = process) {
@@ -497,13 +515,19 @@ export async function entry(rawConfig, providers = {}, proc = process) {
 		return EXIT.USAGE;
 	}
 	const ac = new AbortController();
-	const onTerm = () => {
+	const onTerm = (signal = "SIGTERM") => {
 		// The time of the signal rides on the abort reason: runJob names it on the failure line.
-		const reason = new Error("SIGTERM");
+		const reason = new Error(signal);
 		reason.at = new Date((providers.now ?? Date.now)()).toISOString();
 		ac.abort(reason);
 	};
 	proc.once("SIGTERM", onTerm);
+	const HELD = ["SIGINT", "SIGTERM"];
+	const holdStop = () => {
+		const held = HELD.map((signal) => [signal, () => onTerm(signal)]);
+		for (const [signal, on] of held) proc.on(signal, on);
+		return () => held.forEach(([signal, on]) => proc.removeListener(signal, on));
+	};
 	const io = {
 		stdout: (chunk) => new Promise((resolve, reject) => proc.stdout.write(chunk, (err) => (err ? reject(err) : resolve()))),
 		stderr: (text) => proc.stderr.write(text),
@@ -513,7 +537,7 @@ export async function entry(rawConfig, providers = {}, proc = process) {
 	};
 	let code;
 	try {
-		code = await main(proc.argv.slice(2), { config, deps: { ...providers, env: providers.env ?? proc.env, signal: ac.signal }, io });
+		code = await main(proc.argv.slice(2), { config, deps: { ...providers, env: providers.env ?? proc.env, signal: ac.signal, holdStop }, io });
 	} catch (e) {
 		proc.stderr.write(`[${config.name}] fatal: ${String(e?.message ?? e).slice(0, 300)}\n`);
 		code = EXIT.FAILED;

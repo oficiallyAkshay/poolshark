@@ -10,6 +10,8 @@
  * - The reset step (a column's last tier) runs only when the pool had no room. A claim that frees an account hands the job to the pool on
  *   it; a refused claim goes on to the next step; a claim that may have been spent settles the job and is never sent again.
  * - A pool failure ends the run: a pool job with tools may have done work that must not run twice.
+ * - An OpenAI step (only in the plan of a job that asked for OpenAI) follows the same money rules: a refused key hands the job
+ *   to the next key, and a call that may have been billed settles with exit 5, because that plan holds no pool step.
  * - Exit 5 ("settled, may be billed") is kept for 24 hours by the request's hash; an identical request in that time
  *   gets exit 5 again without sending anything.
  * - SIGTERM: exit 5 after a send whose outcome is not a known refusal, else 10.
@@ -17,11 +19,13 @@
  * - A credit, batch or agent step is published to credit-running.json (running.mjs) when it starts and when it ends. The step's
  *   key turn is taken here, once, so the published key is the one the step starts on.
  */
-import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { appendEvent } from "./events.mjs";
-import { spreadKeys } from "./keys.mjs";
+import { appendEvent, appendProviderEvent, EVENT_LANES } from "./events.mjs";
+import { sha256 } from "./hash.mjs";
+import { plainValue, spreadKeys } from "./keys.mjs";
+import { runOpenAI } from "../runners/openai.mjs";
+import { createEnvSecrets } from "../secret-adapters/env.mjs";
 import { AGENT_TIMEOUT_MS, agentState, runAgent } from "../runners/agent.mjs";
 import { DEFAULT_BATCH_TIMEOUT_MS, runBatch } from "../runners/batch.mjs";
 import { creditDeadlineMs, runCredit } from "../runners/credit.mjs";
@@ -29,8 +33,10 @@ import { createPublisher } from "./running.mjs";
 import { appendState, writeState } from "./state-file.mjs";
 import { jobGrant, REFUSED, runPool } from "../runners/pool.mjs";
 import { probeKey } from "./probe.mjs";
-import { remoteBlockReason, runRemote, serviceHealth } from "./remote.mjs";
-import { isTextJob, planLanes, poolPossible, requestedTools } from "./planner.mjs";
+import { optionUrls, remoteBlockReason, runRemote, serviceHealth } from "./remote.mjs";
+import { isTextJob, jobProvider, planLanes, poolPossible, requestedTools } from "./planner.mjs";
+import { runCodex } from "../runners/codex.mjs";
+import { readCodexLogins } from "../sources/codex-logins.mjs";
 import { DEFAULT_MAX_TOKENS, EXIT, localOnly } from "./settings.mjs";
 
 /** The mode a job runs in when it names none: the program's default. */
@@ -56,12 +62,11 @@ export function resultFailure(config, job, verdict) {
 	return `the answer field is empty${verdict.wrotePath ? `; the run wrote ${verdict.wrotePath}` : ""}`;
 }
 
-export const sha256 = (text) => createHash("sha256").update(text).digest("hex");
-
 /** The hash that names one request: what a second identical call would send. */
 export function requestHash(job) {
 	const fields = ["kind", "model", "system", "prompt", "maxTokens", "cwd", "allowedTools", "addDir", "permissionMode", "repo", "branch", "textOnly", "batchable"];
-	return sha256(JSON.stringify(fields.map((f) => job[f] ?? null)));
+	// A Codex job is another request than the same words as a Claude job; a Claude job's hash is as it always was.
+	return sha256(JSON.stringify([...fields.map((f) => job[f] ?? null), ...(job.provider === "codex" || job.provider === "openai" ? [job.provider] : [])]));
 }
 
 const settledFile = (config, hash) => path.join(config.stateDir, "settled", `${hash}.json`);
@@ -91,6 +96,9 @@ export async function appendRun(config, record, nowMs) {
 
 /** The job's lane plan, reading keys only when a credit-type step can be planned and the account list only for a pool step. */
 export async function gatherPlan(job, d, { dropSpent = false } = {}) {
+	if (jobProvider(d.config, job) === "codex") return gatherCodexPlan(job, d);
+	// A job that asked for OpenAI reads no Claude key, account or job service: its plan is the OpenAI keys on this machine.
+	if (jobProvider(d.config, job) === "openai") return { ...planLanes({ config: d.config, job }), poolList: null, remoteCode: null };
 	const textJob = isTextJob(job);
 	const agentPossible = !textJob && d.config.agentReadyKinds.includes(job.kind);
 	let keys = textJob && !(job.batchable && d.config.batchableKinds.includes(job.kind)) ? await d.keyWalk.creditKeys() : undefined;
@@ -110,13 +118,59 @@ export async function gatherPlan(job, d, { dropSpent = false } = {}) {
 	if (remote && !remoteBlock && localOnly(d.config, job.caller)) remoteBlock = `caller ${job.caller} runs only on this machine`;
 	// Ready, not only reachable: a draining service takes no job.
 	let remoteCode = null;
-	if (remote && !remoteBlock && !job.creditOnly && (await serviceHealth(d.config.remote.url, d.fetch, d.signal)).draining) {
+	if (remote && !remoteBlock && !job.creditOnly && (await allDraining(d.config.remote.urls ?? [d.config.remote.url], d))) {
 		remoteBlock = "the job service is restarting";
 		remoteCode = "draining";
 	}
+	// An option the service must honour goes only to the machines that say they do; the dry run reads the same.
+	let remoteUrls = null;
+	if (remote && !remoteBlock && !job.creditOnly) {
+		const fit = await optionUrls(job, d, d.config.remote.urls ?? [d.config.remote.url]);
+		if (fit) ({ urls: remoteUrls = null, block: remoteBlock = null, code: remoteCode = null } = fit);
+	}
 	// A repository job with no job service to reach has no lane at all: no account is at fault.
 	if (job.repo && !remote) remoteCode = "unreachable";
-	return { ...planLanes({ config: d.config, job, keys, batchKeys, agentKeys, agentState: agentReady, poolList, remote, remoteBlock, resetReady: Boolean(d.lanes?.reset) }), poolList, remoteCode };
+	return { ...planLanes({ config: d.config, job, keys, batchKeys, agentKeys, agentState: agentReady, poolList, remote, remoteBlock, resetReady: Boolean(d.lanes?.reset) }), poolList, remoteCode, remoteUrls };
+}
+
+/**
+ * The plan of a job that asked for Codex. It reads no credit key, no Claude account list and no agent state. The job service
+ * gets the job only when its own /health says it runs Codex jobs: a service that does not say so would run it on Claude.
+ */
+async function gatherCodexPlan(job, d) {
+	const { config } = d;
+	const remote = Boolean(config.remote);
+	let remoteBlock = remote ? remoteBlockReason(job) : null;
+	if (remote && !remoteBlock && localOnly(config, job.caller)) remoteBlock = `caller ${job.caller} runs only on this machine`;
+	let remoteCode = null;
+	let remoteUrls = null;
+	if (remote && !remoteBlock) {
+		const urls = config.remote.urls ?? [config.remote.url];
+		const healths = await Promise.all(urls.map((u) => serviceHealth(u, d.fetch, d.signal)));
+		remoteUrls = urls.filter((u, i) => healths[i].reachable && !healths[i].draining && healths[i].providers?.includes("codex"));
+		if (remoteUrls.length === 0) {
+			const up = healths.filter((h) => h.reachable);
+			if (up.length > 0 && up.every((h) => h.draining)) {
+				remoteBlock = "the job service is restarting";
+				remoteCode = "draining";
+			} else {
+				remoteBlock = up.length > 0 ? "the job service does not run Codex jobs" : "the job service cannot be reached";
+				if (up.length === 0) remoteCode = "unreachable";
+			}
+		} else {
+			const fit = await optionUrls(job, d, remoteUrls);
+			if (fit) ({ urls: remoteUrls = null, block: remoteBlock = null, code: remoteCode = null } = fit);
+		}
+	}
+	if (job.repo && !remote) remoteCode = "unreachable";
+	const codexLogins = job.repo ? null : await (d.readCodexLogins ?? (() => readCodexLogins(config, (d.now ?? Date.now)())))();
+	return { ...planLanes({ config, job, codexLogins, remote, remoteBlock }), poolList: null, remoteCode, remoteUrls };
+}
+
+/** True when every service machine listed is up and draining: then no machine takes a job. One that is down or ready keeps the remote step. */
+async function allDraining(urls, d) {
+	const all = await Promise.all(urls.map((u) => serviceHealth(u, d.fetch, d.signal)));
+	return all.every((h) => h.draining);
 }
 
 /** How many of the newest pool jobs the per-job use is the mean of. */
@@ -170,12 +224,12 @@ export function buildRecord({ job, model, final, attempts, startedMs, nowMs, exi
 	const v = final?.verdict ?? {};
 	const usage = v.usage ?? {};
 	const lane = final?.step.lane ?? "none";
-	const keyLane = ["credit", "batch", "agent"].includes(lane);
+	const keyLane = BILLED_LANES.includes(lane);
 	return {
 		ts: new Date(startedMs).toISOString(),
 		kind: job.kind ?? null,
 		caller: job.caller ?? null,
-		model: model ?? null,
+		model: v.model ?? model ?? null,
 		model_run: v.run ?? null,
 		lane,
 		account: final && !keyLane ? (v.account ?? final.step.account) : null,
@@ -209,37 +263,49 @@ export function buildRecord({ job, model, final, attempts, startedMs, nowMs, exi
 /**
  * The model a job runs: its own `--model`, else the config's default for a mechanical job and for a board session's job (`--caller run:<id>`).
  * A job that names no model would take the model of the pool account it lands on, so a mechanical job and a run-caller's job get the default.
+ * A Codex job never gets that default (it is a Claude model id): with no `--model` it runs the model Codex itself picks.
  */
-export const jobModel = (job, config) => job.model ?? (job.kind === "mechanical" || isRunCaller(job.caller) ? config.defaultModel : undefined) ?? undefined;
+export const jobModel = (job, config) => {
+	const provider = jobProvider(config, job);
+	// An OpenAI job never gets the Claude default either: its model is its own `--model`, else the source's.
+	if (provider === "openai") return job.model ?? config.openai.model ?? undefined;
+	return job.model ?? (provider !== "codex" && (job.kind === "mechanical" || isRunCaller(job.caller)) ? config.defaultModel : undefined) ?? undefined;
+};
 
 export async function runJob(job, d) {
 	const { config } = d;
 	const now = d.now ?? Date.now;
 	const startedMs = now();
 	const model = jobModel(job, config);
-	const hash = requestHash({ ...job, model });
+	const provider = jobProvider(config, job);
+	const codexJob = provider !== "claude";
+	const hash = requestHash({ ...job, model, ...(codexJob ? { provider } : {}) });
 	const finish = async ({ final = null, attempts = [], exitCode, reason = null, reasonCode = null, result = null, settled = false, warning }) => {
-		// Line 1 of a failed run that a SIGTERM reached: it names the signal and its time, and claims no sender. On the
+		// Line 1 of a failed run that a stop signal reached: it names the signal and its time, and claims no sender. On the
 		// refused path (stopped before any send) it comes before the words already there.
 		if (exitCode !== EXIT.OK && exitCode !== EXIT.PENDING && d.signal?.aborted) {
 			const at = d.signal.reason?.at ?? new Date(now()).toISOString();
-			const line1 = `${config.name} got SIGTERM at ${at} (a host restart or its caller)`;
+			const line1 = `${config.name} got ${d.signal.reason?.message === "SIGINT" ? "SIGINT" : "SIGTERM"} at ${at} (a host restart or its caller)`;
 			reason = exitCode === EXIT.REFUSED && reason ? `${line1}; ${reason}` : line1;
 		}
 		const record = buildRecord({ job, model, final, attempts, startedMs, nowMs: now(), exitCode, settled });
 		if (settled) await markSettled(config, hash, now(), reason);
 		// The run line also holds the job's permission mode (the program's default when it names none); the --json record keeps its fields.
-		await appendRun(config, { ...record, permission_mode: job.permissionMode ?? DEFAULT_MODE }, now());
+		// A Codex job's run line and its one event line name the provider and how the job asked for it.
+		const asked = codexJob ? { provider, provider_asked: job.providerAsked ?? "column" } : {};
+		await appendRun(config, { ...record, permission_mode: job.permissionMode ?? DEFAULT_MODE, ...asked }, now());
+		if (codexJob) await (d.providerEvents ?? appendProviderEvent)(config.eventsDir, { caller: job.caller, provider, asked: asked.provider_asked, lane: record.lane, login: record.lane === "codex" && !final?.step.key ? record.account : null, key: record.key_item_id ?? (final?.step.key ? record.account : null), exitCode }, now());
 		return { exitCode, record, result, reason, reasonCode, intentId: record.intent_id, ...(warning ? { warning } : {}) };
 	};
 	const prior = await settledRecently(config, hash, startedMs);
 	if (prior) return finish({ exitCode: EXIT.SETTLED, reason: `an identical request settled at ${new Date(prior.at).toISOString()}` });
-	const { steps, skipped, poolList, remoteCode } = await gatherPlan(job, d);
+	const { steps, skipped, poolList, remoteCode, remoteUrls } = await gatherPlan(job, d);
 	// Why the job service took no job, when it is the cause: it names the reason of a run that ends with no lane.
 	let serviceCode = remoteCode;
-	const event = (fields) => (d.events ?? appendEvent)(config.eventsDir, { caller: job.caller, ...fields }, now());
-	const lanes = { credit: runCreditStep, batch: runBatchStep, agent: runAgent, pool: runPoolStep, remote: runRemote, ...d.lanes };
-	const jobFull = { ...job, model, maxTokens: job.maxTokens ?? DEFAULT_MAX_TOKENS };
+	// The event names where the key's value came from (a secret adapter's name), never the value.
+	const event = (fields) => (d.events ?? appendEvent)(config.eventsDir, { caller: job.caller, ...fields, ...(fields.key ? { keySource: d.keyWalk.sourceOf?.(fields.key) ?? null } : {}) }, now());
+	const lanes = { credit: runCreditStep, batch: runBatchStep, agent: runAgent, pool: runPoolStep, remote: runRemote, codex: runCodexStep, openai: runOpenAIStep, ...d.lanes };
+	const jobFull = { ...job, model, maxTokens: job.maxTokens ?? DEFAULT_MAX_TOKENS, maxTokensAsked: job.maxTokens, ...(remoteUrls ? { remoteUrls } : {}) };
 	const attempts = [];
 	let mayBeBilled = null;
 	let rejected = null;
@@ -262,7 +328,7 @@ export async function runJob(job, d) {
 		// so it is recorded as billed with its cause, never as refused, and the run ends as a rejected reply if no later lane answers.
 		for (let tries = step.lane === "pool" ? 1 : 0; verdict.outcome === "ok" && job.accept?.(verdict.text); tries--) {
 			if (tries <= 0) {
-				verdict = { ...verdict, outcome: KEY_LANES.includes(step.lane) ? "billed" : "refused", detail: `reply rejected: ${job.accept(verdict.text)}` };
+				verdict = { ...verdict, outcome: BILLED_LANES.includes(step.lane) ? "billed" : "refused", detail: `reply rejected: ${job.accept(verdict.text)}` };
 				rejected = { step, verdict };
 				break;
 			}
@@ -279,7 +345,7 @@ export async function runJob(job, d) {
 			const cause = resultFailure(config, job, verdict);
 			if (!cause) return finish({ final, attempts, exitCode: EXIT.OK, result: verdict.text ?? "", warning: verdict.warning });
 			// A failed check ends the run: no later lane gets the job. A lane that may have billed settles; the others fail.
-			if (KEY_LANES.includes(step.lane) || mayBeBilled) return finish({ final, attempts, exitCode: EXIT.SETTLED, reason: mayBeBilled ? `${mayBeBilled.verdict.detail}; then ${cause}` : cause, settled: true });
+			if (BILLED_LANES.includes(step.lane) || mayBeBilled) return finish({ final, attempts, exitCode: EXIT.SETTLED, reason: mayBeBilled ? `${mayBeBilled.verdict.detail}; then ${cause}` : cause, settled: true });
 			return finish({ final, attempts, exitCode: EXIT.FAILED, reason: cause });
 		}
 		if (verdict.outcome === "pending") return finish({ final, attempts, exitCode: EXIT.PENDING, reason: verdict.detail ?? "batch still processing" });
@@ -290,7 +356,7 @@ export async function runJob(job, d) {
 			continue;
 		}
 		// A pool failure, or a job the service rejected, ends the run.
-		if ((step.lane === "pool" || step.lane === "remote") && verdict.outcome === "error") {
+		if ((step.lane === "pool" || step.lane === "remote" || step.lane === "codex" || step.lane === "openai") && verdict.outcome === "error") {
 			if (mayBeBilled) return finish({ final, attempts, exitCode: EXIT.SETTLED, reason: `${mayBeBilled.verdict.detail}; then ${verdict.detail}`, settled: true });
 			return finish({ final, attempts, exitCode: EXIT.FAILED, reason: verdict.detail, reasonCode: verdict.code === "repo-not-listed" ? verdict.code : null });
 		}
@@ -303,8 +369,8 @@ export async function runJob(job, d) {
 	return finish({ attempts, exitCode: EXIT.NO_LANE, reason: why || "no lane available", reasonCode: serviceCode ?? "accounts-full" });
 }
 
-/** The lanes that spend a credit key; each of their steps is published while it runs. */
-const KEY_LANES = Object.freeze(["credit", "batch", "agent"]);
+/** The lanes whose answer was paid for by a key: a reply the caller cannot use there was billed, never refused. */
+const BILLED_LANES = Object.freeze([...EVENT_LANES, "openai"]);
 
 /** How long a key step may run: its lane's own deadline. */
 function stepDeadlineMs(lane, job, config) {
@@ -318,7 +384,7 @@ function stepDeadlineMs(lane, job, config) {
  * starts on; any other lane as it is.
  */
 async function publishedLane(lane, step, { d, running, job, config }) {
-	if (!lane || !KEY_LANES.includes(step.lane)) return lane;
+	if (!lane || !EVENT_LANES.includes(step.lane)) return lane;
 	const turned = { ...step, turn: await d.keyWalk.nextTurn?.() };
 	const key = spreadKeys(turned.keys.map((id) => ({ id })), turned.turn, d.config.keyExpiry)[0]?.id ?? null;
 	return async (args) => {
@@ -341,6 +407,24 @@ async function runBatchStep({ step, job, d, event }) {
 	const { keys } = await d.keyWalk.creditKeys({ lane: "batch" });
 	const wanted = spreadKeys(keys.filter((k) => step.keys.includes(k.id)), step.turn, d.config.keyExpiry);
 	return runBatch({ config: d.config, keys: wanted, job, fetch: d.fetch, marker: d.marker, event, now: d.now, sleep: d.sleep, batchTimeoutMs: job.batchTimeoutMs, lockOpts: d.lockOpts });
+}
+
+/** The secret adapters of this run: the ones the command wired, else the handed environment. */
+const secretsOf = (d) => d.secrets ?? createEnvSecrets({ env: d.env ?? {} });
+
+async function runCodexStep({ step, job, d }) {
+	return runCodex({ config: d.config, job, step, exec: d.exec, env: d.env, signal: d.signal, secrets: secretsOf(d) });
+}
+
+/** The OpenAI keys of one step, read through the secret adapters, starting at this job's turn; a name with no value is left out. */
+async function runOpenAIStep({ step, job, d }) {
+	const turn = await d.keyWalk?.nextTurn?.();
+	const keys = [];
+	for (const { id } of spreadKeys(step.keys.map((name) => ({ id: name })), turn)) {
+		const value = plainValue(await secretsOf(d).get(id).catch(() => null));
+		if (value) keys.push({ id, value });
+	}
+	return runOpenAI({ config: d.config, keys, job, fetch: d.fetch, marker: d.marker, signal: d.signal, sleep: d.sleep, ...(d.deadlineSignal ? { deadlineSignal: d.deadlineSignal } : {}) });
 }
 
 async function runPoolStep({ step, job, d }) {

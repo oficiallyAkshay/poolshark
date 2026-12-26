@@ -13,13 +13,27 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { newJobId } from "./remote.mjs";
 import { pidAlive } from "./running.mjs";
 import { stateFolder, writeState } from "./state-file.mjs";
-import { prePushHook } from "../service/index.mjs";
 
 const GIT_TIMEOUT_MS = 120_000;
 const CANCEL_WAIT_MS = 10_000;
+
+/** The pre-push hook: stdin lines are `<local ref> <local sha> <remote ref> <remote sha>`. Only the job's branch, never a delete. */
+export function prePushHook(branch) {
+	return [
+		"#!/bin/sh",
+		`allowed="refs/heads/${branch}"`,
+		"while read local_ref local_sha remote_ref remote_sha; do",
+		'  case "$local_sha" in 0000000000000000000000000000000000000000) echo "push refused: a job never deletes a branch" >&2; exit 1;; esac',
+		'  if [ "$remote_ref" != "$allowed" ]; then echo "push refused: this job may push only $allowed" >&2; exit 1; fi',
+		"done",
+		"exit 0",
+		"",
+	].join("\n");
+}
 
 const jobFile = (config, id) => path.join(config.stateDir, "jobs", `${id}.json`);
 
@@ -96,7 +110,7 @@ function signal(pid, sig) {
  * `cancel <id>` of a job on this machine. Returns null when no such job is recorded here, else `{ state }`:
  * "cancelled" (its process stopped: SIGTERM, then SIGKILL after the wait) or "already-done".
  */
-export async function cancelRepoJob(config, id, { waitMs = CANCEL_WAIT_MS, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+export async function cancelRepoJob(config, id, { waitMs = CANCEL_WAIT_MS, sleep = delay } = {}) {
 	let rec;
 	try {
 		rec = JSON.parse(fs.readFileSync(jobFile(config, id), "utf8"));

@@ -19,6 +19,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { runApi } from "./api.mjs";
 
 import { compareVersions, sdkOptions } from "../runners/agent.mjs";
+import { NAME_IT } from "./find-claude.mjs";
 import { refusal } from "./guard.mjs";
 import { planLanes } from "./planner.mjs";
 import { EXIT } from "./settings.mjs";
@@ -195,7 +196,7 @@ export async function selfTest(d, { agent = false, role } = {}) {
 	});
 	let claudeVersion = null;
 	await check(rows, "claude", "environment", async () => {
-		if (!config.claudePath) throw new Error("config names no claude path");
+		if (!config.claudePath) throw new Error(`no claude program on PATH: ${NAME_IT}`);
 		const r = await d.exec(config.claudePath, ["--version"], { timeoutMs: 30_000 });
 		claudeVersion = /(\d+\.\d+\.\d+)/.exec(r.stdout ?? "")?.[1] ?? null;
 		if (!claudeVersion) throw new Error(`claude --version gave no version (exit ${r.code})`);
@@ -210,7 +211,7 @@ export async function selfTest(d, { agent = false, role } = {}) {
 		await check(rows, "job service", "environment", async () => {
 			const token = config.remote ? await d.keyWalk.named(config.remote.tokenField) : null;
 			if (!token) throw new Error("the job service token could not be read");
-			const res = await d.fetch(`${config.remote.url.replace(/\/+$/, "")}/health`, { signal: AbortSignal.timeout(5000) });
+			const res = await d.fetch(`${config.remote.url}/health`, { signal: AbortSignal.timeout(5000) });
 			if (res.status !== 200) throw new Error(`/health answered ${res.status}`);
 		});
 	}

@@ -24,7 +24,7 @@ test("status --json keeps the old shape with every field its readers use, and ho
 	const s = setup();
 	assert.equal(await s.run(["status", "--json"]), EXIT.OK);
 	const st = JSON.parse(s.out.stdout);
-	assert.deepEqual(Object.keys(st), ["credit_source", "credit", "browser_key", "pool", "remote", "active_login", "open_batches", "decisions_today", "recent_jobs", "date_utc", "agent", "last_tick_at", "head", "credit_orgs", "next_run_at", "resets", "warnings"]);
+	assert.deepEqual(Object.keys(st), ["credit_source", "credit", "browser_key", "pool", "remote", "active_login", "open_batches", "decisions_today", "recent_jobs", "date_utc", "agent", "last_tick_at", "head", "credit_orgs", "next_run_at", "resets", "reset_requests", "warnings"]);
 	assert.deepEqual([st.last_tick_at, st.head, st.next_run_at, st.credit_orgs, st.resets, st.warnings], [null, null, null, [], [], ["tick has never run"]]);
 	assert.deepEqual(st.active_login, { number: 2, email: "p…@….com" });
 	assert.deepEqual(st.pool[0], { number: 2, email: "p…@….com", room: true, headroom: 60, resets_at: "2026-11-20", usage_status: "ok" });
@@ -115,7 +115,7 @@ test("the status table names each lane in words, with the install job's rows", a
 	const off = setup({ poolList: null });
 	await off.run(["status", "--pool-only"]);
 	assert.match(off.out.stdout, /credit +- +not asked \(--pool-only\)/);
-	assert.match(off.out.stdout, /pool +- +account list unavailable/);
+	assert.match(off.out.stdout, /pool +- +no logins are set up: the config names no cswapPath/);
 	assert.match(off.out.stdout, /active login: unknown/);
 	assert.equal(await off.run(["status", "--all"]), EXIT.USAGE);
 });
@@ -140,5 +140,7 @@ test("status shows the off switch and the remote service", async () => {
 	assert.match(offSwitch, /no room \(usage signed-out\)/);
 	assert.match(offSwitch, /spent today \$0\.00/);
 	assert.match(offSwitch, /runs today \(d UTC\): credit 1/);
+	const noLane = renderStatus({ credit: [], credit_source: "vault", agent: { spent_today_usd: 0 }, pool: [], decisions_today: { none: 1 }, open_batches: 0, date_utc: "d", active_login: null }, testConfig());
+	assert.match(noLane, /runs today \(d UTC\): no lane 1$/m, "a job that found no lane is not read as no runs");
 	assert.match(renderStatus({ credit: [], credit_source: "vault", agent: { spent_today_usd: 0 }, pool: [], decisions_today: {}, open_batches: 0, date_utc: "d", active_login: null }, testConfig()), /no credit key found/);
 });

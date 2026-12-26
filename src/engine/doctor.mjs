@@ -7,23 +7,19 @@
  *   token     the job service token can be read
  *   repos     the job service lists its repositories (with --repo, that one is on the list)
  *   accounts  at least one pool account has room: the service's own (GET /room), else this machine's
- * The service is the config's `remote` (the dev role), else this machine's own `service` block. With neither, jobs run here
+ * The service is the config's `remote` (the dev role). Without one, jobs run here
  * only: the three service checks pass as not needed. A failed check names its cause with a code of NO_LANE_REASONS.
  */
 import { PROTOCOL_VERSION, serviceHealth } from "./remote.mjs";
+import { NO_LOGINS, noLogins } from "./planner.mjs";
 import { roomOf } from "./room.mjs";
 import { NO_LANE_REASONS } from "./settings.mjs";
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
-/** The job service this machine sends jobs to, or serves itself: `{ url, tokenField }`, or null. */
+/** The job service this machine sends jobs to: `{ url, tokenField }`, or null. */
 export function doctorTarget(config) {
-	if (config.remote) return { url: config.remote.url.replace(/\/+$/, ""), tokenField: config.remote.tokenField };
-	if (config.service) {
-		const host = config.service.host === "0.0.0.0" || config.service.host === "::" ? "127.0.0.1" : config.service.host;
-		return { url: `http://${host.includes(":") ? `[${host}]` : host}:${config.service.port}`, tokenField: config.service.tokenField };
-	}
-	return null;
+	return config.remote ? { url: config.remote.url, tokenField: config.remote.tokenField } : null;
 }
 
 /** One authorized GET: `{ status, json }`, or `{ error }` when there is no answer. */
@@ -65,11 +61,13 @@ export async function doctor(d, { repo } = {}) {
 	if (!target) {
 		const none = "no job service is set up; jobs run on this machine";
 		checks.push(pass("service", none), pass("token", none), repo ? fail("repos", "repo-not-listed", `no job service holds repository ${repo}`) : pass("repos", none));
-		checks.push(accountsRow(await d.readPoolList().catch(() => null), "on this machine"));
+		const list = await d.readPoolList().catch(() => null);
+		checks.push(!list && noLogins(d.config) ? fail("accounts", "accounts-full", NO_LOGINS) : accountsRow(list, "on this machine"));
 		return { ok: checks.every((c) => c.ok), checks };
 	}
 	const health = await serviceHealth(target.url, d.fetch, d.signal);
-	if (!health.reachable) checks.push(fail("service", "unreachable", `the job service at ${target.url} does not answer`));
+	if (health.failed) checks.push(fail("service", "unreachable", `the job service at ${target.url} answers but is not ready: ${health.failed.join("; ")}`));
+	else if (!health.reachable) checks.push(fail("service", "unreachable", `the job service at ${target.url} does not answer`));
 	else if (health.draining) checks.push(fail("service", "draining", `the job service at ${target.url} is restarting and takes no new job`));
 	else checks.push(pass("service", `the job service at ${target.url} answers`));
 	const token = await d.keyWalk.named(target.tokenField);
@@ -98,7 +96,7 @@ export async function doctor(d, { repo } = {}) {
 	return { ok: checks.every((c) => c.ok), checks };
 }
 
-/** One line per check: `ok   <name>: <detail>`, or `FAIL <name>: reason=<code> <sentence> (<detail>)`. */
+/** One line per check: `ok   <name>: <detail>` (`warn` in place of `ok` for a row that only tells), or `FAIL <name>: reason=<code> <sentence> (<detail>)`. */
 export function doctorLines(result) {
-	return result.checks.map((c) => (c.ok ? `ok   ${c.name}: ${c.detail}` : `FAIL ${c.name}: reason=${c.code} ${NO_LANE_REASONS[c.code]} (${c.detail})`)).join("\n");
+	return result.checks.map((c) => (c.ok ? `${c.warn ? "warn" : "ok  "} ${c.name}: ${c.detail}` : `FAIL ${c.name}: reason=${c.code} ${NO_LANE_REASONS[c.code]} (${c.detail})`)).join("\n");
 }

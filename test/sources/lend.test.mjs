@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createLinearGroups } from "../../src/sources/linear-groups.mjs";
 import { createEnvSecrets } from "../../src/secret-adapters/env.mjs";
-import { LendError, lend, report, runLend, runReport, mintLinearToken, parseResetAt, MAX_LEASE_MS } from "../../src/sources/lend.mjs";
+import { LendError, appendLendRecord, lend, report, runLend, runReport, mintLinearToken, parseResetAt, MAX_LEASE_MS } from "../../src/sources/lend.mjs";
 
 const fallback = { groups: { pages: ["PAGEAPP1", "PAGEAPP2"], workers: ["WORKAPP1"] }, default: "pages", workerGroups: ["workers"] };
 
@@ -83,6 +83,8 @@ test("report records the budget and the next lend prefers the app with most budg
 		const b = await lend("pages", deps);
 		assert.equal(a.app, "pageapp1");
 		assert.equal(b.app, "pageapp1", "unknown budgets keep the config order");
+		await assert.rejects(runReport([a.lease, "--remaining", "10", "--remaining=11", "--reset-at", "2030-01-01T00:00:00Z"], deps), /usage/);
+		assert.equal(JSON.parse(await runReport([a.lease, "--remaining=10", `--reset-at=${new Date(clock.t + 60_000).toISOString()}`], deps)).remaining, 10);
 		const out = JSON.parse(await runReport([a.lease, "--remaining", "10", "--reset-at", new Date(clock.t + 60_000).toISOString()], deps));
 		assert.equal(out.name, "pageapp1");
 		assert.equal(out.remaining, 10);
@@ -159,3 +161,161 @@ test("mintLinearToken posts client credentials and reads the expiry; a refusal o
 	await mintLinearToken("TESTAPP", { secrets: viaEnv, fetch: f });
 	assert.equal(seen.at(-1).url, url);
 });
+
+const writeFallback = { groups: { "github-reads": ["READER"], "github-merges": ["MERGER"] }, default: "github-reads", write: ["github-merges"] };
+
+function writeRig(fn) {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lend-write-"));
+	const clock = { t: Date.parse("2026-12-22T10:00:00Z") };
+	const calls = [];
+	const records = [];
+	const deps = {
+		groups: createLinearGroups({ file: "", fallback: writeFallback, now: () => clock.t }),
+		secrets: createEnvSecrets({ env: {} }),
+		stateFile: path.join(dir, "leases.json"),
+		now: () => clock.t,
+		mint: async (app, _s, scope) => (calls.push({ app, scope }), { token: `ghs_secret_${app}`, expiresInMs: 3_600_000 }),
+		record: (r) => records.push(r),
+	};
+	return Promise.resolve(fn({ deps, calls, records, dir, clock })).finally(() => fs.rmSync(dir, { recursive: true, force: true }));
+}
+
+test("a lend with no group name never returns a write group, even when the fallback names it the default", () =>
+	writeRig(async ({ deps, calls }) => {
+		assert.equal((await lend(undefined, deps)).app, "reader");
+		assert.deepEqual(calls.map((c) => c.app), ["READER"]);
+		const only = createLinearGroups({ file: "", fallback: { groups: { "github-merges": ["MERGER"] }, default: "github-merges", write: ["github-merges"] } });
+		await assert.rejects(lend(undefined, { ...deps, groups: only }), (e) => e instanceof LendError && e.exitCode === 2 && /lent only by name/.test(e.message));
+		assert.equal(calls.length, 1, "the write group's app was never asked for a token");
+	}));
+
+test("a write group is refused with no repository, and with no caller; nothing is minted", () =>
+	writeRig(async ({ deps, calls, records }) => {
+		await assert.rejects(lend("github-merges", deps, { caller: "engine" }), (e) => e instanceof LendError && e.exitCode === 2 && /--repo/.test(e.message));
+		await assert.rejects(lend("github-merges", deps, { caller: "engine", repositories: [] }), /--repo/);
+		await assert.rejects(lend("github-merges", deps, { repositories: ["owner/scratch"] }), (e) => e.exitCode === 2 && /--caller/.test(e.message));
+		assert.equal(calls.length, 0);
+		assert.equal(records.length, 0);
+		await assert.rejects(runLend(["github-merges", "--caller", "engine"], deps), /--repo/);
+	}));
+
+test("a write lend asks the mint for the named repositories and permissions only", () =>
+	writeRig(async ({ deps, calls }) => {
+		const j = JSON.parse(await runLend(["github-merges", "--repo", "owner/scratch,owner/other", "--permissions", "contents=write,pull_requests=write", "--caller", "engine"], deps));
+		assert.equal(j.app, "merger");
+		assert.deepEqual(calls, [{ app: "MERGER", scope: { repositories: ["owner/scratch", "owner/other"], permissions: { contents: "write", pull_requests: "write" } } }]);
+		await lend("github-reads", deps);
+		assert.deepEqual(calls[1].scope, {}, "a read group's mint is asked for nothing narrower");
+	}));
+
+test("a repository, a permission or a caller that is not a name is refused before anything is minted", () =>
+	writeRig(async ({ deps, calls }) => {
+		for (const bad of [["--repo", "a/b/c"], ["--repo", "x y"], ["--permissions", "contents=admin"], ["--permissions", "contents"], ["--caller", "a b"], ["--bogus", "1"]]) {
+			await assert.rejects(runLend(["github-merges", ...bad], deps), (e) => e instanceof LendError && e.exitCode === 2, bad.join(" "));
+		}
+		assert.equal(calls.length, 0);
+	}));
+
+test("the lend record names caller, group, repositories and time, and neither it nor the state file nor any record holds the token", () =>
+	writeRig(async ({ deps, records, dir }) => {
+		const logFile = path.join(dir, "lend-log.jsonl");
+		const withFile = { ...deps, record: (r) => (records.push(r), appendLendRecord(logFile, r)) };
+		const j = await lend("github-merges", withFile, { caller: "engine", repositories: ["owner/scratch"], permissions: { contents: "write" } });
+		assert.equal(j.secret, "ghs_secret_MERGER");
+		assert.equal(records.length, 1);
+		assert.deepEqual(records[0], { at: "2026-12-22T10:00:00.000Z", event: "lend", group: "github-merges", app: "merger", caller: "engine", repositories: ["owner/scratch"], permissions: { contents: "write" }, lease: j.lease });
+		for (const text of [JSON.stringify(records), fs.readFileSync(logFile, "utf8"), fs.readFileSync(deps.stateFile, "utf8")]) assert.ok(!text.includes("ghs_secret"), "no token in a record or the state file");
+		assert.equal(fs.statSync(logFile).mode & 0o077, 0);
+	}));
+
+test("a failed mint of a write lend records nothing", () =>
+	writeRig(async ({ deps, records }) => {
+		const mint = async () => {
+			throw new Error("token refused for merger: 422");
+		};
+		await assert.rejects(lend("github-merges", { ...deps, mint }, { caller: "engine", repositories: ["owner/scratch"] }), (e) => e.exitCode === 3);
+		assert.equal(records.length, 0);
+	}));
+
+test("with every app of the group spent, lend gives no token and names the time the first has room again", () =>
+	rig(async ({ deps, clock, minted }) => {
+		const a = await lend("pages", deps);
+		await report(a.lease, { remaining: 0, resetAt: clock.t + 3_000_000 }, deps);
+		const b = await lend("pages", deps);
+		await report(b.lease, { remaining: 0, resetAt: clock.t + 1_800_000 }, deps);
+		minted.length = 0;
+		await assert.rejects(lend("pages", deps), (e) => {
+			assert.ok(e instanceof LendError);
+			assert.equal(e.exitCode, 3);
+			assert.ok(e.message.includes(`until ${new Date(clock.t + 1_800_000).toISOString()} (until_epoch=${(clock.t + 1_800_000) / 1000})`), e.message);
+			return true;
+		});
+		assert.deepEqual(minted, [], "no token is minted for a spent app");
+	}));
+
+test("one spent app is passed over; after the reset time the next lend uses it again", () =>
+	rig(async ({ deps, clock }) => {
+		const a = await lend("pages", deps);
+		await report(a.lease, { remaining: 0, resetAt: clock.t + 600_000 }, deps);
+		assert.equal((await lend("pages", deps)).app, "pageapp2");
+		const b = await lend("pages", deps);
+		await report(b.lease, { remaining: 0, resetAt: clock.t + 900_000 }, deps);
+		await assert.rejects(lend("pages", deps), LendError);
+		clock.t += 600_001;
+		assert.equal((await lend("pages", deps)).app, "pageapp1", "the first app has room again");
+	}));
+
+/** A rig with a GitHub App group that reads, one that writes, and the default Linear group. */
+function keepRig(fn) {
+	const groups = createLinearGroups({ file: "", fallback: { groups: { "github-reads": ["READ1", "READ2"], pages: ["PAGEAPP1"] }, default: "pages" } });
+	return rig(async ({ deps, clock, dir }) => {
+		let n = 0;
+		const asked = [];
+		const d = { ...deps, groups, mint: async (app) => ({ token: `tok-${app}-${++n}`, expiresInMs: 3_600_000 }), works: async (t) => (asked.push(t), true) };
+		await fn({ deps: d, clock, asked, minted: () => n, kept: path.join(dir, "state", "lend-kept.json") });
+	});
+}
+const MIN = 60_000;
+
+test("a program that lends again with the same --keep name gets the token it had; another name or none gets its own", () =>
+	keepRig(async ({ deps, clock, asked, minted, kept }) => {
+		const lendNow = async (...argv) => JSON.parse(await runLend(["github-reads", ...argv], deps));
+		const first = await lendNow("--keep", "engine");
+		clock.t += 20 * MIN;
+		assert.deepEqual(await lendNow("--keep", "engine"), first, "the same token, lease and end");
+		assert.deepEqual(asked, [first.secret], "GitHub was asked whether it still takes it");
+		assert.notEqual((await lendNow("--keep", "other")).secret, first.secret);
+		assert.notEqual((await lendNow()).secret, first.secret);
+		assert.equal(minted(), 3);
+		assert.equal(fs.statSync(kept).mode & 0o777, 0o600, "for this user only");
+		assert.ok(!fs.readFileSync(deps.stateFile, "utf8").includes(first.secret), "the lease file holds no token");
+		await report(first.lease, { remaining: 4000, resetAt: clock.t + 30 * MIN }, deps);
+		assert.deepEqual(await lendNow("--keep", "engine"), first, "a report of plenty left changes nothing");
+	}));
+
+test("a kept token near its end, refused by GitHub, or of an app low on calls is replaced by a new one", () =>
+	keepRig(async ({ deps, clock }) => {
+		const again = (more = {}) => lend("github-reads", { ...deps, ...more }, { keep: "engine" });
+		const a = await again();
+		clock.t += 51 * MIN;
+		const b = await again();
+		assert.notEqual(b.secret, a.secret, "nine minutes left");
+		const c = await again({ works: async () => false });
+		assert.notEqual(c.secret, b.secret, "GitHub refuses it");
+		const d = await again({ works: async () => { throw new Error("no answer"); } });
+		assert.notEqual(d.secret, c.secret, "GitHub cannot be asked");
+		assert.equal((await again()).secret, d.secret);
+		await report(d.lease, { remaining: 499, resetAt: clock.t + 30 * MIN }, deps);
+		const e = await again();
+		assert.notEqual(e.secret, d.secret, "its app is low");
+		assert.notEqual(e.app, d.app);
+	}));
+
+test("--keep is refused for a Linear group, a write group and a bad name", () =>
+	keepRig(async ({ deps }) => {
+		const usage = (e) => e instanceof LendError && e.exitCode === 2;
+		await assert.rejects(runLend(["pages", "--keep", "engine"], deps), usage);
+		await assert.rejects(runLend(["github-reads", "--keep", "two words"], deps), usage);
+		const groups = { ...deps.groups, apps: () => ["READ1"], isWrite: () => true, defaultGroup: () => "pages" };
+		await assert.rejects(runLend(["github-reads", "--repo", "a/b", "--caller", "engine", "--keep", "engine"], { ...deps, groups }), usage);
+	}));
