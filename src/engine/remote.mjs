@@ -2,12 +2,14 @@
  * src/engine/remote.mjs: the client of the job service, on with the dev role only (settings drops the
  * remote service for any other role, so the production host never posts to its own service).
  *
- * A job is submitted detached and its answer polled with short requests by job id, so a long job never hangs on one
- * request; `collect <job-id>` reads it later. A repository job (--repo and --branch) runs only here. The token is read
+ * A job is submitted and its answer asked for by job id, so a long job never hangs on one request: a service that says so
+ * on /version holds each request until the job ends (20 seconds at most), any other is asked after 1, 2, 4 ... seconds.
+ * A stopped client stops the job it sent; `run --detach` returns once the service took the job, and `collect <job-id>` reads it later. A repository job (--repo and --branch) runs only here. The token is read
  * through the key walk (handed, else one vault read). The remote protocol has its own version, sent with every
  * request; a service that refuses an old client answers 426, and the client says to rerun the installer.
  * Safeguards that only a local run can honour (--deny-settings, --disallowed-tools, --env-allow, --cwd without a
- * repository, --allowed-tools, --add-dir) are refused here, never dropped.
+ * repository, --allowed-tools, --add-dir) are refused here, never dropped. --max-tokens and --text-only go only to a
+ * service whose /version lists them.
  */
 import { randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -18,7 +20,12 @@ export const PROTOCOL_VERSION = 1;
 export const REMOTE_MAX_TIMEOUT_MINUTES = 120;
 export const REMOTE_WAIT_GRACE_MS = 2 * 60 * 1000;
 export const POLL_TIMEOUT_MS = 30_000;
+/** The longest wait between two questions about a job, and the longest a service is asked to hold one. */
 export const POLL_MS = 20_000;
+export const POLL_FIRST_MS = 1000;
+/** A stopped client has this long in all to stop the job it sent; an id not known there yet is asked again this often. */
+export const STOP_LIMIT_MS = 5000;
+const STOP_RETRY_MS = 250;
 export const DRAIN_MAX_WAIT_S = 60;
 /** A refused connection is the service between two processes (a restart takes seconds): asked again this often, this many times. */
 export const RESTART_RETRY_S = 5;
@@ -39,11 +46,14 @@ export function remoteBlockReason(job) {
 	if (job.cwd && !job.repo) return "--cwd names a folder on this machine; use --repo and --branch for a repository job";
 	if (job.permissionMode && !job.repo) return "a permission mode needs --repo and --branch";
 	if (job.allowedTools || job.addDir) return "the job service cannot take --allowed-tools or --add-dir";
+	if (job.maxTokens !== undefined && job.repo) return "the job service takes --max-tokens only for a job with no repository";
 	if (job.timeoutMs !== undefined && job.timeoutMs > REMOTE_MAX_TIMEOUT_MINUTES * 60_000) return `--timeout is over ${REMOTE_MAX_TIMEOUT_MINUTES} minutes`;
 	return null;
 }
 
 const GIT_PUSH_RE = /\bgit\s+push\b/;
+/** What may close a branch name in a sentence and is no part of it: quotes, a backtick, brackets, bold marks, a full stop. */
+const CLOSING_MARKS_RE = /[`"'’”»)\]}>*\\.,;:!?…]+$/;
 const QUOTED_RE = /"[^"\n]*"|“[^”\n]*”|(?<![A-Za-z0-9])'[^'\n]*'(?![A-Za-z0-9])/g;
 
 /**
@@ -87,7 +97,7 @@ export function otherBranchPushRefusal(prompt, branch) {
 		// A shell redirection (`2>`, `>>`, `<`, with or without a space before the file) is no branch.
 		const args = m[1].replace(/(?:(?<=\s)\d+)?(?:>>?|<)\s*\S*/g, " ").split(/\s+/).filter((t) => t && !t.startsWith("-"));
 		for (const spec of args.slice(1)) {
-			const dest = spec.replace(/^\+/, "").split(":").pop().replace(/^refs\/heads\//, "").replace(/^["'<]|["'>.,]$/g, "");
+			const dest = spec.replace(CLOSING_MARKS_RE, "").replace(/^\+/, "").split(":").pop().replace(/^refs\/heads\//, "").replace(/^["'<]/, "");
 			if (dest && dest !== "HEAD" && dest !== branch) return `the brief asks to push to branch ${dest}, but this job may push only to ${branch}; name that one branch and nothing else`;
 		}
 	}
@@ -108,6 +118,49 @@ export async function serviceHealth(url, fetch, signal) {
 		// No answer, or one that is not the service's JSON: the caller reports it as not reachable.
 		return { reachable: false, draining: false };
 	}
+}
+
+/**
+ * The job service's /version: `{ waits, callOptions, refused? }`, or null when it did not answer. `waits`: it can hold a
+ * question about a job until the job ends. `callOptions`: the options it honours for a job with no repository. An older
+ * service names neither. `refused` is the verdict of a wrong token or an old client.
+ */
+async function serviceVersion(d, remote) {
+	try {
+		const res = await d.fetch(`${remote.url}/version`, { headers: headers(remote), signal: requestSignal(d) });
+		const json = await res.json().catch(() => null);
+		const ok = res.status === 200;
+		return {
+			waits: ok && json?.waits === true,
+			callOptions: ok && Array.isArray(json?.callOptions) ? json.callOptions : [],
+			...(res.status === 401 || res.status === 426 ? { refused: remoteVerdict(res.status, json) } : {}),
+		};
+	} catch {
+		return null;
+	}
+}
+
+/** The options the caller asked for that a service must say it honours: its name for each, and the flag. */
+function askedOptions(job) {
+	return [...(job.maxTokens !== undefined ? [["maxTokens", "--max-tokens"]] : []), ...(job.textOnly && !job.autoText ? [["textOnly", "--text-only"]] : [])];
+}
+
+/**
+ * Which of `urls` honour the options this job asked for: `{ urls }`, or `{ block, code }` when none does. Null when the
+ * job asked for none, so nothing is read.
+ */
+export async function optionUrls(job, d, urls) {
+	const asked = askedOptions(job);
+	if (asked.length === 0) return null;
+	const base = await remoteFor(d);
+	if (!base) return { block: "the job service token could not be read", code: "no-token" };
+	const versions = await Promise.all(urls.map((url) => serviceVersion(d, { ...base, url })));
+	const fit = urls.filter((_, i) => asked.every(([name]) => versions[i]?.callOptions.includes(name)));
+	if (fit.length > 0) return { urls: fit };
+	const up = versions.filter(Boolean);
+	if (up.length === 0) return { block: "the job service cannot be reached", code: "unreachable" };
+	if (up.every((v) => v.refused)) return { block: up[0].refused.detail, code: up[0].refused.code };
+	return { block: `the job service does not take ${asked.map(([, flag]) => flag).join(" and ")}`, code: null };
 }
 
 /** The service machines and their token: `{ url, urls, token }` (`url` is the first of `urls`), or null when the token cannot be read. */
@@ -146,6 +199,18 @@ const short = (e) => {
 	return String(typeof code === "string" ? code : (e?.name ?? "network error"));
 };
 
+const TOKEN_COUNTS = ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"];
+const isCount = (n) => Number.isFinite(n) && n >= 0;
+
+/** The model, token counts and cost of a finished job, as far as the service gave them. */
+function reported(json) {
+	return {
+		usage: Object.fromEntries(TOKEN_COUNTS.filter((k) => isCount(json.usage?.[k])).map((k) => [k, json.usage[k]])),
+		...(isCount(json.cost) ? { costUsd: json.cost } : {}),
+		...(typeof json.model === "string" && json.model ? { model: json.model } : {}),
+	};
+}
+
 /** True for the service's refusal of a repository it does not hold (an older service names it only in its words). */
 const repoNotListed = (status, json) => status === 422 && (json?.code === "repo-not-listed" || /^repo must be one of /.test(String(json?.error ?? "")));
 
@@ -161,7 +226,7 @@ export function remoteVerdict(status, json) {
 	if (repoNotListed(status, json)) return { outcome: "error", code: "repo-not-listed", detail: `the job service rejected the job${said}` };
 	if ([400, 408, 413, 422].includes(status)) return { outcome: "error", detail: `the job service rejected the job${said}` };
 	if (status !== 200 || json === null || typeof json !== "object") return { outcome: "unavailable", code: "unreachable", detail: `the job service answered ${status}${said}` };
-	const common = { account: json.account ?? null, jobId: json.jobId ?? null, usage: {} };
+	const common = { account: json.account ?? null, jobId: json.jobId ?? null, ...reported(json) };
 	if (json.exitCode === 0) return { outcome: "ok", text: typeof json.result === "string" ? json.result : "", ...common };
 	if (json.exitCode === 3) return { outcome: "unavailable", code: "accounts-full", detail: `the job service has no lane with room${json.reason ? ` (${String(json.reason).slice(0, 200)})` : ""}`, ...common };
 	return { outcome: "error", detail: json.reason ? String(json.reason).slice(0, 300) : `the job failed on the service (exit ${json.exitCode})`, ...common };
@@ -180,6 +245,9 @@ export async function pollJob(d, remote, jobId, deadline, { onRunning } = {}) {
 	let toldRunning = false;
 	let toldUnread = false;
 	let toldSteps = 0;
+	// Unknown until the service was asked; a job that is done at the first question needs no answer to it.
+	let waits;
+	let pause = POLL_FIRST_MS;
 	// The service's steps for this job, each told once as it comes: the caller reads how the job goes.
 	const tell = (json) => {
 		const steps = Array.isArray(json?.steps) ? json.steps : [];
@@ -189,8 +257,10 @@ export async function pollJob(d, remote, jobId, deadline, { onRunning } = {}) {
 	for (;;) {
 		if (d.signal?.aborted) return stopped;
 		let res = null;
+		const askedAt = now();
+		const waitMs = waits ? Math.min(POLL_MS, Math.max(0, Math.floor(deadline - askedAt))) : 0;
 		try {
-			res = await d.fetch(`${remote.url}/jobs/${jobId}?steps=1`, { headers: headers(remote), signal: requestSignal(d) });
+			res = await d.fetch(`${remote.url}/jobs/${jobId}?steps=1${waitMs > 0 ? `&waitMs=${waitMs}` : ""}`, { headers: headers(remote), signal: requestSignal(d) });
 		} catch {
 			// Unreachable for now: the job keeps running there, so ask again.
 		}
@@ -220,7 +290,12 @@ export async function pollJob(d, remote, jobId, deadline, { onRunning } = {}) {
 		}
 		const left = deadline - now();
 		if (left <= 0) return { outcome: "pending", jobId, state, detail: `job ${jobId} has not been read back yet` };
-		await sleep(Math.min(POLL_MS, left));
+		waits ??= (await serviceVersion(d, remote))?.waits;
+		if (d.signal?.aborted) return stopped;
+		// The service held the last question, or can hold the next one: ask at once. One that answers early is not trusted to.
+		if (waits && res?.status === 202 && (waitMs === 0 || now() - askedAt >= waitMs / 2)) continue;
+		await sleep(Math.min(pause, left));
+		pause = Math.min(pause * 2, POLL_MS);
 		if (d.signal?.aborted) return stopped;
 	}
 }
@@ -230,19 +305,44 @@ function abortableSleep(signal) {
 	return (ms) => delay(ms, undefined, { signal }).catch(() => {});
 }
 
+/** Stop a job this client sent, because the client itself was stopped. `cut`: the send had no answer, so the id may not be known there yet. */
+async function stopSent(d, remote, jobId, { cut = false } = {}) {
+	const signal = AbortSignal.timeout(STOP_LIMIT_MS);
+	let r;
+	for (;;) {
+		r = await jobAction(d, remote, jobId, "cancel", undefined, signal);
+		if (!cut || r.status !== 404 || signal.aborted) break;
+		await delay(STOP_RETRY_MS);
+	}
+	const n = d.config.name;
+	const state = r.status === 200 ? r.json?.state : null;
+	if (state === "cancelled") d.stderr?.(`[${n}] job ${jobId} was stopped on the job service\n`);
+	else if (state === "already-done") d.stderr?.(`[${n}] job ${jobId} had already ended; read it with: ${n} collect ${jobId}\n`);
+	else d.stderr?.(`[${n}] job ${jobId} could not be stopped (${r.error ?? `the job service answered ${r.status}`}); stop it with: ${n} cancel ${jobId}\n`);
+}
+
 /**
- * The remote lane's step: submit detached with the caller's job id, then poll.
+ * The remote lane's step: submit with the caller's job id, then poll. A stop signal is held until the sent job is stopped.
  * The job may run on this machine instead only when the service never acknowledged it (no 202): unreachable, restarting,
  * at capacity, or a refusal before it took the job. Once acknowledged, or once the request left with no answer, the job is
  * the service's: never another lane. An id the service has seen (409) is never sent again.
  */
 export async function runRemote({ job, d }) {
+	const release = d.holdStop?.();
+	try {
+		return await sendJob({ job, d });
+	} finally {
+		release?.();
+	}
+}
+
+async function sendJob({ job, d }) {
 	const base = await remoteFor(d);
 	if (!base) return { outcome: "unavailable", code: "no-token", detail: "the job service token could not be read" };
 	const jobId = job.jobId ?? newJobId();
 	// Several service machines: each is tried in turn while it did not take the job. Only the last one is waited on.
 	const failed = [];
-	// A Codex job goes only to the machines whose /health listed codex.
+	// A Codex job goes only to the machines whose /health listed codex, a job with call options to those that honour them.
 	const urls = job.remoteUrls ? base.urls.filter((u) => job.remoteUrls.includes(u)) : base.urls;
 	for (const [i, url] of urls.entries()) {
 		const last = i === urls.length - 1;
@@ -263,6 +363,10 @@ async function submitTo({ job, d, remote, jobId, patient }) {
 	if (job.timeoutMs !== undefined) body.timeoutMin = Math.ceil(job.timeoutMs / 60_000);
 	// Only a job that asked for Codex names a provider; gatherPlan sends it only to a service whose /health lists codex.
 	if (job.provider === "codex") body.provider = "codex";
+	if (job.caller) body.caller = job.caller;
+	// `maxTokens` is always set by now (the router's default); only the caller's own number is sent.
+	if (job.maxTokensAsked !== undefined) body.maxTokens = job.maxTokensAsked;
+	if (job.textOnly && !job.autoText) body.textOnly = true;
 	if (job.repo) Object.assign(body, { repo: job.repo, branch: job.branch, ...(job.permissionMode ? { permissionMode: job.permissionMode } : {}) });
 	const post = async () => {
 		try {
@@ -273,36 +377,47 @@ async function submitTo({ job, d, remote, jobId, patient }) {
 			return { early: { outcome: "unknown", settled: true, jobId, detail: `no answer from the job service after the request left (${short(e)}); the job may be running there: read it with ${d.config.name} collect ${jobId}` } };
 		}
 	};
+	// A send that a stop cut off may have arrived: the job is stopped there too.
+	const ended = async (verdict) => {
+		if (verdict.outcome === "unknown" && d.signal?.aborted && !job.detach) await stopSent(d, remote, jobId, { cut: true });
+		return verdict;
+	};
 	let { early, res, json, refused } = await post();
 	for (let retry = 1; patient && refused && retry <= RESTART_RETRIES; retry++) {
 		await sleep(RESTART_RETRY_S * 1000);
 		if (d.signal?.aborted) return notSent;
 		({ early, res, json, refused } = await post());
 	}
-	if (early) return early;
+	if (early) return ended(early);
 	if (res.status === 503 && json?.draining === true) {
 		const waitS = Number.parseInt(res.headers.get("retry-after") ?? "", 10);
 		if (!patient || !(waitS >= 1 && waitS <= DRAIN_MAX_WAIT_S)) return { outcome: "unavailable", code: "draining", detail: "the job service is restarting" };
 		await sleep(waitS * 1000);
 		if (d.signal?.aborted) return notSent;
 		({ early, res, json } = await post());
-		if (early) return early;
+		if (early) return ended(early);
 		if (res.status === 503) return { outcome: "unavailable", code: "draining", detail: "the job service is still restarting" };
 	}
 	for (let retry = 1; patient && res.status === 429 && retry <= CAPACITY_RETRIES; retry++) {
 		await sleep(Math.min(Math.max(Number.parseInt(res.headers.get("retry-after") ?? "", 10) || 30, 1), 60) * 1000);
 		if (d.signal?.aborted) return notSent;
 		({ early, res, json } = await post());
-		if (early) return early;
+		if (early) return ended(early);
 	}
 	// The service has seen this id: the job was sent before, so it is never run again here or there.
 	if (res.status === 409 && json?.seen === true) return { outcome: "unknown", settled: true, jobId, detail: `the job service has already seen job ${jobId}; read it with ${d.config.name} collect ${jobId}` };
 	if (res.status !== 202) return remoteVerdict(res.status, json);
-	d.stderr?.(`[${d.config.name}] job ${jobId} is queued on the job service until it starts; if this process stops, read it with: ${d.config.name} collect ${jobId}\n`);
+	// A batch is a cheaper, slower way the caller allows, not one it needs: the job runs, and the caller is told how.
+	if (job.batchable || job.batchTimeoutMs !== undefined) d.stderr?.(`[${d.config.name}] job ${jobId} runs now, not as a batch: the job service has no batch lane, so --batchable and --batch-timeout do nothing there\n`);
+	if (job.detach) return { outcome: "pending", jobId, intentId: jobId, detail: `job ${jobId} was sent detached` };
+	d.stderr?.(`[${d.config.name}] job ${jobId} is queued on the job service until it starts; stopping this command stops the job; if the command is lost, read it with: ${d.config.name} collect ${jobId}\n`);
 	const v = await pollJob(d, remote, jobId, (d.now ?? Date.now)() + (job.timeoutMs ?? 15 * 60_000) + REMOTE_WAIT_GRACE_MS, { onRunning: () => d.stderr?.(`[${d.config.name}] job ${jobId} is running on the job service\n`) });
 	if (v.outcome === "pending") return { ...v, intentId: jobId };
-	// A stop (SIGTERM) after the submit: the job runs there, so this settles; runJob names the signal on line 1.
-	if (v.aborted) return { outcome: "unknown", settled: true, detail: "stopped" };
+	// A stop after the submit: the job is stopped there and may have used tokens, so this settles; runJob names the signal on line 1.
+	if (v.aborted) {
+		await stopSent(d, remote, jobId);
+		return { outcome: "unknown", settled: true, detail: "stopped" };
+	}
 	// A finished job with a reason failed there (exit 1); a lost or unreadable one is unknown.
 	if (v.outcome === "error") return v.finished ? { ...v, settled: true } : { ...v, outcome: "unknown", settled: true };
 	// An acknowledged job that found no lane there ends here: it never runs on this machine too.
@@ -310,10 +425,10 @@ async function submitTo({ job, d, remote, jobId, patient }) {
 	return v;
 }
 
-/** POST to a job's action (`cancel`). `{ status, json }`, or `{ error }` when unreachable. */
-export async function jobAction(d, remote, jobId, action, body) {
+/** POST to a job's action (`cancel`). `{ status, json }`, or `{ error }` when unreachable. `signal` replaces the request's own time limit and stop. */
+export async function jobAction(d, remote, jobId, action, body, signal = requestSignal(d)) {
 	try {
-		const res = await d.fetch(`${remote.url}/jobs/${jobId}/${action}`, { method: "POST", headers: headers(remote, Boolean(body)), ...(body ? { body: JSON.stringify(body) } : {}), signal: requestSignal(d) });
+		const res = await d.fetch(`${remote.url}/jobs/${jobId}/${action}`, { method: "POST", headers: headers(remote, Boolean(body)), ...(body ? { body: JSON.stringify(body) } : {}), signal });
 		return { status: res.status, json: await res.json().catch(() => null) };
 	} catch (e) {
 		return { error: `the job service is unreachable (${short(e)})` };

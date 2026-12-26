@@ -33,7 +33,7 @@ import { createPublisher } from "./running.mjs";
 import { appendState, writeState } from "./state-file.mjs";
 import { jobGrant, REFUSED, runPool } from "../runners/pool.mjs";
 import { probeKey } from "./probe.mjs";
-import { remoteBlockReason, runRemote, serviceHealth } from "./remote.mjs";
+import { optionUrls, remoteBlockReason, runRemote, serviceHealth } from "./remote.mjs";
 import { isTextJob, jobProvider, planLanes, poolPossible, requestedTools } from "./planner.mjs";
 import { runCodex } from "../runners/codex.mjs";
 import { readCodexLogins } from "../sources/codex-logins.mjs";
@@ -122,9 +122,15 @@ export async function gatherPlan(job, d, { dropSpent = false } = {}) {
 		remoteBlock = "the job service is restarting";
 		remoteCode = "draining";
 	}
+	// An option the service must honour goes only to the machines that say they do; the dry run reads the same.
+	let remoteUrls = null;
+	if (remote && !remoteBlock && !job.creditOnly) {
+		const fit = await optionUrls(job, d, d.config.remote.urls ?? [d.config.remote.url]);
+		if (fit) ({ urls: remoteUrls = null, block: remoteBlock = null, code: remoteCode = null } = fit);
+	}
 	// A repository job with no job service to reach has no lane at all: no account is at fault.
 	if (job.repo && !remote) remoteCode = "unreachable";
-	return { ...planLanes({ config: d.config, job, keys, batchKeys, agentKeys, agentState: agentReady, poolList, remote, remoteBlock, resetReady: Boolean(d.lanes?.reset) }), poolList, remoteCode };
+	return { ...planLanes({ config: d.config, job, keys, batchKeys, agentKeys, agentState: agentReady, poolList, remote, remoteBlock, resetReady: Boolean(d.lanes?.reset) }), poolList, remoteCode, remoteUrls };
 }
 
 /**
@@ -151,6 +157,9 @@ async function gatherCodexPlan(job, d) {
 				remoteBlock = up.length > 0 ? "the job service does not run Codex jobs" : "the job service cannot be reached";
 				if (up.length === 0) remoteCode = "unreachable";
 			}
+		} else {
+			const fit = await optionUrls(job, d, remoteUrls);
+			if (fit) ({ urls: remoteUrls = null, block: remoteBlock = null, code: remoteCode = null } = fit);
 		}
 	}
 	if (job.repo && !remote) remoteCode = "unreachable";
@@ -220,7 +229,7 @@ export function buildRecord({ job, model, final, attempts, startedMs, nowMs, exi
 		ts: new Date(startedMs).toISOString(),
 		kind: job.kind ?? null,
 		caller: job.caller ?? null,
-		model: model ?? null,
+		model: v.model ?? model ?? null,
 		model_run: v.run ?? null,
 		lane,
 		account: final && !keyLane ? (v.account ?? final.step.account) : null,
@@ -272,11 +281,11 @@ export async function runJob(job, d) {
 	const codexJob = provider !== "claude";
 	const hash = requestHash({ ...job, model, ...(codexJob ? { provider } : {}) });
 	const finish = async ({ final = null, attempts = [], exitCode, reason = null, reasonCode = null, result = null, settled = false, warning }) => {
-		// Line 1 of a failed run that a SIGTERM reached: it names the signal and its time, and claims no sender. On the
+		// Line 1 of a failed run that a stop signal reached: it names the signal and its time, and claims no sender. On the
 		// refused path (stopped before any send) it comes before the words already there.
 		if (exitCode !== EXIT.OK && exitCode !== EXIT.PENDING && d.signal?.aborted) {
 			const at = d.signal.reason?.at ?? new Date(now()).toISOString();
-			const line1 = `${config.name} got SIGTERM at ${at} (a host restart or its caller)`;
+			const line1 = `${config.name} got ${d.signal.reason?.message === "SIGINT" ? "SIGINT" : "SIGTERM"} at ${at} (a host restart or its caller)`;
 			reason = exitCode === EXIT.REFUSED && reason ? `${line1}; ${reason}` : line1;
 		}
 		const record = buildRecord({ job, model, final, attempts, startedMs, nowMs: now(), exitCode, settled });
@@ -296,7 +305,7 @@ export async function runJob(job, d) {
 	// The event names where the key's value came from (a secret adapter's name), never the value.
 	const event = (fields) => (d.events ?? appendEvent)(config.eventsDir, { caller: job.caller, ...fields, ...(fields.key ? { keySource: d.keyWalk.sourceOf?.(fields.key) ?? null } : {}) }, now());
 	const lanes = { credit: runCreditStep, batch: runBatchStep, agent: runAgent, pool: runPoolStep, remote: runRemote, codex: runCodexStep, openai: runOpenAIStep, ...d.lanes };
-	const jobFull = { ...job, model, maxTokens: job.maxTokens ?? DEFAULT_MAX_TOKENS, ...(remoteUrls ? { remoteUrls } : {}) };
+	const jobFull = { ...job, model, maxTokens: job.maxTokens ?? DEFAULT_MAX_TOKENS, maxTokensAsked: job.maxTokens, ...(remoteUrls ? { remoteUrls } : {}) };
 	const attempts = [];
 	let mayBeBilled = null;
 	let rejected = null;

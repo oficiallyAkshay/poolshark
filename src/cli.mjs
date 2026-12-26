@@ -59,7 +59,7 @@ export const HELP = [
 	"usage: poolshark [--config <file>] run --kind <kind> [--model <id>]",
 	"           [--text-only] [--batchable] [--credit-only] [--max-tokens <n>]",
 	"           [--column <name>] [--provider claude|codex|openai]",
-	"           [--caller <name>] [--job-id <12 hex>] [--dry-run] [--json]",
+	"           [--caller <name>] [--job-id <12 hex>] [--detach] [--dry-run] [--json]",
 	"           [--cwd <dir>] [--add-dir <dir>] [--permission-mode <mode>]",
 	"           [--allowed-tools <list>] [--disallowed-tools <list>]",
 	"           [--deny-settings <file>] [--env-allow <names>]",

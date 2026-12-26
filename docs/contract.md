@@ -62,6 +62,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 | `--provider` | `claude`, `codex` or `openai` | The provider the job asks for (section 3.4). `codex` needs a `codex-logins` source and `openai` an `openai-keys` source; each picks its own column, and does not go with a `--column` of another provider |
 | `--caller` | short name | `[A-Za-z0-9._:/-]{1,80}`; goes on every event and run line |
 | `--job-id` | 12 lower-case hex characters | The id the job service knows the job by; made by the caller. Without it the client makes one |
+| `--detach` | boolean | Returns with exit 4 and the job id once the job service took the job; a later stop of the caller leaves that job running. Exit 2 with no service set. A lane on this machine that takes the job runs it to its end as usual |
 | `--deny-settings` | file | One JSON object holding only a `permissions` block |
 | `--disallowed-tools` | list | Added after the built-in disallowed list |
 | `--env-allow` | comma list | Each name must be on the config `envAllow` list |
@@ -84,7 +85,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 | 1 | Failed. For `api`: outcome unknown, may be billed |
 | 2 | Usage or config fault |
 | 3 | No lane has room (or the environment cannot serve, for `self-test`) |
-| 4 | Batch pending: collect later |
+| 4 | Batch or detached job pending: collect later |
 | 5 | Settled, may be billed: do not re-run. Kept 24 hours by request hash |
 | 10 | Refused, not billed |
 
@@ -103,8 +104,9 @@ Another machine can run this machine's jobs: set `role: "dev"` and `remote: { ur
 | Route | What the client reads |
 |---|---|
 | `GET /health` | 200 `{ok, draining}`, plus `providers` when the service runs more than Claude; 503 `{ok: false, draining, failed: [why]}` |
-| `POST /run` | Sends `{protocol, jobId, kind, prompt, detach, model?, timeoutMin?, repo?, branch?, permissionMode?, provider?}`. 202 takes the job; 409 `{seen: true}`; 429 at capacity, or with `{code: "machine-busy"}`; 503 `{draining: true}`; 422 `{code: "repo-not-listed"}`; 401 for a wrong token; 426 for an old client |
-| `GET /jobs/<id>?steps=1` | 202 `{status, steps?}` while `queued` or `running`, then the stored answer `{jobId, exitCode, result, reason, lane, account, model}`; 404 for an id it does not know |
+| `POST /run` | Sends `{protocol, jobId, kind, prompt, detach, model?, timeoutMin?, caller?, maxTokens?, textOnly?, repo?, branch?, permissionMode?, provider?}`. 202 takes the job; 409 `{seen: true}`; 429 at capacity, or with `{code: "machine-busy"}`; 503 `{draining: true}`; 422 `{code: "repo-not-listed"}`; 401 for a wrong token; 426 for an old client |
+| `GET /version` | `{waits?, callOptions?}`: `waits: true` when the service can hold a question about a job; `callOptions` lists the options it honours for a job with no repository (`maxTokens`, `textOnly`) |
+| `GET /jobs/<id>?steps=1[&waitMs=<up to 20000>]` | 202 `{status, steps?}` while `queued` or `running`, then the stored answer `{jobId, exitCode, result, reason, lane, account, model, usage?, cost?}`; 404 for an id it does not know |
 | `POST /jobs/<id>/cancel` | `{state}` |
 | `GET /repos` | `{repos: [names]}` |
 | `GET /room` | `{accounts, free}`, for `doctor` |
@@ -112,6 +114,10 @@ Another machine can run this machine's jobs: set `role: "dev"` and `remote: { ur
 - C-SVC-1. The caller makes the job id. An id a service has seen is never sent again.
 - C-SVC-2. The client runs a job on its own machine only when the service never acknowledged it (no 202): unreachable, restarting, at capacity, or refused. After a 202, or after a request that left with no answer, the job is the service's (exit 1 or 5), never another lane. An id the service has seen ends with exit 5 and the `collect` line. A repository job sent to a service never runs on the client.
 - C-SVC-5. With several service machines (`remote.urls`), the client tries them in order and sends the job to the first that takes it. A machine that is unreachable, restarting, full, busy or that refuses the token did not take the job, so the next is tried; only the last is waited on. After a 202, or a request that left with no answer, the job belongs to that machine and is never sent to another. An id any machine has seen is never sent again. `collect`, `wait` and `cancel` ask the machines in order and use the first that knows the id. The reason a job is not taken (no room, wrong token, not reachable, repository not listed) is the one of the last machine tried, with the count of the others. The client tells each step of a job on stderr as `job <id>: <step>`.
+- C-SVC-7. The client asks for the job at once. When `/version` says `waits: true`, each later question carries `waitMs` and the service answers when the job ends, or at the end of that time. Any other service is asked again after 1, 2, 4, 8, 16 and then every 20 seconds.
+- C-SVC-8. SIGINT or SIGTERM to a `run` whose job is on the service stops that job through the cancel route, within 5 seconds in all, and the run ends with exit 5. A line on stderr says that the job was stopped, had already ended, or could not be stopped. A job sent with `--detach` is left running. A client killed with SIGKILL can stop nothing: `cancel <id>` does.
+- C-SVC-9. `--max-tokens` and `--text-only` go only to a service that lists them in `callOptions`; with none, the job is not sent and the next lane takes it. `--max-tokens` with `--repo` is never sent. `--caller` is always sent. `--batchable` and `--batch-timeout` allow a slower, cheaper way and do not keep a job off the service: it runs there at once, and a line on stderr says so.
+- C-SVC-10. `run --json` and `collect --json` of a service's job hold the `model`, the token counts and `total_cost_usd` when the service gave `model`, `usage` and `cost`.
 - C-SVC-6. `ownLogin: true` makes the pool this machine's own Claude login (one account, no switch tool): `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_CONFIG_DIR` stay in the job's environment, and every API key and token for a service is still removed. It is for a container. Keys come from the environment (`secrets.adapter: "env"`); the keychain adapter answers nothing on Linux.
 - C-SVC-3. `localOnlyCallers` (a list of caller names) keeps those callers off the service: a name matches itself and `<name>:<anything>`. Their jobs plan this machine's lanes only.
 
@@ -346,7 +352,7 @@ Every test file in the table passes on poolshark.
 | 6 | Agent lane with read-only tools (built, off) | C-ORD-4, C-CFG-4 (shell tools refused), C-ADP-3 | `test/runners/agent.test.mjs`, `test/runners/agent-binary.test.mjs`, `test/engine/exec.test.mjs` (`agent-binary.test.mjs` skips when the Agent SDK folder is absent) |
 | 7 | Review loop over the Messages API (built, off) | Section 3 (config field `reviewLoop`, off by default) | `test/runners/loop.test.mjs` |
 | 8 | Dropped: `decide`, `message`, `seed`, `credit-running` | C-CMD-2, `docs/duties.md` | `test/engine/remote.test.mjs` (`message` is an unknown command) |
-| 9 | Remote client: the caller's job id, local runs only for a job the service never acknowledged, local-only callers | C-CMD-1, C-FLG-2, C-SVC-1 to C-SVC-3, C-SVC-5 | `test/engine/remote.test.mjs` |
+| 9 | Remote client: the caller's job id, local runs only for a job the service never acknowledged, local-only callers | C-CMD-1, C-FLG-2, C-SVC-1 to C-SVC-3, C-SVC-5, C-SVC-7 to C-SVC-10 | `test/engine/remote.test.mjs` |
 | 17 | No-lane reason codes; `doctor` | C-EXIT-6, section 2.1 row `doctor`, `GET /room` | `test/engine/no-lane-reasons.test.mjs`, `test/engine/doctor.test.mjs` |
 | 11 | `status`, `--pool-only`, `self-test`, `keys`, `wait`, `cancel`, `collect`, `--dry-run`, every `run` flag, settings parsing | section 2 (C-CMD-3, C-CMD-4, C-FLG-1 to C-FLG-3, C-EXIT-2, C-EXIT-4), section 4 | `test/engine/cli.test.mjs`, `status.test.mjs`, `selftest.test.mjs`, `settings.test.mjs` |
 | 12 | Install job | C-CMD-2 (private layer installs the package) | (private layer) |
