@@ -29,6 +29,7 @@ const FAULT = process.env.MACHINES_FAULT ?? "";
 const SERVICE_TOKEN = `made-up-service-${tag}`;
 const CLAUDE_TOKEN = `made-up-claude-${tag}`;
 const ids = { run: "00000000a001", waited: "00000000a002", cancelled: "00000000a003", failover: "00000000a004", other: "00000000a005" };
+const STAND_IN_IN_IMAGE = "/opt/claude-stand-in.mjs";
 const CLAUDE_IN_IMAGE = "/usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe";
 
 const docker = (args, opts = {}) => spawnSync("docker", args, { encoding: "utf8", ...opts });
@@ -65,7 +66,9 @@ function startCounts() {
 function prepareWork(claudeVersion) {
 	const packed = JSON.parse(execFileSync("npm", ["pack", "--json", "--pack-destination", work], { cwd: repo, encoding: "utf8" }));
 	fs.renameSync(path.join(work, packed[0].filename), path.join(work, "poolshark.tgz"));
-	fs.writeFileSync(path.join(work, "claude"), fs.readFileSync(path.join(repo, "scripts", "machines", "claude"), "utf8").replace("__CLAUDE_VERSION__", claudeVersion));
+	// The program sits at a path that ends in .exe, which Node refuses to run as a script: a shell wrapper starts the stand-in.
+	fs.writeFileSync(path.join(work, "claude-stand-in.mjs"), fs.readFileSync(path.join(repo, "scripts", "machines", "claude"), "utf8").replace("__CLAUDE_VERSION__", claudeVersion));
+	fs.writeFileSync(path.join(work, "claude"), `#!/bin/sh\nexec node ${STAND_IN_IN_IMAGE} "$@"\n`);
 	fs.chmodSync(path.join(work, "claude"), 0o755);
 	execFileSync("chmod", ["-R", "a+rX", work]);
 }
@@ -84,7 +87,12 @@ async function cellImage() {
 }
 
 const addressOf = () => must(docker(["inspect", "-f", `{{(index .NetworkSettings.Networks "${NET}").IPAddress}}`, NAMES.receiver]), "inspect").trim();
-const receiverUp = () => onClient(`node -e "fetch('http://${address}:8000/health').then(r=>r.json()).then(j=>process.exit(j.ok?0:1),()=>process.exit(1))"`).code === 0;
+let lastHealth = "";
+const receiverUp = () => {
+	const r = onClient(`node -e "fetch('http://${address}:8000/health').then(async r=>{const t=await r.text();console.log(t);process.exit(JSON.parse(t).ok?0:1)},()=>process.exit(1))"`);
+	lastHealth = r.out.slice(0, 400);
+	return r.code === 0;
+};
 let address = "";
 
 async function main() {
@@ -101,7 +109,7 @@ async function main() {
 	must(docker(["exec", "-u", "root", NAMES.client, "chown", "-R", "node", "/usr/local/lib/node_modules", "/usr/local/bin"]), "prepare the client");
 	// The second machine: the receiver, started with its settings and the stand-in program in place of Claude.
 	const env = { CELL_TOKEN: SERVICE_TOKEN, CELL_CLAUDE_TOKENS: CLAUDE_TOKEN, GH_TOKEN: `made-up-github-${tag}`, CELL_CALL_SLOTS: "2", CELL_SPILLPROOF_LIST_COMMAND: "printf 'made-up-private-word\\n'" };
-	must(docker(["run", "-d", "--name", NAMES.receiver, "--network", NET, "-v", `${path.join(work, "claude")}:${CLAUDE_IN_IMAGE}:ro`, ...Object.entries(env).flatMap(([k, v]) => ["-e", `${k}=${v}`]), image]), "start the receiver");
+	must(docker(["run", "-d", "--name", NAMES.receiver, "--network", NET, "-v", `${path.join(work, "claude")}:${CLAUDE_IN_IMAGE}:ro`, "-v", `${path.join(work, "claude-stand-in.mjs")}:${STAND_IN_IN_IMAGE}:ro`, ...Object.entries(env).flatMap(([k, v]) => ["-e", `${k}=${v}`]), image]), "start the receiver");
 	address = addressOf();
 
 	// Install the packed file as a user does, and point `remote` at the receiver.
@@ -116,7 +124,7 @@ async function main() {
 		await waitFor("the receiver to answer /health with ok", receiverUp, 600);
 	} catch (e) {
 		const log = docker(["logs", "--tail", "60", NAMES.receiver]);
-		throw new Error(`${e.message}\n--- receiver log\n${log.stdout}${log.stderr}`);
+		throw new Error(`${e.message}\n--- last /health answer: ${lastHealth || "none"}\n--- receiver log\n${log.stdout}${log.stderr}`);
 	}
 
 	const o = { failover: {} };
