@@ -11,6 +11,7 @@ import { onePasswordFault } from "../../src/secret-adapters/onepassword.mjs";
 import { KEY_NAME, runAcceptance } from "../../scripts/acceptance-secrets.mjs";
 import { lockOpts, testConfig } from "../engine/fixtures/helpers.mjs";
 import { startConnect } from "./fixtures/stand-in-1password.mjs";
+import { tmpDir } from "../support/tmp.mjs";
 
 const VALUE = "made-up-value-in-the-stand-in";
 const refs = { SAMPLE_KEY: { vault: "Tools", item: "Model keys", field: "sample" } };
@@ -125,7 +126,7 @@ test("the settings check names the first fault of the onePassword block and read
 
 test("loadSetup takes adapter names joined by +, needs the onePassword block only when the list names 1password, and refuses a bad list", () => {
 	const dir = (config) => {
-		const d = fs.mkdtempSync(path.join(os.tmpdir(), "poolshark-1p-"));
+		const d = tmpDir("poolshark-1p");
 		fs.writeFileSync(path.join(d, "config.json"), JSON.stringify(config));
 		return { POOLSHARK_STATE_DIR: d };
 	};

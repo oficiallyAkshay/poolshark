@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpDir } from "../support/tmp.mjs";
 import {
   parseChangeset, nextVersion, baseVersion, planRelease, pendingChangesets, shippedChangesetEdits, applyRelease, writeNotes,
 } from '../../scripts/release.mjs';
@@ -12,7 +12,7 @@ const cs = (bump, text = 'A change users can see.') => `---\n"poolshark": ${bump
 const sh = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8' });
 
 function repo() {
-  const dir = mkdtempSync(join(tmpdir(), 'release-repo-'));
+  const dir = tmpDir("release-repo");
   sh(dir, 'init', '-q', '-b', 'main');
   sh(dir, 'config', 'user.name', 'Sample Person');
   sh(dir, 'config', 'user.email', 'person@example.com');
@@ -132,7 +132,7 @@ test('a version npm and GitHub both hold is not released again', () => {
 });
 
 test('apply writes the version and the changelog into the package', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'release-apply-'));
+  const dir = tmpDir("release-apply");
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'sample', version: '0.1.0', files: ['src'] }));
   applyRelease(dir, '0.2.0', '## 0.2.0\n');
   const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
@@ -143,9 +143,15 @@ test('apply writes the version and the changelog into the package', () => {
 
 test('the real package packs, installs in an empty folder and starts', async () => {
   const { smoke } = await import('../../scripts/release.mjs');
-  const out = mkdtempSync(join(tmpdir(), 'release-pack-'));
+  const out = tmpDir("release-pack");
   const root = new URL('../..', import.meta.url).pathname;
   const name = execFileSync('npm', ['pack', '--ignore-scripts', '--silent', '--pack-destination', out], { cwd: root, encoding: 'utf8' }).trim().split('\n').pop();
   const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
-  assert.match(smoke(join(out, name), version), new RegExp(version.replace(/\./g, '\\.')));
+  const before = process.env.TMPDIR;
+  process.env.TMPDIR = tmpDir("release-smoke-root");
+  try {
+    assert.match(smoke(join(out, name), version), new RegExp(version.replace(/\./g, '\\.')));
+  } finally {
+    if (before === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = before;
+  }
 });

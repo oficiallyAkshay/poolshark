@@ -5,9 +5,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { HELP, loadAccounts, loadSetup, makeSecrets, makeVault, resetLane, run, takeConfigFlag } from "../src/cli.mjs";
+import { tmpDir } from "./support/tmp.mjs";
 
 function setup(config) {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "poolshark-cli-"));
+	const dir = tmpDir("poolshark-cli");
 	if (config) fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify(config));
 	return dir;
 }
@@ -331,7 +332,7 @@ test("gh install turns the merge step on only for a named caller and a write gro
 });
 
 function ghBox() {
-	const d = fs.mkdtempSync(path.join(os.tmpdir(), "poolshark-ghbin-"));
+	const d = tmpDir("poolshark-ghbin");
 	const real = path.join(d, "gh");
 	fs.writeFileSync(real, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 	return real;

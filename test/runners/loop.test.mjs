@@ -18,7 +18,7 @@ const tool = (id, name, input) => ({ type: "tool_use", id, name, input });
 
 function setup(handler, over) {
 	const dir = tmpDir("loop");
-	const repo = fs.realpathSync(fs.mkdtempSync(path.join(dir, "repo-")));
+	const repo = fs.realpathSync(tmpDir("repo", dir));
 	fs.writeFileSync(path.join(repo, "plan.md"), "line one\nNEEDLE here\nline three\n");
 	fs.mkdirSync(path.join(repo, "sub"));
 	fs.writeFileSync(path.join(repo, "sub", "notes.txt"), "another NEEDLE\n");

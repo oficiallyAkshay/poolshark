@@ -11,6 +11,7 @@ import { run } from "../src/cli.mjs";
 import { readCalls } from "../src/gh-calls.mjs";
 import { doctorLines } from "../src/engine/doctor.mjs";
 import { findGh, install, isWrapper, loginProfile, realOf, remove, repair, wrapperChecks, wrapperRow, wrapperScript, wrapperSettings, wrapperState } from "../src/gh-wrapper.mjs";
+import { tmpDir } from "./support/tmp.mjs";
 
 const FAKE_GH = `#!/bin/sh
 # stands in for the real gh
@@ -33,7 +34,7 @@ exit 0
 
 /** A folder with a made-up real gh at bin/gh, the wrapper's own folder pool-bin and a made-up poolshark; nothing installed yet. */
 function box() {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "poolshark-gh-"));
+	const dir = tmpDir("poolshark-gh");
 	fs.mkdirSync(path.join(dir, "bin"));
 	fs.mkdirSync(path.join(dir, "tmp"));
 	const bin = path.join(dir, "bin", "gh");
@@ -655,7 +656,7 @@ test("poolshark gh: a missing or unknown word, an unknown flag, a group name tha
 const loginPATH = (profile, PATH) => spawnSync("/bin/sh", ["-c", '. "$1"; printf %s "$PATH"', "sh", profile], { encoding: "utf8", env: { PATH } }).stdout;
 
 test("loginProfile names the file each login shell reads: zsh .zprofile (in ZDOTDIR when set), bash the profile it reads first, sh .profile; none for fish or no home", () => {
-	const home = fs.mkdtempSync(path.join(os.tmpdir(), "poolshark-home-"));
+	const home = tmpDir("poolshark-home");
 	assert.equal(loginProfile({ HOME: home, SHELL: "/bin/zsh" }), path.join(home, ".zprofile"));
 	assert.equal(loginProfile({ HOME: home, SHELL: "/bin/zsh", ZDOTDIR: path.join(home, "z") }), path.join(home, "z", ".zprofile"));
 	assert.equal(loginProfile({ HOME: home, SHELL: "/bin/bash" }), path.join(home, ".profile"));

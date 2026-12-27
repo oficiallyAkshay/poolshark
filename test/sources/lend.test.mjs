@@ -6,11 +6,12 @@ import path from "node:path";
 import { createLinearGroups } from "../../src/sources/linear-groups.mjs";
 import { createEnvSecrets } from "../../src/secret-adapters/env.mjs";
 import { LendError, appendLendRecord, lend, report, runLend, runReport, mintLinearToken, parseResetAt, MAX_LEASE_MS } from "../../src/sources/lend.mjs";
+import { tmpDir } from "../support/tmp.mjs";
 
 const fallback = { groups: { pages: ["PAGEAPP1", "PAGEAPP2"], workers: ["WORKAPP1"] }, default: "pages", workerGroups: ["workers"] };
 
 function rig(fn, { mint } = {}) {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lend-"));
+	const dir = tmpDir("lend");
 	const clock = { t: Date.parse("2026-12-01T10:00:00Z") };
 	const groups = createLinearGroups({ file: "", fallback, now: () => clock.t });
 	const minted = [];
@@ -177,7 +178,7 @@ test("mintLinearToken posts client credentials and reads the expiry; a refusal o
 const writeFallback = { groups: { "github-reads": ["READER"], "github-merges": ["MERGER"] }, default: "github-reads", write: ["github-merges"] };
 
 function writeRig(fn) {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lend-write-"));
+	const dir = tmpDir("lend-write");
 	const clock = { t: Date.parse("2026-12-22T10:00:00Z") };
 	const calls = [];
 	const records = [];

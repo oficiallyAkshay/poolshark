@@ -4,12 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { appendState, stateFolder, writeState } from "../../src/engine/state-file.mjs";
+import { tmpDir } from "../support/tmp.mjs";
 
 const mode = (p) => fs.statSync(p).mode & 0o777;
 const SRC = path.join(import.meta.dirname, "../../src");
 
 test("writeState and appendState make the folder 0700 and the file 0600, and leave no temporary file", () => {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "state-file-"));
+	const root = tmpDir("state-file");
 	try {
 		const old = process.umask(0);
 		try {
@@ -34,7 +35,7 @@ test("writeState and appendState make the folder 0700 and the file 0600, and lea
 });
 
 test("a state folder and an appended log made wide before are tightened on the next write", () => {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "state-file-"));
+	const root = tmpDir("state-file");
 	try {
 		const state = path.join(root, "state");
 		fs.mkdirSync(path.join(state, "events"), { recursive: true });
@@ -55,7 +56,7 @@ test("a state folder and an appended log made wide before are tightened on the n
 });
 
 test("an exclusive writeState creates the file once and throws EEXIST the second time", () => {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "state-file-"));
+	const root = tmpDir("state-file");
 	try {
 		const file = path.join(root, "jobs", "one.json");
 		writeState(file, "first\n", { exclusive: true });
@@ -106,7 +107,7 @@ test("every writeFile, appendFile and mkdir in src goes through the state-file h
 });
 
 test("the scan finds a plain write to a state file, in each spelling", () => {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "state-scan-"));
+	const root = tmpDir("state-scan");
 	try {
 		fs.mkdirSync(path.join(root, "engine"));
 		const lines = [

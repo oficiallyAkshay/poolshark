@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { tmpDir } from "../support/tmp.mjs";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SCRIPT = path.join(ROOT, "scripts", "fill-footfall.mjs");
@@ -20,7 +21,7 @@ const SAMPLE = {
 
 // Builds the page in a fresh folder the way the Pages workflow does, and returns what each data-ff element shows.
 function build(numbers, page = PAGE) {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fill-footfall-test-"));
+	const dir = tmpDir("fill-footfall-test");
 	const html = path.join(dir, "index.html");
 	const json = path.join(dir, "footfall.numbers.json");
 	fs.writeFileSync(html, page);

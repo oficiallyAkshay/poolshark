@@ -7,6 +7,7 @@ import { acquireLock } from "../../src/engine/lock.mjs";
 import { answerRequest, claimRequestId, listRequests, readRequest } from "../../src/resets/requests.mjs";
 import * as resets from "../../src/resets/index.mjs";
 import { claimColumnDry, claimReset, evaluate, listText, makeContext, pickRule1, readRow, resetsRows, rule2Due, tick } from "../../src/resets/index.mjs";
+import { tmpDir } from "../support/tmp.mjs";
 
 const NOW = Date.parse("2026-12-06T12:00:00Z");
 const H = 3_600_000;
@@ -37,7 +38,7 @@ test("listText prints every time in UTC, whatever the local zone", () => {
 const usage = (pct, weeklyInH, grants) => ({ seven_day: { utilization: pct, resets_at: at(weeklyInH * H) }, cedar_ember: { eligible: true, grants } });
 const acct = (number, extra = {}) => ({ number, email: `person${number}@example.com`, organizationUuid: `org-${number}`, accessToken: `tok${number}`, expiresAt: NOW + 5 * H, ...extra });
 function ctxFor(fetch, over = {}) {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "resets-test-"));
+	const dir = tmpDir("resets-test");
 	return { ctx: makeContext({ beta: "oauth-test", claudeVersion: "9.9.9", stateDir: dir, fetch, now: () => NOW, ...over }), dir };
 }
 
@@ -422,7 +423,7 @@ test("listText with no login says so, never an empty line", () => {
 });
 
 test("a refused answer to a reset request names the next command to run", () => {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "resets-words-"));
+	const dir = tmpDir("resets-words");
 	const none = answerRequest(dir, "missing-id", true, NOW);
 	assert.equal(none.ok, false);
 	assert.match(none.message, /poolshark resets requests/);

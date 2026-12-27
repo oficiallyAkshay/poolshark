@@ -9,12 +9,13 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { tmpDir } from "../support/tmp.mjs";
 
 const cli = fileURLToPath(new URL("../../src/cli.mjs", import.meta.url));
 const MIN = 60_000;
 
 test("ask mode end to end: only the approved request is claimed, once", async (t) => {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "poolshark-acceptance-"));
+	const dir = tmpDir("poolshark-acceptance");
 	const soon = new Date(Date.now() + 10 * MIN).toISOString();
 	const far = new Date(Date.now() + 60 * 60 * MIN).toISOString();
 	// Four stand-in accounts, each with one weekly reset in its last 30 minutes (rule 2) and room left.
