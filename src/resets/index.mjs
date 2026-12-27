@@ -22,18 +22,18 @@ import { appendState, writeState } from "../engine/state-file.mjs";
 import { claimRequestId, closeRequest, listRequests, proposeRequest, readRequest, saveRequest, whyNot } from "./requests.mjs";
 
 const H = 3_600_000;
-export const API = "https://api.anthropic.com";
+const API = "https://api.anthropic.com";
 /** The weekly use at or above which a usable reset is worth claiming (rule 1). */
-export const FULL_PCT = 95;
+const FULL_PCT = 95;
 /** The window that counts as "soon": a reset that ends inside it is claimed before it is lost (rule 2), and a weekly reset inside it makes rule 1 hold. */
-export const SOON_MS = 24 * H;
+const SOON_MS = 24 * H;
 /** How often `poolshark tick` runs; rule 2 claims when the reset ends within two ticks. */
-export const TICK_MS = 15 * 60_000;
+const TICK_MS = 15 * 60_000;
 /** A claim whose answer was lost blocks the same grant for this long. */
-export const MAYBE_SPENT_MS = 24 * H;
+const MAYBE_SPENT_MS = 24 * H;
 
 /** A time in UTC: "Thu Dec 10, 22:00 UTC". Null stays "—". */
-export function utc(iso) {
+function utc(iso) {
 	const t = Date.parse(iso ?? "");
 	if (!Number.isFinite(t)) return "—";
 	const f = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -256,7 +256,7 @@ function requestFor(ctx, want, { write = true } = {}) {
 }
 
 /** Closes each waiting request whose rule no longer holds on these rows, with the reason. A row that was not read closes none. */
-export function settleRequests(ctx, rows) {
+function settleRequests(ctx, rows) {
 	const now = ctx.now();
 	for (const q of listRequests(ctx.stateDir, now)) {
 		if (q.state !== "open" && q.state !== "approved") continue;

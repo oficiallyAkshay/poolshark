@@ -25,11 +25,11 @@ import { classifyReply, keyHeaders, SendError, send } from "../engine/messages.m
 import { API_ORIGIN } from "../engine/settings.mjs";
 import { messageParams, messageVerdict } from "./credit.mjs";
 
-export const SUBMIT_TIMEOUT_MS = 60_000;
+const SUBMIT_TIMEOUT_MS = 60_000;
 export const WINDOW_MS = 5 * 60_000;
 export const SETTLE_AFTER_MS = 48 * 60 * 60 * 1000;
 export const DONE_KEEP_MS = 24 * 60 * 60 * 1000;
-export const POLL_MS = 20_000;
+const POLL_MS = 20_000;
 export const DEFAULT_BATCH_TIMEOUT_MS = 30 * 60_000;
 export const INTENT_ID_RE = /^[A-Za-z0-9_-]{1,23}-[0-9a-f]{40}$/;
 const BATCH_ID_RE = /^[A-Za-z0-9_-]{1,100}$/;
@@ -37,7 +37,7 @@ const ENDED_FAILED = new Set(["errored", "canceled", "expired"]);
 
 export const batchHash = (job) => sha256(JSON.stringify([job.model ?? null, job.system ?? null, job.prompt ?? null, job.maxTokens ?? null]));
 export const intentId = (config, hash) => `${config.macId}-${hash.slice(0, 40)}`;
-export const intentsDir = (config) => path.join(config.stateDir, "batch-intents");
+const intentsDir = (config) => path.join(config.stateDir, "batch-intents");
 const intentFile = (config, id) => path.join(intentsDir(config), `${id}.json`);
 
 export async function readIntent(config, id) {

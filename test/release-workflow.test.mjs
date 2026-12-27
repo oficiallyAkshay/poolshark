@@ -37,12 +37,24 @@ test('CI refuses a change to a shipped changeset, with the tags it needs to see 
   assert.match(ci, /run: node scripts\/release\.mjs check\n/);
 });
 
-test('the required check runs Spillproof as one step, pinned to a full commit, and no workflow runs it as its own job', () => {
-  const ci = workflows.find((w) => w.f === 'ci.yml').yml;
-  assert.match(ci, /^\s+uses: oficiallyAkshay\/spillproof@[0-9a-f]{40} # v\d+\.\d+\.\d+$/m);
-  assert.doesNotMatch(ci, /spillproof@[0-9a-f]{40}[^\n]*\n\s+with:/);
-  assert.deepEqual([...ci.matchAll(/^  ([\w-]+):\n    runs-on:/gm)].map((m) => m[1]), ['ci']);
-  for (const w of workflows.filter((x) => x.f !== 'ci.yml')) assert.doesNotMatch(w.yml, /spillproof/i, w.f);
+test('repo-checks runs Spillproof as its one step, pinned to a full commit, and no other workflow runs it', () => {
+  const rc = workflows.find((w) => w.f === 'repo-checks.yml').yml;
+  assert.match(rc, /- name: spillproof\n(?:\s+if: .*\n)?\s+uses: oficiallyAkshay\/spillproof@[0-9a-f]{40} # v\d+\.\d+\.\d+\n(?!\s+with:)/);
+  assert.deepEqual([...rc.matchAll(/^  ([\w-]+):\n    runs-on:/gm)].map((m) => m[1]), ['repo-checks']);
+  for (const w of workflows.filter((x) => x.f !== 'repo-checks.yml')) assert.doesNotMatch(w.yml, /spillproof/i, w.f);
+});
+
+test('repo-checks has one step for each tool, runs on every pull request and holds a read-only token', () => {
+  const rc = workflows.find((w) => w.f === 'repo-checks.yml').yml;
+  for (const tool of ['zizmor', 'actionlint', 'spillproof', 'osv-scanner', 'lychee', 'lychee-outside', 'jscpd', 'knip', 'publint']) {
+    assert.match(rc, new RegExp(`- name: ${tool}\\n`), tool);
+  }
+  assert.match(rc, /^on:\n  pull_request:\n\npermissions:\n  contents: read\n/m);
+  assert.doesNotMatch(rc, /paths(-ignore)?:|secrets\./);
+  for (const [, body] of rc.matchAll(/- name: (?:zizmor|actionlint|spillproof|osv-scanner|lychee|knip|publint)\n([\s\S]*?)(?=\n      - |\n      #|$)/g)) {
+    assert.doesNotMatch(body, /continue-on-error/);
+    assert.match(body, /if: \$\{\{ !cancelled\(\) \}\}/);
+  }
 });
 
 test('every workflow that runs node sets up its Node version first', () => {

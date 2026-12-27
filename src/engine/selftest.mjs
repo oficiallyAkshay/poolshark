@@ -49,7 +49,7 @@ async function runningEntry() {
 }
 
 /** A message reply as the event stream the claude program reads when its request asks for `stream: true`. */
-export function messageEvents(m) {
+function messageEvents(m) {
 	const ev = (type, data) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
 	let out = ev("message_start", { message: { ...m, content: [], stop_reason: null, stop_sequence: null } });
 	m.content.forEach((b, index) => {

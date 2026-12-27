@@ -29,7 +29,7 @@ export function requestedTools(allowedTools) {
 		.map((t) => t.replace(/\(.*$/, ""));
 }
 
-export const needsTools = (job) => Boolean(job.cwd || job.permissionMode || job.allowedTools || job.addDir || job.repo);
+const needsTools = (job) => Boolean(job.cwd || job.permissionMode || job.allowedTools || job.addDir || job.repo);
 
 /** True for a job the credit can serve as plain text: a mechanical job with no tools, or one marked --text-only. */
 export const isTextJob = (job) => !needsTools(job) && (job.kind === "mechanical" || job.textOnly === true);
@@ -56,7 +56,7 @@ export function autoTextOnly(job, { exists, home }) {
 }
 
 /** The column a job runs in: its own, else its kind's, else the default. */
-export const jobColumn = (config, job) => job.column ?? config.kindColumns?.[job.kind] ?? DEFAULT_COLUMN;
+const jobColumn = (config, job) => job.column ?? config.kindColumns?.[job.kind] ?? DEFAULT_COLUMN;
 
 /** The provider a job runs on: its column's. Only a job that named a Codex column (or `--provider codex`, which names one) is a Codex job. */
 export const jobProvider = (config, job) => columnProvider(config, jobColumn(config, job));

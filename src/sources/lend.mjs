@@ -61,13 +61,13 @@ export function appendLendRecord(file, record) {
 }
 
 /** `a/b,c/d` -> names, or null when one is not a repository name. Pure. */
-export function parseRepositories(v) {
+function parseRepositories(v) {
 	const list = String(v ?? "").split(",").map((x) => x.trim()).filter(Boolean);
 	return list.every((r) => REPO.test(r)) ? [...new Set(list)] : null;
 }
 
 /** `contents=write,pull_requests=write` -> { contents: "write", ... }, or null when one is not name=read|write. Pure. */
-export function parsePermissions(v) {
+function parsePermissions(v) {
 	const out = {};
 	for (const part of String(v ?? "").split(",").map((x) => x.trim()).filter(Boolean)) {
 		const m = PERMISSION.exec(part);

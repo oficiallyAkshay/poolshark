@@ -19,9 +19,9 @@ import { accountRoom, activeAccount, maskEmail } from "./room.mjs";
 import { runLogFile } from "./router.mjs";
 import { loginLabel, readCodexLogins } from "../sources/codex-logins.mjs";
 
-export const RECENT_JOBS = 10;
+const RECENT_JOBS = 10;
 // A tick older than this is a warning: tick runs every 15 minutes (C-CMD table, plan section 9 row j).
-export const STALE_TICK_MS = 60 * 60 * 1000;
+const STALE_TICK_MS = 60 * 60 * 1000;
 
 /** The run lines of this month's run file, oldest first; a line that is not a record is left out. */
 async function runLines(config, nowMs) {
@@ -50,7 +50,7 @@ export async function runsToday(config, nowMs) {
 }
 
 /** The newest recorded jobs, oldest first, each with its lane and what it used: the credit key's name or the pool account. */
-export async function recentJobs(config, nowMs) {
+async function recentJobs(config, nowMs) {
 	return (await runLines(config, nowMs)).slice(-RECENT_JOBS).map((r) => ({ ts: r.ts, caller: r.caller ?? null, lane: r.lane, used: r.key_item_id ?? (typeof r.account === "number" ? `account ${r.account}` : (r.account ?? null)) }));
 }
 

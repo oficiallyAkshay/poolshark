@@ -16,7 +16,7 @@
  */
 import crypto from "node:crypto";
 
-export const GITHUB_API = "https://api.github.com";
+const GITHUB_API = "https://api.github.com";
 const b64url = (v) => Buffer.from(v).toString("base64url");
 
 /** An RS256 GitHub App token. `iat` is one minute back for clock drift, as GitHub advises; it lives ten minutes. Pure apart from the key. */
@@ -94,7 +94,7 @@ export function githubBudget(headers) {
 }
 
 /** What GitHub reports for the app itself: its permissions as { name: "read" | "write" | "admin" }. Throws words with no value. */
-export async function appPermissions(app, { secrets, fetch: f = globalThis.fetch, now = () => Date.now(), api = GITHUB_API }) {
+async function appPermissions(app, { secrets, fetch: f = globalThis.fetch, now = () => Date.now(), api = GITHUB_API }) {
 	const auth = await appAuth(app, secrets, now);
 	const res = await f(`${api}/app`, { headers: auth });
 	if (!res.ok) throw new Error(`app refused for ${app.toLowerCase()}: ${res.status}`);

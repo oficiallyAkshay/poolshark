@@ -50,21 +50,21 @@ export const SHELL_TOOLS = Object.freeze(["Bash", "BashOutput", "KillShell", "Ki
 // A column is an ordered list of tiers, each `{ kind, source? }`: credit keys, the subscription pool, a free reset claimed when
 // the pool has no room, or a lend-a-key group. The default column puts credit first, then the pool, then a reset. A config may
 // add columns or replace a default one whole (docs/contract.md, C-CFG-1).
-export const TIERS = Object.freeze(["credit-keys", "pool", "reset", "lend"]);
-export const SOURCE_TYPES = Object.freeze(["claude-accounts", "console-credit", "app-group", "codex-logins", "openai-keys"]);
+const TIERS = Object.freeze(["credit-keys", "pool", "reset", "lend"]);
+const SOURCE_TYPES = Object.freeze(["claude-accounts", "console-credit", "app-group", "codex-logins", "openai-keys"]);
 // A job's provider. A job is a Claude job unless it asks for another one (`--provider codex` or `--provider openai`, or
 // `--column` with a column of that provider); a column holds one provider, so no job crosses from one to another
 // (docs/contract.md, C-PRV-1 and C-OAI-1).
 export const PROVIDERS = Object.freeze(["claude", "codex", "openai"]);
-export const CODEX_COLUMN = "codex";
-export const OPENAI_COLUMN = "openai";
+const CODEX_COLUMN = "codex";
+const OPENAI_COLUMN = "openai";
 // The one origin an OpenAI key is ever sent to, unless the source names a stand-in on this machine (`api`, for a test).
 export const OPENAI_ORIGIN = "https://api.openai.com";
 const OPENAI_API_RE = /^(?:https:\/\/api\.openai\.com|http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)$/;
 export const DEFAULT_COLUMN = "claude-text";
 const claudeTiers = () => Object.freeze([Object.freeze({ kind: "credit-keys" }), Object.freeze({ kind: "pool", source: "claude-accounts" }), Object.freeze({ kind: "reset", source: "claude-accounts" })]);
 const lendTiers = (source) => Object.freeze([Object.freeze({ kind: "lend", source })]);
-export const DEFAULT_COLUMNS = Object.freeze({
+const DEFAULT_COLUMNS = Object.freeze({
 	[DEFAULT_COLUMN]: claudeTiers(),
 	"claude-agent": claudeTiers(),
 	"linear-pages": lendTiers("linear-pages"),

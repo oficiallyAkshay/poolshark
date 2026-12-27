@@ -16,13 +16,13 @@ import { plainValue, scrubKeys } from "../engine/keys.mjs";
 import { stateFolder } from "../engine/state-file.mjs";
 import { childEnv, RUN_TIMEOUT_MS } from "./pool.mjs";
 
-export const CODEX_SANDBOX = Object.freeze({ default: "read-only", plan: "read-only", acceptEdits: "workspace-write", bypassPermissions: "danger-full-access" });
+const CODEX_SANDBOX = Object.freeze({ default: "read-only", plan: "read-only", acceptEdits: "workspace-write", bypassPermissions: "danger-full-access" });
 const STRIPPED = ["OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "OPENAI_ORG_ID", "OPENAI_PROJECT", "CLAUDE_CODE_PROMPT_CACHE_TTL"];
 const USAGE_LIMIT_RE = /\b(?:usage limit|rate limit reached|limit reached|quota exceeded|out of credits)\b/i;
 const SIGNED_OUT_RE = /\b(?:not logged in|not signed in|401 unauthorized|token (?:is |has )?expired|refresh token)\b/i;
 
 /** The sandbox for a job's permission mode, or null when Codex has none for it. */
-export const codexSandbox = (mode) => CODEX_SANDBOX[mode ?? "default"] ?? null;
+const codexSandbox = (mode) => CODEX_SANDBOX[mode ?? "default"] ?? null;
 
 /** Why Codex cannot run this job as asked, or null. These limits cannot be handed to Codex, so the job is refused, never run without them. */
 export function codexRefusal(job) {
