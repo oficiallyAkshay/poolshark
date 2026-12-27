@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { prePushHook, prepareRepoJob, pushRepoJob } from "../../src/engine/repo-job.mjs";
+import { cancelRepoJob, prePushHook, prepareRepoJob, pushRepoJob } from "../../src/engine/repo-job.mjs";
 
 const CLI = fileURLToPath(new URL("../../src/cli.mjs", import.meta.url));
 const BRANCH = "of/T-1";
@@ -234,5 +234,26 @@ test("a setting planted in the job's clone does not run: the push comes from the
 		assert.equal(git(w.origin, "show", `${BRANCH}:made-here.txt`), "made by the job", "the job's commit is on its branch");
 	} finally {
 		work.cleanup();
+	}
+});
+
+test("cancelRepoJob refuses a record whose folder is outside the state folder and deletes nothing", async () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "cancel-"));
+	const stateDir = path.join(root, "state");
+	const outside = path.join(root, "elsewhere");
+	fs.mkdirSync(path.join(stateDir, "jobs"), { recursive: true });
+	fs.mkdirSync(outside);
+	fs.writeFileSync(path.join(outside, "keep.txt"), "x");
+	const child = spawn(process.execPath, ["-e", "setTimeout(()=>{},30000)"], { stdio: "ignore" });
+	try {
+		const rec = path.join(stateDir, "jobs", "abc.json");
+		fs.writeFileSync(rec, JSON.stringify({ id: "abc", pid: child.pid, dir: outside, hooks: path.join(stateDir, "jobs", "abc.hooks") }));
+		const r = await cancelRepoJob({ stateDir }, "abc", { waitMs: 0 });
+		assert.equal(r.state, "refused");
+		assert.ok(fs.existsSync(path.join(outside, "keep.txt")));
+		assert.ok(fs.existsSync(rec));
+	} finally {
+		child.kill("SIGKILL");
+		fs.rmSync(root, { recursive: true, force: true });
 	}
 });
