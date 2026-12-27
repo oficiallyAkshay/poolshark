@@ -28,7 +28,7 @@ permissions:
 
 concurrency:
   group: acceptance-machines-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   acceptance-machines:
