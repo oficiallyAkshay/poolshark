@@ -142,6 +142,18 @@ test("parseResetAt reads ISO, epoch seconds and epoch milliseconds", () => {
 	assert.ok(Number.isNaN(parseResetAt("soon")));
 });
 
+test("mintLinearToken gives its request a timeout signal, so a stalled endpoint ends in an error", async () => {
+	const secrets = createEnvSecrets({ env: { LINEAR_TESTAPP_CLIENT_ID: "id", LINEAR_TESTAPP_CLIENT_SECRET: "sec" } });
+	let signal;
+	const f = async (u, init) => {
+		signal = init.signal;
+		throw new Error("stalled");
+	};
+	await assert.rejects(mintLinearToken("TESTAPP", { secrets, fetch: f, url: "https://tokens.example.test/token" }), /stalled/);
+	assert.ok(signal instanceof AbortSignal, "the request carries an abort signal");
+	assert.equal(signal.aborted, false);
+});
+
 test("mintLinearToken posts client credentials and reads the expiry; a refusal or missing secret throws", async () => {
 	const url = "https://tokens.example.test/token";
 	const secrets = createEnvSecrets({ env: { LINEAR_TESTAPP_CLIENT_ID: "id", LINEAR_TESTAPP_CLIENT_SECRET: "sec" } });
