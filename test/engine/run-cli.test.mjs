@@ -298,9 +298,9 @@ test("--help or -h anywhere before -- is help, exit 0", async () => {
 });
 
 test("every stderr line is scrubbed of walked key values and credential shapes", async () => {
-	const { redactLine } = await import("../../src/engine/keys.mjs");
+	const { redactSecrets } = await import("../../src/engine/redact.mjs");
 	const fake = (tail) => ["sk", "ant", tail].join("-");
-	assert.equal(redactLine(`auth Bearer abcdefghijkl and ${fake("api03-abcdefgh")} and x-api-key: zzzzzzzz token=qqq`), "auth Bearer [redacted] and [redacted] and x-api-key: [redacted] token=[redacted]");
+	assert.equal(redactSecrets(`auth Bearer abcdefghijkl and ${fake("api03-abcdefgh")} and x-api-key: zzzzzzzz token=qqq`), "auth Bearer [redacted] and [redacted] and x-api-key: [redacted] token=[redacted]");
 	const failing = setup({ exec: async () => ({ code: 1, stdout: "", stderr: `denied for value-a, key ${fake("xyz12345678")}` }) });
 	await failing.run(["run", "--kind", "judgment", "--", "scrub me"]);
 	assert.equal(failing.out.stderr.includes(fake("xyz")), false);
@@ -486,4 +486,12 @@ test("collect checks the answer as a run does: a billed batch refusal or empty a
 	assert.equal(remote.code, EXIT.FAILED);
 	assert.match(remote.out.stderr, /\[lanes\] job failed: the answer field is empty\n/);
 	assert.equal(remote.out.stdout, "");
+});
+
+test("keys and status refuse an unknown or repeated flag through the flag reader", async () => {
+	for (const argv of [["keys", "--bogus"], ["status", "--bogus"], ["keys", "--json=1"], ["status", "--pool-only=1"]]) {
+		const { out, run } = setup();
+		assert.equal(await run(argv), EXIT.USAGE, argv.join(" "));
+		assert.match(out.stderr, /unknown argument|takes no value/, argv.join(" "));
+	}
 });
