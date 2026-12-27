@@ -11,7 +11,8 @@ import { runApi, writeSyncAll } from "./api.mjs";
 import { parseDuration, parseRunArgs, MAX_BATCH_TIMEOUT_MS } from "./args.mjs";
 import { readFlags } from "./flags.mjs";
 import { exec as defaultExec } from "./exec.mjs";
-import { createKeyWalk, redactLine, scrubKeys } from "./keys.mjs";
+import { createKeyWalk, redactLine } from "./keys.mjs";
+import { redactSecrets } from "./redact.mjs";
 import { collectIntent, collectOldBatch, INTENT_ID_RE } from "../runners/batch.mjs";
 import { childEnv } from "../runners/pool.mjs";
 import { doctor, doctorLines } from "./doctor.mjs";
@@ -490,7 +491,7 @@ async function jobCommand(command, rest, ctx) {
 	return EXIT.FAILED;
 }
 
-const scrub = (t) => scrubKeys(String(t ?? ""), []).replace(/\s+/g, " ").slice(0, 500);
+const scrub = (t) => redactSecrets(String(t ?? "")).replace(/\s+/g, " ").slice(0, 500);
 
 /** The one line of a job no lane took: `lane=none reason=<code> <sentence> (<what each lane said>)`. */
 function noLaneLine(config, code, detail) {

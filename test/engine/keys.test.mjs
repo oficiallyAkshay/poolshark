@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { createKeyWalk, plainValue, scrubKeys, spreadKeys, withTimeout } from "../../src/engine/keys.mjs";
+import { createKeyWalk, plainValue, spreadKeys, withTimeout } from "../../src/engine/keys.mjs";
 import { KEY_A, KEY_B, fakeVault, lockOpts, testConfig } from "./fixtures/helpers.mjs";
 
 const walk = (config, vault, env = {}, now = () => 1_000_000) => createKeyWalk({ config, vault, env, now, lockOpts });
@@ -181,8 +181,7 @@ test("the key read does not block the event loop", async () => {
 	assert.ok(ticks >= 5, `the loop ran ${ticks} times during the read`);
 });
 
-test("scrubKeys and withTimeout", async () => {
-	assert.equal(scrubKeys("x long-key-value y", ["long-key-value", "short", null]), "x [redacted] y");
+test("withTimeout", async () => {
 	assert.equal(await withTimeout(Promise.resolve(4), 50), 4);
 	await assert.rejects(withTimeout(new Promise(() => {}), 5, "thing"), /thing did not answer/);
 });

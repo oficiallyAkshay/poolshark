@@ -19,7 +19,8 @@
  */
 import fs from "node:fs";
 import { appendEvent } from "./events.mjs";
-import { spreadKeys, scrubKeys } from "./keys.mjs";
+import { spreadKeys } from "./keys.mjs";
+import { redactSecrets } from "./redact.mjs";
 import { createPublisher } from "./running.mjs";
 import { classifyReply, keyHeaders, SendError, send, vaultRetryValue } from "./messages.mjs";
 import { API_ORIGIN, API_PATHS, ENVELOPE_VERSION, ENVELOPE_VERSIONS, EXIT, isObject } from "./settings.mjs";
@@ -124,11 +125,11 @@ export async function runApi({ config, keyWalk, input, fetch, write, marker, sig
 					});
 				} catch (e) {
 					if (e instanceof SendError && !e.sent) {
-						await event({ outcome: "refused", key: k.id, detail: scrubKeys(e.message, values) });
-						return refused(scrubKeys(e.message, values));
+						await event({ outcome: "refused", key: k.id, detail: redactSecrets(e.message, { values }) });
+						return refused(redactSecrets(e.message, { values }));
 					}
-					await event({ outcome: "unknown", key: k.id, detail: scrubKeys(e?.message ?? "error", values) });
-					marker(`[${name}] outcome unknown: ${scrubKeys(e?.message ?? "error", values)}; it may be billed\n`);
+					await event({ outcome: "unknown", key: k.id, detail: redactSecrets(e?.message ?? "error", { values }) });
+					marker(`[${name}] outcome unknown: ${redactSecrets(e?.message ?? "error", { values })}; it may be billed\n`);
 					return EXIT.FAILED;
 				}
 				const ok = res.status >= 200 && res.status < 300;
@@ -174,7 +175,7 @@ async function passThrough({ res, text, write, event, k, marker, name, values })
 		else if (res.body) for await (const chunk of res.body) await write(chunk);
 	} catch (e) {
 		await event({ outcome: "unknown", key: k.id, status: res.status, detail: "the reply broke after its headers" });
-		marker(`[${name}] outcome unknown: ${scrubKeys(e?.message ?? "the reply broke", values)}; it may be billed\n`);
+		marker(`[${name}] outcome unknown: ${redactSecrets(e?.message ?? "the reply broke", { values })}; it may be billed\n`);
 		return EXIT.FAILED;
 	}
 	await event({ outcome: res.status < 300 ? "ok" : "error", key: k.id, status: res.status });

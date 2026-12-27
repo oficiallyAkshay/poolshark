@@ -255,12 +255,6 @@ export function buildRecord({ job, model, final, attempts, startedMs, nowMs, exi
 }
 
 /**
- * Run one job. `d` holds every edge: config, keyWalk, fetch, exec, env, now, sleep, marker, readPoolList, signal,
- * events, lanes (overrides for tests), agentState.
- * @returns {Promise<{ exitCode, record, result, reason, reasonCode, intentId }>}
- * `reasonCode` (one of NO_LANE_REASONS) is set on exit 3, and on a job the service refused for a repository it does not hold.
- */
-/**
  * The model a job runs: its own `--model`, else the config's default for a mechanical job and for a board session's job (`--caller run:<id>`).
  * A job that names no model would take the model of the pool account it lands on, so a mechanical job and a run-caller's job get the default.
  * A Codex job never gets that default (it is a Claude model id): with no `--model` it runs the model Codex itself picks.
@@ -272,6 +266,12 @@ export const jobModel = (job, config) => {
 	return job.model ?? (provider !== "codex" && (job.kind === "mechanical" || isRunCaller(job.caller)) ? config.defaultModel : undefined) ?? undefined;
 };
 
+/**
+ * Run one job. `d` holds every edge: config, keyWalk, fetch, exec, env, now, sleep, marker, readPoolList, signal,
+ * events, lanes (overrides for tests), agentState.
+ * @returns {Promise<{ exitCode, record, result, reason, reasonCode, intentId }>}
+ * `reasonCode` (one of NO_LANE_REASONS) is set on exit 3, and on a job the service refused for a repository it does not hold.
+ */
 export async function runJob(job, d) {
 	const { config } = d;
 	const now = d.now ?? Date.now;

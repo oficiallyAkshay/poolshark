@@ -11,7 +11,7 @@
  * Verdicts: ok { text, usage, stopReason, costUsd, key } | unavailable { detail } (not billed) |
  * error { detail } (OpenAI refused the request itself, not billed) | unknown { detail } (may be billed).
  */
-import { scrubKeys } from "../engine/keys.mjs";
+import { redactSecrets } from "../engine/redact.mjs";
 import { SendError, send } from "../engine/messages.mjs";
 import { isTextJob } from "../engine/planner.mjs";
 import { creditDeadlineMs } from "./credit.mjs";
@@ -91,7 +91,7 @@ export async function runOpenAI({ config, keys, job, fetch, marker, signal, slee
 				onRefused: () => marker(`[${config.name}] refused, not billed: no connection\n`),
 			});
 		} catch (e) {
-			const detail = scrubKeys(e?.message ?? "error", values);
+			const detail = redactSecrets(e?.message ?? "error", { values });
 			if (e instanceof SendError && !e.sent) return { outcome: "unavailable", detail: `openai: ${detail}` };
 			return { outcome: "unknown", detail: `openai: ${detail} after the send; it may be billed`, key: k.id };
 		}
@@ -101,7 +101,7 @@ export async function runOpenAI({ config, keys, job, fetch, marker, signal, slee
 				data = await res.json();
 			} catch (e) {
 				// The answer was cut off while it came in: OpenAI may have done the work, so no key gets the job again.
-				return { outcome: "unknown", detail: `openai: the answer was cut off (${scrubKeys(e?.name ?? "error", values)}); it may be billed`, key: k.id };
+				return { outcome: "unknown", detail: `openai: the answer was cut off (${redactSecrets(e?.name ?? "error", { values })}); it may be billed`, key: k.id };
 			}
 			return openaiVerdict(data, k.id, price);
 		}
@@ -113,7 +113,7 @@ export async function runOpenAI({ config, keys, job, fetch, marker, signal, slee
 			said.push(`${k.id} ${kind === "rejected" ? "was refused" : kind === "spent" ? "has no quota left" : "is rate limited"} (${res.status})`);
 			continue;
 		}
-		const detail = scrubKeys(`api ${res.status} ${text}`.replace(/\s+/g, " ").slice(0, 300), values);
+		const detail = redactSecrets(`api ${res.status} ${text}`.replace(/\s+/g, " ").slice(0, 300), { values });
 		return { outcome: kind === "down" ? "unavailable" : "error", detail: `openai: ${detail}`, key: k.id };
 	}
 	return { outcome: "unavailable", detail: `openai: ${said.length ? said.join(", ") : "no key has a value"}` };

@@ -9,7 +9,7 @@
  * Verdicts: ok { text, usage, stopReason, key } | unavailable { detail } (not billed: next lane) |
  * error { detail } (the API refused the request itself, not billed) | unknown { detail } (may be billed).
  */
-import { scrubKeys } from "../engine/keys.mjs";
+import { redactSecrets } from "../engine/redact.mjs";
 import { noteRefusal } from "../engine/marks.mjs";
 import { classifyReply, keyHeaders, messageText, readStream, SendError, send, vaultRetryValue } from "../engine/messages.mjs";
 import { API_ORIGIN } from "../engine/settings.mjs";
@@ -73,7 +73,7 @@ export async function runCredit({ config, keys, keyWalk, job, fetch, marker, eve
 					onRefused: () => marker(`[${config.name}] refused, not billed: no connection\n`),
 				});
 			} catch (e) {
-				const detail = scrubKeys(e?.message ?? "error", values);
+				const detail = redactSecrets(e?.message ?? "error", { values });
 				if (e instanceof SendError && !e.sent) {
 					await event({ lane: "credit", outcome: "refused", key: k.id, detail });
 					return { outcome: "unavailable", detail: `credit: ${detail}` };
@@ -86,7 +86,7 @@ export async function runCredit({ config, keys, keyWalk, job, fetch, marker, eve
 				try {
 					message = await readStream(res.body, { idleMs: config.creditIdleMs });
 				} catch (e) {
-					const detail = scrubKeys(`${e?.name ?? "error"}: ${e?.message ?? ""}`, values);
+					const detail = redactSecrets(`${e?.name ?? "error"}: ${e?.message ?? ""}`, { values });
 					await event({ lane: "credit", outcome: "unknown", key: k.id, status: res.status, detail });
 					return { outcome: "unknown", detail: `credit: ${detail}; it may be billed`, key: k.id };
 				}
@@ -104,13 +104,13 @@ export async function runCredit({ config, keys, keyWalk, job, fetch, marker, eve
 				continue;
 			}
 			if (c.kind === "spent" || c.kind === "rejected") {
-				noteRefusal(config.stateDir, k.id, scrubKeys(text.replace(/\s+/g, " ").slice(0, 300), values));
+				noteRefusal(config.stateDir, k.id, redactSecrets(text.replace(/\s+/g, " ").slice(0, 300), { values }));
 				await event({ lane: "credit", outcome: c.kind, key: k.id, status: res.status });
 				why = c.kind === "spent" ? "every key is spent" : "a key was refused";
 				break;
 			}
 			marker(`[${config.name}] refused, not billed: the API answered ${res.status}\n`);
-			const detail = scrubKeys(`api ${res.status} ${text}`.replace(/\s+/g, " ").slice(0, 300), values);
+			const detail = redactSecrets(`api ${res.status} ${text}`.replace(/\s+/g, " ").slice(0, 300), { values });
 			await event({ lane: "credit", outcome: c.kind === "transient" ? "transient" : c.kind === "missing" ? "refused" : "error", key: k.id, status: res.status });
 			return { outcome: c.kind === "error" ? "error" : "unavailable", detail: `credit: ${detail}` };
 		}
