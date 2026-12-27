@@ -31,7 +31,7 @@ import { SHELL_TOOLS } from "../engine/settings.mjs";
 import { REFUSED } from "./pool.mjs";
 
 export const AGENT_TIMEOUT_MS = 15 * 60 * 1000;
-export const HOOK_TIMEOUT_MS = 5000;
+const HOOK_TIMEOUT_MS = 5000;
 const CREDIT_LOW_RE = /credit balance (?:is )?too low/i;
 const USAGE_LIMIT_RE = /reached your specified API usage limits/i;
 const REJECTED_RE = /invalid x-api-key|authentication_error|invalid api key|permission_error|unauthorized/i;

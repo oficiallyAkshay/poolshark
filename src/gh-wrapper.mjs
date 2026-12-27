@@ -20,7 +20,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 
-export const REAL_NAME = "gh-real";
+const REAL_NAME = "gh-real";
 const MARK = "# poolshark gh wrapper";
 const LINE_MARK = "# added by poolshark gh install; poolshark gh remove deletes it";
 
@@ -565,7 +565,7 @@ export function install({ bin, dir, PATH, profile = null, poolshark, cache, grou
 }
 
 /** Does `file` sit in a version folder of the updates (`<home>/versions/<version>/...`), which the next update deletes? */
-export const isVersionPath = (file) => /[\\/]versions[\\/]\d[^\\/]*[\\/]/.test(String(file ?? ""));
+const isVersionPath = (file) => /[\\/]versions[\\/]\d[^\\/]*[\\/]/.test(String(file ?? ""));
 
 /** The settings a wrapper this version wrote was made with: { poolshark, cache, group, merge? }, or null for any other text. */
 export function wrapperSettings(text) {

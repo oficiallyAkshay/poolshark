@@ -18,14 +18,14 @@ import { writeState } from "../engine/state-file.mjs";
 const H = 3_600_000;
 const ID_RE = /^[a-f0-9]{10}$/;
 /** A closed request is deleted this long after it closed. */
-export const KEEP_CLOSED_MS = 30 * 24 * H;
+const KEEP_CLOSED_MS = 30 * 24 * H;
 const WAITING = new Set(["open", "approved"]);
 
-export const requestsDir = (stateDir) => path.join(stateDir, "claims", "requests");
+const requestsDir = (stateDir) => path.join(stateDir, "claims", "requests");
 const fileOf = (stateDir, id) => path.join(requestsDir(stateDir), `${id}.json`);
 
 /** The id of the request for one rule on one account's reset: the same on every machine that reads the same account. */
-export function requestId({ rule, account, grant, resetsLeft, windowEndsAt }) {
+function requestId({ rule, account, grant, resetsLeft, windowEndsAt }) {
 	return hash([rule, account, grant, resetsLeft, Math.round(Date.parse(windowEndsAt) / H)].join("|")).slice(0, 10);
 }
 

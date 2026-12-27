@@ -25,8 +25,8 @@ import { EXIT, helpText, loadConfig, NO_LANE_REASONS } from "./settings.mjs";
 import { selfTest, selfTestLine } from "./selftest.mjs";
 import { collectStatus, renderStatus } from "./status.mjs";
 
-export const STDIN_OPTIONAL_WAIT_MS = 300;
-export const POOL_LIST_TIMEOUT_MS = 30_000;
+const STDIN_OPTIONAL_WAIT_MS = 300;
+const POOL_LIST_TIMEOUT_MS = 30_000;
 
 /**
  * Read stdin. `optional`: a prompt was given, so an open pipe nobody writes to must not hang the job; stop when
@@ -472,7 +472,7 @@ async function jobCommand(command, rest, ctx) {
 const scrub = (t) => scrubKeys(String(t ?? ""), []).replace(/\s+/g, " ").slice(0, 500);
 
 /** The one line of a job no lane took: `lane=none reason=<code> <sentence> (<what each lane said>)`. */
-export function noLaneLine(config, code, detail) {
+function noLaneLine(config, code, detail) {
 	const said = detail ? ` (${scrub(detail)})` : "";
 	return `[${config.name}] lane=none reason=${code} ${NO_LANE_REASONS[code]}${said}\n`;
 }

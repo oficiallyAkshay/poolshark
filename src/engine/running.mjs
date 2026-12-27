@@ -21,18 +21,18 @@ import { withLock } from "./lock.mjs";
 import { JOB_ID_RE } from "./remote.mjs";
 import { writeState } from "./state-file.mjs";
 
-export const RUNNING_FILE = "credit-running.json";
+const RUNNING_FILE = "credit-running.json";
 /** What a step's own deadline gets on top, so a slow end is not counted as a crash. */
-export const RUNNING_GRACE_MS = 2 * 60_000;
+const RUNNING_GRACE_MS = 2 * 60_000;
 /** A step's deadline is at most this long after its start (the longest batch wait is 12 hours). */
-export const RUNNING_MAX_MS = 13 * 60 * 60_000;
-export const RUNNING_LANES = Object.freeze([...EVENT_LANES, "api"]);
-export const POST_TIMEOUT_MS = 5000;
+const RUNNING_MAX_MS = 13 * 60 * 60_000;
+const RUNNING_LANES = Object.freeze([...EVENT_LANES, "api"]);
+const POST_TIMEOUT_MS = 5000;
 const KEY_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
 const HOSTS = ["production", "dev"];
 
 export const runningFile = (stateDir) => path.join(stateDir, RUNNING_FILE);
-export const newRunId = () => randomBytes(6).toString("hex");
+const newRunId = () => randomBytes(6).toString("hex");
 
 /** True when a process with this pid exists on this host (EPERM counts: it exists, owned by another user). */
 export function pidAlive(pid, kill = process.kill.bind(process)) {
@@ -54,7 +54,7 @@ export function isRunning(job, { host, now, alive = pidAlive }) {
 }
 
 /** Why a job entry is not one this file may hold, or null. host is checked too. */
-export function entryFault(job) {
+function entryFault(job) {
 	if (!job || typeof job !== "object" || Array.isArray(job)) return "the job is not an object";
 	if (!JOB_ID_RE.test(job.id ?? "")) return "id must be 12 hex characters";
 	if (job.key !== null && !KEY_RE.test(job.key ?? "")) return "key must be null or a key name";

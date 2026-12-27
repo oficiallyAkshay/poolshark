@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-export const KINDS = ["rest", "graphql", "pr-read", "update-branch", "merge", "write", "other"];
+const KINDS = ["rest", "graphql", "pr-read", "update-branch", "merge", "write", "other"];
 const WHY = ["-", "ratelimit", "refused", "nolend"];
 const LINE = /^(\d{9,11}) ([a-z-]+) (login|own|merge|app:[a-z0-9._-]+) ([a-z-]+)$/;
 

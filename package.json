@@ -33,5 +33,10 @@
   },
   "publishConfig": {
     "provenance": true
+  },
+  "devDependencies": {
+    "jscpd": "5.4.4",
+    "knip": "6.58.0",
+    "publint": "0.3.25"
   }
 }

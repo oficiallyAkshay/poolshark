@@ -22,14 +22,14 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { writeState } from "../engine/state-file.mjs";
 
-export const UPDATE_MODES = ["auto", "off"];
+const UPDATE_MODES = ["auto", "off"];
 /** An update keeps this many of the newest version folders, besides the ones in service, before them or pinned. */
-export const KEEP_NEWEST = 3;
+const KEEP_NEWEST = 3;
 const PACKAGE = "poolshark";
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
 
 /** -1, 0 or 1. Versions with a tag after the number (1.0.0-rc.1) are never taken, so they are not compared. */
-export function compareVersions(a, b) {
+function compareVersions(a, b) {
 	const x = SEMVER.exec(a).slice(1).map(Number);
 	const y = SEMVER.exec(b).slice(1).map(Number);
 	for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;

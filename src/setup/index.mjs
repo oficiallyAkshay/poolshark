@@ -19,7 +19,7 @@ import { pathToFileURL } from "node:url";
 
 export const SETTINGS_FILE = "config.json";
 export const HOOK_EVENTS = Object.freeze(["request", "warning", "failedJob"]);
-export const HOOK_LIMIT_MS = 5000;
+const HOOK_LIMIT_MS = 5000;
 
 const isFn = (v) => typeof v === "function";
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -36,7 +36,7 @@ export const POINTS = Object.freeze({
 	},
 });
 
-export class PluginFault extends Error {
+class PluginFault extends Error {
 	constructor(point, file, why) {
 		super(`plug-in ${point} (${file}): ${why}`);
 		this.name = "PluginFault";

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["src/cli.mjs", "scripts/*.mjs", "test/**/*.{test,acceptance}.mjs"],
+  "project": ["src/**/*.mjs", "scripts/**/*.mjs", "test/**/*.mjs"],
+  "ignoreDependencies": [
+    // Run from the repo-checks workflow, never imported by code.
+    "jscpd",
+    "publint"
+  ],
+  "ignoreBinaries": [
+    // test/gh-wrapper.test.mjs runs the system `script` program to get a terminal; it is not a package binary.
+    "script"
+  ]
+}

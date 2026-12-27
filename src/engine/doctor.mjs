@@ -18,7 +18,7 @@ import { NO_LANE_REASONS } from "./settings.mjs";
 const REQUEST_TIMEOUT_MS = 10_000;
 
 /** The job service this machine sends jobs to: `{ url, tokenField }`, or null. */
-export function doctorTarget(config) {
+function doctorTarget(config) {
 	return config.remote ? { url: config.remote.url, tokenField: config.remote.tokenField } : null;
 }
 

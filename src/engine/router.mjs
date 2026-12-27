@@ -44,7 +44,7 @@ export const DEFAULT_MODE = "default";
 /** True for a board session's caller (`run:<id>`). */
 export const isRunCaller = (caller) => typeof caller === "string" && caller.startsWith("run:");
 
-export const SETTLED_KEEP_MS = 24 * 60 * 60 * 1000;
+const SETTLED_KEEP_MS = 24 * 60 * 60 * 1000;
 
 // The probe answers that mean a credit key cannot serve a job now (`error` stays: the key may be fine).
 const SPENT_ANSWERS = ["credit-too-low", "usage-limit", "rejected"];
