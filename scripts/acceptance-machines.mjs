@@ -28,6 +28,7 @@ const work = fs.mkdtempSync(path.join(os.homedir(), ".ps-machines-"));
 const FAULT = process.env.MACHINES_FAULT ?? "";
 const SERVICE_TOKEN = `made-up-service-${tag}`;
 const CLAUDE_TOKEN = `made-up-claude-${tag}`;
+const LOGIN_IN_IMAGE = "/home/node/.claude/.credentials.json";
 const ids = { run: "00000000a001", waited: "00000000a002", cancelled: "00000000a003", failover: "00000000a004", other: "00000000a005" };
 const STAND_IN_IN_IMAGE = "/opt/claude-stand-in.mjs";
 const CLAUDE_IN_IMAGE = "/usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe";
@@ -70,6 +71,9 @@ function prepareWork(claudeVersion) {
 	fs.writeFileSync(path.join(work, "claude-stand-in.mjs"), fs.readFileSync(path.join(repo, "scripts", "machines", "claude"), "utf8").replace("__CLAUDE_VERSION__", claudeVersion));
 	fs.writeFileSync(path.join(work, "claude"), `#!/bin/sh\nexec node ${STAND_IN_IN_IMAGE} "$@"\n`);
 	fs.chmodSync(path.join(work, "claude"), 0o755);
+	// The receiver runs on a login of its own, a made-up login file. A login handed to the account switcher (CELL_CLAUDE_TOKENS)
+	// needs a usage reading from the real service before it has room, which a made-up login never gets.
+	fs.writeFileSync(path.join(work, "login.json"), JSON.stringify({ claudeAiOauth: { accessToken: CLAUDE_TOKEN } }));
 	execFileSync("chmod", ["-R", "a+rX", work]);
 }
 
@@ -108,8 +112,8 @@ async function main() {
 	must(docker(["run", "-d", "--name", NAMES.client, "--network", NET, "-v", `${work}:/work:ro`, "node:22-bookworm-slim", "sleep", "infinity"]), "start the client");
 	must(docker(["exec", "-u", "root", NAMES.client, "chown", "-R", "node", "/usr/local/lib/node_modules", "/usr/local/bin"]), "prepare the client");
 	// The second machine: the receiver, started with its settings and the stand-in program in place of Claude.
-	const env = { CELL_TOKEN: SERVICE_TOKEN, CELL_CLAUDE_TOKENS: CLAUDE_TOKEN, GH_TOKEN: `made-up-github-${tag}`, CELL_CALL_SLOTS: "2", CELL_SPILLPROOF_LIST_COMMAND: "printf 'made-up-private-word\\n'" };
-	must(docker(["run", "-d", "--name", NAMES.receiver, "--network", NET, "-v", `${path.join(work, "claude")}:${CLAUDE_IN_IMAGE}:ro`, "-v", `${path.join(work, "claude-stand-in.mjs")}:${STAND_IN_IN_IMAGE}:ro`, ...Object.entries(env).flatMap(([k, v]) => ["-e", `${k}=${v}`]), image]), "start the receiver");
+	const env = { CELL_TOKEN: SERVICE_TOKEN, GH_TOKEN: `made-up-github-${tag}`, CELL_CALL_SLOTS: "2", CELL_SPILLPROOF_LIST_COMMAND: "printf 'made-up-private-word\\n'" };
+	must(docker(["run", "-d", "--name", NAMES.receiver, "--network", NET, "-v", `${path.join(work, "claude")}:${CLAUDE_IN_IMAGE}:ro`, "-v", `${path.join(work, "claude-stand-in.mjs")}:${STAND_IN_IN_IMAGE}:ro`, "-v", `${path.join(work, "login.json")}:${LOGIN_IN_IMAGE}:ro`, ...Object.entries(env).flatMap(([k, v]) => ["-e", `${k}=${v}`]), image]), "start the receiver");
 	address = addressOf();
 
 	// Install the packed file as a user does, and point `remote` at the receiver.
