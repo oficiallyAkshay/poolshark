@@ -133,6 +133,26 @@ test("an engine command goes to the engine: help prints the poolshark help and e
 	assert.equal(proc.out, `${HELP}\n`);
 });
 
+test("help <command> and <command> --help print only that command's lines; help alone and an unknown name print the whole block", async () => {
+	const dir = setup();
+	const out = async (args) => {
+		const proc = fakeProc(args, {});
+		assert.equal(await run(proc, { env: { POOLSHARK_STATE_DIR: dir } }), 0);
+		return proc.out;
+	};
+	const update = await out(["update", "--help"]);
+	assert.match(update, /^usage: poolshark update /);
+	assert.doesNotMatch(update, /poolshark run|poolshark status|exit codes/);
+	const runHelp = await out(["help", "run"]);
+	assert.match(runHelp, /^usage: poolshark \[--config <file>\] run --kind/);
+	assert.doesNotMatch(runHelp, /poolshark update|poolshark tick/);
+	const resets = await out(["help", "resets"]);
+	assert.match(resets, /resets requests/);
+	assert.doesNotMatch(resets, /poolshark update|poolshark run/);
+	assert.equal(await out(["help"]), `${HELP}\n`);
+	assert.equal(await out(["help", "nosuch"]), `${HELP}\n`);
+});
+
 test("--version and -v print the package version and exit 0, before any config is read", async () => {
 	const { version } = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 	for (const flag of ["--version", "-v"]) {
@@ -625,7 +645,7 @@ test("the engine's own commands still run with the reset lane wired: status prin
 	assert.ok(JSON.parse(proc.out));
 });
 
-test("--help, -h and help on tick, credit, resets, lend and report print the help, exit 0 and run nothing", async () => {
+test("--help, -h and help on tick, credit, resets, lend and report print that command's own usage, exit 0 and run nothing", async () => {
 	for (const command of ["tick", "credit", "resets", "lend", "report"]) {
 		for (const flag of ["--help", "-h"]) {
 			const dir = setup({ sources: { a: accountsSource } });
@@ -633,7 +653,8 @@ test("--help, -h and help on tick, credit, resets, lend and report print the hel
 			const proc = fakeProc([command, flag], env);
 			const fetch = async () => assert.fail(`${command} ${flag} called the network`);
 			assert.equal(await run(proc, { env, fetch, exec, now: () => NOW }), 0, `${command} ${flag}: ${proc.err}`);
-			assert.equal(proc.out, `${HELP}\n`, `${command} ${flag}`);
+			assert.ok(proc.out.startsWith(`usage: poolshark ${command} `) || proc.out.includes(` ${command} `), `${command} ${flag}`);
+			assert.ok(proc.out.length < HELP.length / 2, `${command} ${flag} prints only its own lines`);
 			assert.deepEqual(fs.readdirSync(dir), ["config.json"], `${command} ${flag} wrote nothing`);
 		}
 	}
