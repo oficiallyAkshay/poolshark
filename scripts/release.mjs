@@ -103,7 +103,7 @@ export function smoke(tarball, version) {
   const dir = mkdtempSync(join(tmpdir(), 'release-smoke-'));
   writeFileSync(join(dir, 'package.json'), '{"name":"smoke","version":"0.0.0","private":true}\n');
   execFileSync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', tarball], { cwd: dir, stdio: 'pipe' });
-  const out = execFileSync(join(dir, 'node_modules', '.bin', 'poolshark'), ['--version'], { cwd: dir, encoding: 'utf8' }).trim();
+  const out = execFileSync(join(dir, 'node_modules', '.bin', 'poolshark'), ['--version'], { cwd: dir, encoding: 'utf8', env: { ...process.env, POOLSHARK_NO_FORWARD: '1' } }).trim();
   if (!out.includes(version)) throw new Error(`the installed command printed "${out}", not ${version}`);
   return out;
 }
