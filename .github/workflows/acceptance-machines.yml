@@ -1,0 +1,46 @@
+# The acceptance run of several machines. Two clean machines on one network: a client that installs the packed Pool Shark
+# file as a user does, and a job receiver that is the published cell image of the released engine, started as its public
+# guide (docs/guides/cell.md in the engine's repository) says. A job goes through the `remote` setting and runs on the second
+# machine; a detached job is read with wait and collect; one is cancelled; the second machine is stopped during a job. Each
+# job must end once and never start twice. Made-up accounts and a stand-in for Claude: no real key, no publish.
+# Every merge to main and nightly; a change to the run itself also runs it on its pull request.
+name: acceptance-machines
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/acceptance-machines.yml
+      - scripts/acceptance-machines.mjs
+      - scripts/machines/**
+  schedule:
+    - cron: "27 5 * * *"
+  workflow_dispatch:
+    inputs:
+      fault:
+        description: "Take a step out of the run to see it fail: resend (the dedupe step) or no-restart (the failover step). Empty: the real run."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: acceptance-machines-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  acceptance-machines:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm run acceptance:machines 2>&1 | tee acceptance-machines.log
+        shell: bash
+        env:
+          MACHINES_FAULT: ${{ inputs.fault }}
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
