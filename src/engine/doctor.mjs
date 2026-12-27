@@ -96,7 +96,16 @@ export async function doctor(d, { repo } = {}) {
 	return { ok: checks.every((c) => c.ok), checks };
 }
 
-/** One line per check: `ok   <name>: <detail>` (`warn` in place of `ok` for a row that only tells), or `FAIL <name>: reason=<code> <sentence> (<detail>)`. */
+/** The one next step for each failing code, said for the check that failed. */
+const NEXT_STEP = {
+	unreachable: "start the job service, or check the url in your config, then run doctor again",
+	"no-token": "add the job service token to your key store, then run doctor again",
+	"repo-not-listed": "add the repository to the job service, or pick a repository it holds",
+	draining: "wait a minute for the job service to finish restarting, then run doctor again",
+	"accounts-full": "wait until an account has room, or add a login or key to the pool",
+};
+
+/** One line per check: `ok   <name>: <detail>` (`warn` in place of `ok` for a row that only tells), or `FAIL <name>: <detail>. Next: <one step>`. */
 export function doctorLines(result) {
-	return result.checks.map((c) => (c.ok ? `${c.warn ? "warn" : "ok  "} ${c.name}: ${c.detail}` : `FAIL ${c.name}: reason=${c.code} ${NO_LANE_REASONS[c.code]} (${c.detail})`)).join("\n");
+	return result.checks.map((c) => (c.ok ? `${c.warn ? "warn" : "ok  "} ${c.name}: ${c.detail}` : `FAIL ${c.name}: ${c.detail}. Next: ${NEXT_STEP[c.code] ?? "run doctor again"}`)).join("\n");
 }
