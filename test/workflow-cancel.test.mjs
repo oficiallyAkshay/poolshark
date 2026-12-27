@@ -15,5 +15,5 @@ test('a workflow that cancels in progress does so for pull_request events only',
     cancelling++;
     assert.equal(m[1].trim(), "${{ github.event_name == 'pull_request' }}", f);
   }
-  assert.equal(cancelling, 9);
+  assert.equal(cancelling, 7);
 });

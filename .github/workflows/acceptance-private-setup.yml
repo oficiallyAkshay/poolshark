@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: acceptance-private-setup-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 jobs:
   acceptance:

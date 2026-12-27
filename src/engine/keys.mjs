@@ -199,7 +199,3 @@ export function spreadKeys(keys, turn = 0, expiry = {}) {
 		});
 }
 
-/** One line with every walked key value and every credential shape replaced by [redacted]. */
-export function redactLine(text, values = []) {
-	return redactSecrets(text, { values });
-}
