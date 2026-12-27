@@ -253,6 +253,7 @@ async function adopt(c, job, intent, keys, timeoutMs) {
 		await writeIntent(c.config, { ...intent, state: "failed", reason: failedMatch ? "the resubmitted request ended without an answer" : "no batch was found after one resubmit" });
 		return { outcome: "error", intentId: intent.id, detail: "the batch was resubmitted once already and is still not found" };
 	}
+	if (job.collectOnly) return { outcome: "pending", intentId: intent.id, detail: "no batch was found and collect has no request to resubmit; the intent is kept" };
 	const r = await submitWith(c, job, { ...intent, resubmits: (intent.resubmits ?? 0) + 1 }, key, timeoutMs);
 	return r.verdict ?? { outcome: "unavailable", detail: `batch: ${r.next}` };
 }
@@ -313,7 +314,7 @@ export async function collectIntent({ config, id, keys, fetch, marker, event, no
 				await writeIntent(config, { ...intent, state: "failed", reason: `key ${intent.key} is gone from the vault; the batch was never read` });
 				return { outcome: "error", intentId: id, detail: `key ${intent.key} is gone from the vault` };
 			}
-			const verdict = intent.batchId ? (key ? await finish(c, intent, key.value, timeoutMs) : { outcome: "pending", intentId: id, detail: `key ${intent.key} is not listed now` }) : await adopt(c, { model: intent.model }, intent, keys, timeoutMs).catch((e) => ({ outcome: "pending", intentId: id, detail: e.message }));
+			const verdict = intent.batchId ? (key ? await finish(c, intent, key.value, timeoutMs) : { outcome: "pending", intentId: id, detail: `key ${intent.key} is not listed now` }) : await adopt(c, { model: intent.model, collectOnly: true }, intent, keys, timeoutMs).catch((e) => ({ outcome: "pending", intentId: id, detail: e.message }));
 			if (verdict.outcome === "pending" && old) {
 				await writeIntent(config, { ...(await readIntent(config, id)), state: "failed", reason: "past batch expiry with no result" });
 				return { outcome: "error", intentId: id, detail: "past batch expiry with no result" };
