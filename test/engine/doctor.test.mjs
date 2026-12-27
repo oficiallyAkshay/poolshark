@@ -119,3 +119,13 @@ test("doctor: a service that answers its health check as not ready names what is
 	assert.match(r.lines[0], /^FAIL service: .*answers but is not ready: git does not start\. Next: /);
 	assert.doesNotMatch(r.lines[0], /does not answer/);
 });
+
+test("doctor: no logins and an unreadable account list each get their own next step, not 'wait'", async (t) => {
+	const none = await doctor([], { remote: false, poolList: null });
+	assert.equal(none.code, EXIT.NO_LANE);
+	assert.match(none.lines[3], /^FAIL accounts: .*Next: add the account switcher path \(cswapPath\) to the config file/);
+	assert.doesNotMatch(none.lines[3], /wait until/);
+	const { url } = await liveService(t, null);
+	const bad = await doctor([], { url });
+	assert.match(bad.lines[3], /^FAIL accounts: the job service could not read its account list\. Next: run the account list command by hand/);
+});
