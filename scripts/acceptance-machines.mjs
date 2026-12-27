@@ -40,8 +40,10 @@ const must = (r, what) => {
 };
 const say = (m) => process.stdout.write(`[${new Date().toISOString()}] ${m}\n`);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// The limit is time on the clock, not a count of tries: a slow try uses up the time it takes.
 const waitFor = async (what, check, seconds = 60) => {
-	for (let i = 0; i < seconds; i++) {
+	const end = Date.now() + seconds * 1000;
+	while (Date.now() < end) {
 		if (await check()) return;
 		await sleep(1000);
 	}
@@ -92,8 +94,14 @@ async function cellImage() {
 
 const addressOf = () => must(docker(["inspect", "-f", `{{(index .NetworkSettings.Networks "${NET}").IPAddress}}`, NAMES.receiver]), "inspect").trim();
 let lastHealth = "";
+// A receiver that stopped never answers: the wait ends at once and says so, with its log, in place of asking a dead address.
+const receiverRunning = () => (docker(["inspect", "-f", "{{.State.Running}}", NAMES.receiver]).stdout ?? "").trim() === "true";
 const receiverUp = () => {
-	const r = onClient(`node -e "fetch('http://${address}:8000/health').then(async r=>{const t=await r.text();console.log(t);process.exit(JSON.parse(t).ok?0:1)},()=>process.exit(1))"`);
+	if (!receiverRunning()) {
+		const log = docker(["logs", "--tail", "60", NAMES.receiver]);
+		throw new Error(`the receiver stopped before it answered /health\n--- receiver log\n${log.stdout ?? ""}${log.stderr ?? ""}`);
+	}
+	const r = onClient(`node -e "fetch('http://${address}:8000/health',{signal:AbortSignal.timeout(5000)}).then(async r=>{const t=await r.text();console.log(t);process.exit(JSON.parse(t).ok?0:1)},()=>process.exit(1))"`);
 	lastHealth = r.out.slice(0, 400);
 	return r.code === 0;
 };
