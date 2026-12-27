@@ -2,10 +2,10 @@
 // at 1440, 700 and 390 px.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { tmpDir } from "./support/tmp.mjs";
 
 const CHROME = process.env.CHROME || ['/usr/local/bin/chromium', '/usr/bin/chromium', '/usr/bin/chromium-browser']
   .find((p) => spawnSync(p, ['--version']).status === 0);
@@ -24,7 +24,7 @@ function heights(dir, width) {
 }
 
 test('every visible landing page link is at least 24 px high at 1440, 700 and 390 px', { skip: !CHROME && 'no browser' }, () => {
-  const dir = mkdtempSync(join(tmpdir(), 'landing-'));
+  const dir = tmpDir("landing");
   try {
     cpSync(new URL('../site/', import.meta.url), dir, { recursive: true });
     const html = readFileSync(join(dir, 'index.html'), 'utf8').replace('</body>', probe + '</body>');

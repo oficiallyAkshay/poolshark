@@ -8,6 +8,7 @@ import { appJwt, appRows, canWrite, githubBudget, hasAdmin, mintGithubAppToken, 
 import { lend, report } from "../../src/sources/lend.mjs";
 import { createLinearGroups } from "../../src/sources/linear-groups.mjs";
 import { createEnvSecrets } from "../../src/secret-adapters/env.mjs";
+import { tmpDir } from "../support/tmp.mjs";
 
 const { privateKey, publicKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
 const PEM = privateKey.export({ type: "pkcs1", format: "pem" });
@@ -68,7 +69,7 @@ test("githubBudget reads the x-ratelimit headers of a reply, or gives null", () 
 });
 
 test("a GitHub app group lends from the app with the most budget left, and skips an app that cannot mint", async () => {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gh-lend-"));
+	const dir = tmpDir("gh-lend");
 	try {
 		const groups = createLinearGroups({ file: "", fallback: { groups: { "github-read": ["POOL1", "POOL2", "POOL3"] }, default: "github-read" }, now: () => T });
 		const stateFile = path.join(dir, "leases.json");

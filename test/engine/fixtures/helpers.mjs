@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { tmpDir } from "../../support/tmp.mjs";
 import { loadConfig } from "../../../src/engine/settings.mjs";
 
 export const KEY_A = "TEST_CREDIT_KEY_A";
@@ -9,7 +10,7 @@ export const KEY_B = "TEST_CREDIT_KEY_B";
 export const BROWSER = "TEST_BROWSER_KEY";
 
 // Every temp folder of this test process, and of its children, goes in one folder, removed when the process ends, pass or fail.
-const root =fs.mkdtempSync(path.join(os.tmpdir(), "lanes-test-"));
+const root = tmpDir("lanes-test");
 process.env.TMPDIR = root;
 process.on("exit", () => {
 	try {
@@ -19,9 +20,7 @@ process.on("exit", () => {
 	}
 });
 
-export function tmpDir(tag = "lanes") {
-	return fs.mkdtempSync(path.join(os.tmpdir(), `${tag}-`));
-}
+export { tmpDir };
 
 export function rawConfig(dir, overrides = {}) {
 	return {

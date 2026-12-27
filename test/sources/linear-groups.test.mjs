@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createLinearGroups, parseGroups, orderByBudget, GROUPS_RECHECK_MS } from "../../src/sources/linear-groups.mjs";
+import { tmpDir } from "../support/tmp.mjs";
 
 const POOL = {
 	groups: { "linear-pages": ["PAGEAPP1", "PAGEAPP2", "SHARED"], "linear-workers": ["WORKAPP1", "SHARED"] },
@@ -14,7 +15,7 @@ const POOL = {
 };
 
 function rig(fn) {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "groups-"));
+	const dir = tmpDir("groups");
 	const file = path.join(dir, "pool.json");
 	const clock = { t: 1_000_000 };
 	let mtime = 1_700_000_000;

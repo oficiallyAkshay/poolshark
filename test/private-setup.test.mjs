@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { run } from "../src/cli.mjs";
 import { HOOK_EVENTS, POINTS, hookRunner, loadPlugin, ownerOnly } from "../src/setup/index.mjs";
+import { tmpDir } from "./support/tmp.mjs";
 
 // A made-up private setup (test/fixtures/private-setup) that uses every plug-in point. It is copied to a folder of its
 // own and named with --setup or POOLSHARK_SETUP: no file of the package is changed to use it.
@@ -16,7 +17,7 @@ const HOUR = 3_600_000;
 
 /** A copy of the made-up setup with its settings file; `files` replaces or adds module files. Returns the folder and its call record. */
 async function madeUpSetup({ settings = {}, files = {}, plugins = PLUGINS } = {}) {
-	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "poolshark-setup-")));
+	const dir = fs.realpathSync(tmpDir("poolshark-setup"));
 	fs.chmodSync(dir, 0o700);
 	for (const f of fs.readdirSync(FIXTURE)) fs.writeFileSync(path.join(dir, f), fs.readFileSync(path.join(FIXTURE, f)), { mode: 0o600 });
 	for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, f), text, { mode: 0o600 });
@@ -166,7 +167,7 @@ test("a plug-in is never run from a folder or a file that others can write to, o
 	fs.chmodSync(dir, 0o700);
 	assert.equal(fs.existsSync(path.join(dir, "ran.txt")), false, "the refused file never ran");
 
-	const outside = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "poolshark-out-")), "far.mjs");
+	const outside = path.join(tmpDir("poolshark-out"), "far.mjs");
 	fs.writeFileSync(outside, "export const callerGuard = () => null;\n");
 	fs.symlinkSync(outside, path.join(dir, "link.mjs"));
 	await assert.rejects(loadPlugin(dir, "callerGuard", "link.mjs"), /the file is outside the setup folder/);

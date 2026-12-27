@@ -8,8 +8,9 @@ import os from "node:os";
 import path from "node:path";
 import { cleanupVersions, cliOf, entryFile, forwardTarget, frozenReason, plan, readState, runUpdate, updatesFault } from "../../src/update/index.mjs";
 import { loadSetup } from "../../src/cli.mjs";
+import { tmpDir } from "../support/tmp.mjs";
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "ps-update-"));
+const tmp = () => tmpDir("ps-update");
 
 /** A made-up npm and node: `versions` npm lists, and per version what each check answers. Records each call. */
 function fakeExec({ versions, bad = {}, ps = "" }) {

@@ -9,6 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { cancelRepoJob, prePushHook, prepareRepoJob, pushRepoJob } from "../../src/engine/repo-job.mjs";
+import { tmpDir } from "../support/tmp.mjs";
 
 const CLI = fileURLToPath(new URL("../../src/cli.mjs", import.meta.url));
 const BRANCH = "of/T-1";
@@ -46,7 +47,7 @@ if (mode === "hang") {
 const pool = (pct) => JSON.stringify({ activeAccountNumber: 1, accounts: [{ number: 1, usageStatus: "ok", usageAgeSeconds: 0, usage: { fiveHour: { pct }, sevenDay: { pct } } }] });
 
 function world({ pct = 1 } = {}) {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "repo-job-"));
+	const root = tmpDir("repo-job");
 	const origin = path.join(root, "app.git");
 	const clone = path.join(root, "clone");
 	git(root, "init", "-q", "--bare", "-b", "main", origin);
@@ -192,7 +193,7 @@ test("cancel while the clone runs: the job line comes before the clone, and the 
 });
 
 test("the push guard lets a job push only its own branch, never a delete", () => {
-	const hook = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "repo-job-hook-")), "pre-push");
+	const hook = path.join(tmpDir("repo-job-hook"), "pre-push");
 	fs.writeFileSync(hook, prePushHook("feature/x"), { mode: 0o700 });
 	const push = (line) => {
 		try {
@@ -238,7 +239,7 @@ test("a setting planted in the job's clone does not run: the push comes from the
 });
 
 test("cancelRepoJob refuses a record whose folder is outside the state folder and deletes nothing", async () => {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "cancel-"));
+	const root = tmpDir("cancel");
 	const stateDir = path.join(root, "state");
 	const outside = path.join(root, "elsewhere");
 	fs.mkdirSync(path.join(stateDir, "jobs"), { recursive: true });

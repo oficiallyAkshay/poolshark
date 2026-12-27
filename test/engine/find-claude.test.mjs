@@ -6,10 +6,11 @@ import test from "node:test";
 import { loadSetup } from "../../src/cli.mjs";
 import { findClaude } from "../../src/engine/find-claude.mjs";
 import { agentState } from "../../src/runners/agent.mjs";
+import { tmpDir } from "../support/tmp.mjs";
 
 /** An npm global prefix as `npm install -g` leaves it: bin/claude links into lib/node_modules, the SDK beside it. */
 function npmPrefix({ sdk = true } = {}) {
-	const prefix = fs.mkdtempSync(path.join(os.tmpdir(), "find-claude-"));
+	const prefix = tmpDir("find-claude");
 	const mods = path.join(prefix, "lib", "node_modules", "@anthropic-ai");
 	fs.mkdirSync(path.join(mods, "claude-code"), { recursive: true });
 	fs.writeFileSync(path.join(mods, "claude-code", "cli.js"), "#!/usr/bin/env node\n", { mode: 0o755 });
@@ -34,7 +35,7 @@ test("findClaude finds claude on PATH and the agent SDK beside it, as a shell wo
 
 test("a one-machine config gets the installed claude, and a named path still wins", () => {
 	const prefix = npmPrefix();
-	const state = fs.mkdtempSync(path.join(os.tmpdir(), "find-claude-state-"));
+	const state = tmpDir("find-claude-state");
 	fs.writeFileSync(path.join(state, "config.json"), JSON.stringify({ ownLogin: true, secrets: { adapter: "env" } }));
 	const env = { POOLSHARK_STATE_DIR: state, PATH: path.join(prefix, "bin") };
 	const { raw } = loadSetup(env);

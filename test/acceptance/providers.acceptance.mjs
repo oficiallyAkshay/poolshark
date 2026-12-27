@@ -12,9 +12,10 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { tmpDir } from "../support/tmp.mjs";
 
 const CLI = fileURLToPath(new URL("../../src/cli.mjs", import.meta.url));
-const root = fs.mkdtempSync(path.join(os.tmpdir(), "providers-acceptance-"));
+const root = tmpDir("providers-acceptance");
 const children = [];
 after(() => {
 	for (const c of children) c.kill("SIGKILL");
