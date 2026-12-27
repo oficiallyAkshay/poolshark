@@ -50,47 +50,47 @@ test("doctor: all four checks pass, exit 0, and it only reads", async (t) => {
 	assert.deepEqual(JSON.parse(json.stdout).checks.map((c) => [c.name, c.ok]), [["service", true], ["token", true], ["repos", true], ["accounts", true]]);
 });
 
-test("doctor: a service that does not answer fails the service check with reason=unreachable", async () => {
+test("doctor: a service that does not answer fails the service check with one next step", async () => {
 	const r = await doctor([], { url: `http://127.0.0.1:${await closedPort()}` });
 	assert.equal(r.code, EXIT.NO_LANE);
 	assert.equal(r.lines.length, 4);
-	assert.match(r.lines[0], /^FAIL service: reason=unreachable /);
+	assert.match(r.lines[0], /^FAIL service: .*Next: start the job service/);
 	assert.match(r.lines[1], /^ok   token: /);
-	assert.match(r.lines[2], /^FAIL repos: reason=unreachable /);
+	assert.match(r.lines[2], /^FAIL repos: .*Next: start the job service/);
 });
 
-test("doctor: an empty token store fails the token check with reason=no-token", async (t) => {
+test("doctor: an empty token store fails the token check with one next step", async (t) => {
 	const { url } = await liveService(t);
 	const r = await doctor([], { url, vaultValues: {} });
 	assert.equal(r.code, EXIT.NO_LANE);
 	assert.equal(r.lines.length, 4);
 	assert.match(r.lines[0], /^ok   service: /);
-	assert.match(r.lines[1], /^FAIL token: reason=no-token /);
+	assert.match(r.lines[1], /^FAIL token: .*Next: add the job service token/);
 });
 
-test("doctor: a repository the service does not hold fails the repos check with reason=repo-not-listed", async (t) => {
+test("doctor: a repository the service does not hold fails the repos check with one next step", async (t) => {
 	const { url } = await liveService(t);
 	const r = await doctor(["--repo", "other"], { url });
 	assert.equal(r.code, EXIT.NO_LANE);
 	assert.equal(r.lines.length, 4);
-	assert.match(r.lines[2], /^FAIL repos: reason=repo-not-listed .*repository other is not one of app/);
+	assert.match(r.lines[2], /^FAIL repos: repository other is not one of app.*Next: add the repository/);
 	assert.match(r.lines[3], /^ok   accounts: /);
 });
 
-test("doctor: no account with room fails the accounts check with reason=accounts-full", async (t) => {
+test("doctor: no account with room fails the accounts check with one next step", async (t) => {
 	const { url } = await liveService(t, full);
 	const r = await doctor([], { url });
 	assert.equal(r.code, EXIT.NO_LANE);
 	assert.equal(r.lines.length, 4);
-	assert.match(r.lines[3], /^FAIL accounts: reason=accounts-full .*none of 1 accounts on the job service has room/);
+	assert.match(r.lines[3], /^FAIL accounts: none of 1 accounts on the job service has room\. Next: wait until an account has room/);
 });
 
-test("doctor: a draining service fails the service check with reason=draining", async (t) => {
+test("doctor: a draining service fails the service check with one next step", async (t) => {
 	const svc = await liveService(t);
 	svc.drain();
 	const r = await doctor([], { url: svc.url });
 	assert.equal(r.code, EXIT.NO_LANE);
-	assert.match(r.lines[0], /^FAIL service: reason=draining /);
+	assert.match(r.lines[0], /^FAIL service: .*Next: wait a minute/);
 });
 
 test("doctor: with no job service, the service checks are not needed and the accounts are this machine's", async () => {
@@ -99,7 +99,7 @@ test("doctor: with no job service, the service checks are not needed and the acc
 	assert.match(ok.lines[3], /^ok   accounts: 1 of 2 accounts on this machine have room/);
 	const none = await doctor([], { remote: false, poolList: full });
 	assert.equal(none.code, EXIT.NO_LANE);
-	assert.match(none.lines[3], /reason=accounts-full/);
+	assert.match(none.lines[3], /Next: wait until an account has room/);
 });
 
 test("doctor: a stray argument is a usage error", async () => {
@@ -116,6 +116,6 @@ test("doctor: a service that answers its health check as not ready names what is
 	t.after(() => new Promise((resolve) => server.close(resolve)));
 	const r = await doctor([], { url: `http://127.0.0.1:${server.address().port}` });
 	assert.equal(r.code, EXIT.NO_LANE);
-	assert.match(r.lines[0], /^FAIL service: reason=unreachable .*answers but is not ready: git does not start/);
+	assert.match(r.lines[0], /^FAIL service: .*answers but is not ready: git does not start\. Next: /);
 	assert.doesNotMatch(r.lines[0], /does not answer/);
 });
