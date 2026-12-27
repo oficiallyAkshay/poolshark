@@ -154,6 +154,15 @@ test("pool children have every key name stripped", () => {
 
 const DEFAULT_LIST = "mcp__panel,mcp__ccd_session_mgmt,mcp__ccd_pr";
 
+test("pool children never hold the vault token names", () => {
+	const config = testConfig(tmpDir("vault"));
+	const env = childEnv(config, { PATH: "/bin", OP_SERVICE_ACCOUNT_TOKEN: "s", OP_CONNECT_TOKEN: "c", GH_TOKEN: "g", GITHUB_TOKEN: "h" });
+	assert.equal(env.OP_SERVICE_ACCOUNT_TOKEN, undefined);
+	assert.equal(env.OP_CONNECT_TOKEN, undefined);
+	assert.equal(env.GH_TOKEN, "g");
+	assert.equal(env.GITHUB_TOKEN, "h");
+});
+
 test("the default blocked tool list is pinned (the session manager and the pull-request server) and names no private tool; no plugin is off by default", () => {
 	assert.deepEqual([...DEFAULT_DISALLOWED_TOOLS], ["mcp__ccd_session_mgmt", "mcp__ccd_pr"]);
 	const plain = testConfig();
