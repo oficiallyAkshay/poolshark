@@ -258,3 +258,98 @@ test("cancelRepoJob refuses a record whose folder is outside the state folder an
 		fs.rmSync(root, { recursive: true, force: true });
 	}
 });
+
+function refusedWorld(dirOf) {
+	const root = tmpDir("cancel2");
+	const stateDir = path.join(root, "state");
+	const jobs = path.join(stateDir, "jobs");
+	const dir = dirOf(stateDir, jobs);
+	fs.mkdirSync(path.join(dir, "inner"), { recursive: true });
+	fs.writeFileSync(path.join(dir, "keep.txt"), "x");
+	// A process that ignores SIGTERM, so the cancel reaches its SIGKILL path.
+	const child = spawn(process.execPath, ["-e", "process.on('SIGTERM',()=>{});setTimeout(()=>{},30000)"], { stdio: "ignore" });
+	const rec = path.join(jobs, "abcabcabcabc.json");
+	fs.mkdirSync(jobs, { recursive: true });
+	fs.writeFileSync(rec, JSON.stringify({ id: "abcabcabcabc", pid: child.pid, dir, hooks: path.join(jobs, "abcabcabcabc.hooks") }));
+	return { root, stateDir, dir, rec, child };
+}
+
+for (const [name, dirOf] of [
+	["the state folder itself", (state) => state],
+	["another folder inside the state folder", (state) => path.join(state, "other")],
+	["a folder inside a job clone folder", (state, jobs) => path.join(jobs, "clone-x", "deep")],
+]) {
+	test(`cancelRepoJob refuses a record whose folder is ${name} and deletes nothing`, async () => {
+		const w = refusedWorld(dirOf);
+		try {
+			const r = await cancelRepoJob({ stateDir: w.stateDir }, "abcabcabcabc", { waitMs: 0 });
+			assert.equal(r.state, "refused");
+			assert.ok(fs.existsSync(path.join(w.dir, "keep.txt")), "the folder is kept");
+			assert.ok(fs.existsSync(w.rec), "the record is kept");
+			assert.ok(alive(w.child.pid), "the process was not touched");
+		} finally {
+			w.child.kill("SIGKILL");
+			fs.rmSync(w.root, { recursive: true, force: true });
+		}
+	});
+}
+
+test("cancel <id> of a refused record exits non-zero and says it was refused, in text and with --json", async () => {
+	const w = world();
+	const outside = path.join(w.root, "elsewhere");
+	fs.mkdirSync(outside);
+	const jobs = path.join(w.state, "jobs");
+	fs.mkdirSync(jobs, { recursive: true });
+	const child = spawn(process.execPath, ["-e", "setTimeout(()=>{},30000)"], { stdio: "ignore" });
+	try {
+		fs.writeFileSync(path.join(jobs, "abcabcabcabc.json"), JSON.stringify({ id: "abcabcabcabc", pid: child.pid, dir: outside }));
+		const text = await start(w, ["cancel", "abcabcabcabc"]).done;
+		assert.notEqual(text.code, 0);
+		assert.match(text.err, /refused/);
+		assert.doesNotMatch(text.out, /already done/);
+		const j = await start(w, ["cancel", "abcabcabcabc", "--json"]).done;
+		assert.notEqual(j.code, 0);
+		assert.equal(JSON.parse(j.out).state, "refused");
+		assert.ok(alive(child.pid));
+	} finally {
+		child.kill("SIGKILL");
+	}
+});
+
+test("two pushes from one caller folder each push their own job's head and leave no refs/poolshark ref", async () => {
+	const w = world();
+	const config = { name: "poolshark", stateDir: w.state };
+	const exec = async (cmd, args, { env, timeoutMs }) => {
+		const r = spawnSync(cmd, args, { env, encoding: "utf8", timeout: timeoutMs });
+		return { code: r.status, stdout: r.stdout, stderr: r.stderr };
+	};
+	const d = { config, exec, env: { ...bare, ...ident } };
+	git(w.clone, "push", "-q", "origin", "HEAD:refs/heads/of/T-2");
+	const a = await prepareRepoJob({ repo: "app", branch: BRANCH }, d, { cwd: w.clone });
+	const b = await prepareRepoJob({ repo: "app", branch: "of/T-2" }, d, { cwd: w.clone });
+	try {
+		for (const [work, file] of [[a, "from-a.txt"], [b, "from-b.txt"]]) {
+			fs.writeFileSync(path.join(work.dir, file), `${file}\n`);
+			git(work.dir, "add", file);
+			git(work.dir, "commit", "-q", "-m", file);
+		}
+		// Both fetches happen before either push, as two jobs ending together would: the shared FETCH_HEAD names the last one.
+		const origExec = d.exec;
+		let fetches = 0;
+		d.exec = async (cmd, args, o) => {
+			const r = await origExec(cmd, args, o);
+			if (args.includes("fetch") && ++fetches === 1) await origExec("git", ["-C", b.owner, "fetch", "--quiet", "--no-tags", b.dir, "HEAD"], o);
+			return r;
+		};
+		assert.equal(await pushRepoJob({ repo: "app", branch: BRANCH }, a, d), null);
+		assert.equal(await pushRepoJob({ repo: "app", branch: "of/T-2" }, b, d), null);
+		assert.equal(git(w.origin, "show", `${BRANCH}:from-a.txt`), "from-a.txt");
+		assert.equal(git(w.origin, "show", "of/T-2:from-b.txt"), "from-b.txt");
+		assert.equal(git(w.origin, "rev-parse", BRANCH), git(a.dir, "rev-parse", "HEAD"));
+		assert.equal(git(w.origin, "rev-parse", "of/T-2"), git(b.dir, "rev-parse", "HEAD"));
+		assert.equal(git(w.clone, "for-each-ref", "refs/poolshark"), "", "no job ref is left");
+	} finally {
+		a.cleanup();
+		b.cleanup();
+	}
+});

@@ -34,7 +34,8 @@ export function prePushHook(branch) {
 	].join("\n");
 }
 
-const jobFile = (config, id) => path.join(config.stateDir, "jobs", `${id}.json`);
+const jobsDir = (config) => path.join(config.stateDir, "jobs");
+const jobFile = (config, id) => path.join(jobsDir(config), `${id}.json`);
 
 /** The repository name of a remote address: its last part without `.git`. */
 const repoName = (url) =>
@@ -59,10 +60,10 @@ export async function prepareRepoJob(job, d, { cwd, pid = process.pid, announce 
 	if (origin.code !== 0 || !url) return { usage: `this folder is not a clone of ${job.repo} with an origin remote; run from a clone of it` };
 	if (repoName(url) !== job.repo) return { usage: `this folder is a clone of ${repoName(url)}, not ${job.repo}` };
 	const id = job.jobId ?? newJobId();
-	const jobsDir = path.join(config.stateDir, "jobs");
-	stateFolder(jobsDir);
-	const dir = fs.mkdtempSync(path.join(jobsDir, `clone-${id}-`));
-	const hooks = path.join(config.stateDir, "jobs", `${id}.hooks`);
+	const jobs = jobsDir(config);
+	stateFolder(jobs);
+	const dir = fs.mkdtempSync(path.join(jobs, `clone-${id}-`));
+	const hooks = path.join(jobs, `${id}.hooks`);
 	const cleanup = () => {
 		for (const p of [dir, hooks, jobFile(config, id)]) fs.rmSync(p, { recursive: true, force: true });
 	};
@@ -93,11 +94,17 @@ export async function prepareRepoJob(job, d, { cwd, pid = process.pid, announce 
 export async function pushRepoJob(job, work, d) {
 	if (work.readOnly) return null;
 	const git = (args) => d.exec("git", ["-C", work.owner, ...args], { env: { ...work.env, GIT_TERMINAL_PROMPT: "0" }, timeoutMs: GIT_TIMEOUT_MS });
-	const fetched = await git(["fetch", "--quiet", "--no-tags", work.dir, "HEAD"]);
+	// Each job fetches into its own ref: FETCH_HEAD is shared by every job started from this folder.
+	const ref = `refs/poolshark/${work.id}`;
+	const fetched = await git(["fetch", "--quiet", "--no-tags", work.dir, `+HEAD:${ref}`]);
 	if (fetched.code !== 0) return `branch ${job.branch} could not be pushed: the job's commits could not be fetched`;
-	const head = String((await git(["rev-parse", "FETCH_HEAD"])).stdout ?? "").trim();
-	if (!head || head === work.start) return null;
-	const pushed = await git(["push", "--quiet", "origin", `${head}:refs/heads/${job.branch}`]);
+	const head = String((await git(["rev-parse", ref])).stdout ?? "").trim();
+	if (!head || head === work.start) {
+		await git(["update-ref", "-d", ref]);
+		return null;
+	}
+	const pushed = await git(["push", "--quiet", "origin", `${ref}:refs/heads/${job.branch}`]);
+	await git(["update-ref", "-d", ref]);
 	if (pushed.code === 0) return null;
 	const said = String(pushed.stderr ?? "").split("\n").find((l) => l.trim()) ?? `exit ${pushed.code}`;
 	return `branch ${job.branch} could not be pushed: ${said.trim().slice(0, 200)}`;
@@ -125,7 +132,8 @@ export async function cancelRepoJob(config, id, { waitMs = CANCEL_WAIT_MS, sleep
 		return null;
 	}
 	// A hand-made or old record must never point the recursive delete outside the state folder.
-	const inside = (p) => p === undefined || (typeof p === "string" && path.isAbsolute(p) && !path.relative(config.stateDir, p).startsWith(".."));
+	// Only a job's own clone or hook folder qualifies: a direct child of the jobs folder, never the state folder or a deeper one.
+	const inside = (p) => p === undefined || (typeof p === "string" && path.isAbsolute(p) && path.dirname(path.normalize(p)) === jobsDir(config));
 	if (!inside(rec?.dir) || !inside(rec?.hooks)) return { state: "refused" };
 	const pid = Number(rec?.pid);
 	if (!(pid > 1) || !pidAlive(pid)) {
