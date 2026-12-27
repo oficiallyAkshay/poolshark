@@ -41,6 +41,15 @@ export function jobGrant(config, job) {
 	return job.allowedTools ?? (kindTools?.length ? kindTools.join(",") : undefined);
 }
 
+/** The probe rule a helper reads before its work: one probe command; a refusal stops the run and names the missing tool. */
+export const PROBE_RULE = "Before the real work, run one probe command: `true`. If it is refused, stop at once, do no other work, and answer with one line that names the tool you lack (Bash) and says the brief was sent without an allowance for it (--allowed-tools).";
+
+/** The text a pool job sends: the system text, the probe rule for a job that may run tools, then the prompt. */
+export function jobInput(job) {
+	const parts = [job.system, job.textOnly ? undefined : PROBE_RULE, job.prompt].filter(Boolean);
+	return parts.join("\n\n");
+}
+
 /** A child environment with every key name removed. `extra` is added last. */
 export function childEnv(config, base, extra = {}) {
 	const env = { ...base };
@@ -251,7 +260,7 @@ export async function runPool({ config, job, step, exec, env, signal, now }) {
 		argv = ["run", "--require-session", "--share-history", String(step.account), "--", ...args];
 		if (path.isAbsolute(claude)) childEnvironment.PATH = [path.dirname(claude), ...String(childEnvironment.PATH ?? "").split(":").filter((d) => d && d !== path.dirname(claude))].join(":");
 	}
-	const input = job.system ? `${job.system}\n\n${job.prompt}` : job.prompt;
+	const input = jobInput(job);
 	const r = await exec(cmd, argv, { env: childEnvironment, cwd, input, timeoutMs: job.timeoutMs ?? RUN_TIMEOUT_MS, signal });
 	return { ...classifyRun(r, job.model, now), account: step.account };
 }
