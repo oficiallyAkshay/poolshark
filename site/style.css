@@ -307,7 +307,8 @@ h2{font-size:clamp(32px,4.2vw,58px);max-width:16em}
 /* family footer */
 .foot{border-top:1px solid var(--line);padding:24px 0 32px}
 .foot .fine{margin:0}
-.foot .fine a{display:inline-block;padding:12px 0;margin:-12px 0}
+.fine a{display:inline-block;padding:4px 0;margin:-4px 0}
+.foot .fine a{padding:12px 0;margin:-12px 0}
 
 /* motion: only when script runs and motion is allowed */
 .js [data-reveal] .keychip{opacity:0}
