@@ -135,6 +135,8 @@ async function main() {
 	try { record = JSON.parse(run.out); } catch { /* the verdict reports it */ }
 	o.run = { code: run.code, lane: record.lane, text: record.result ?? run.out };
 	say(`run: exit ${run.code}, lane ${record.lane}`);
+	// A run that failed says why here, with the receiver's last lines: the verdict gives only the exit code.
+	if (run.code !== 0) say(`run output:\n${run.all}\n--- receiver log\n${(() => { const l = docker(["logs", "--tail", "40", NAMES.receiver]); return `${l.stdout ?? ""}${l.stderr ?? ""}`; })()}`);
 
 	// dedupe: the same id again is refused. The fault `resend` takes this step out: it sends the job again under a new id.
 	const again = FAULT === "resend"
@@ -145,7 +147,8 @@ async function main() {
 
 	// wait and collect: a detached job is read with each.
 	const sent = onClient(`poolshark run --detach --kind judgment --job-id ${ids.waited} -- "${JOBS.waited} take your time"`);
-	if (sent.code !== 0) throw new Error(`the detached job was not sent (exit ${sent.code}):\n${sent.all}`);
+	// A detached send returns with exit 4 and the job id once the service took the job (docs/contract.md, --detach).
+	if (sent.code !== 4) throw new Error(`the detached job was not sent (exit ${sent.code}, not 4):\n${sent.all}`);
 	const waited = onClient(`poolshark wait ${ids.waited}`);
 	o.waited = { code: waited.code, out: waited.all };
 	const collected = onClient(`poolshark collect ${ids.waited}`);
@@ -154,7 +157,7 @@ async function main() {
 
 	// cancel: a job that is running is stopped.
 	const slow = onClient(`poolshark run --detach --kind judgment --job-id ${ids.cancelled} -- "${JOBS.cancelled} take your time"`);
-	if (slow.code !== 0) throw new Error(`the job to cancel was not sent (exit ${slow.code}):\n${slow.all}`);
+	if (slow.code !== 4) throw new Error(`the job to cancel was not sent (exit ${slow.code}, not 4):\n${slow.all}`);
 	await waitFor(`${JOBS.cancelled} to start on the receiver`, () => startCounts()[JOBS.cancelled] === 1, 60);
 	const cancelled = onClient(`poolshark cancel ${ids.cancelled}`);
 	const afterCancel = onClient(`poolshark collect ${ids.cancelled}`);
