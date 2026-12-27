@@ -41,8 +41,9 @@ import { findClaude } from "./engine/find-claude.mjs";
 import { tick as creditTick } from "./credit/index.mjs";
 import { readRefusals } from "./engine/marks.mjs";
 import { pruneIntents } from "./runners/batch.mjs";
+import { appendEvent } from "./engine/events.mjs";
 import { writeState } from "./engine/state-file.mjs";
-import { appendEvent as appendResetEvent, claimColumnDry, claimReset, listText, makeContext, readRows, requestsText, resetsRows, tick as resetsTick } from "./resets/index.mjs";
+import { claimColumnDry, claimReset, listText, makeContext, readRows, requestsText, resetsRows, tick as resetsTick } from "./resets/index.mjs";
 import { answerRequest, listRequests } from "./resets/requests.mjs";
 import { chainSecrets, createEnvSecrets, createKeychainSecrets, createOnePasswordSecrets } from "./secret-adapters/index.mjs";
 import { ONE_PASSWORD, onePasswordFault } from "./secret-adapters/onepassword.mjs";
@@ -377,7 +378,7 @@ export async function run(proc = process, deps = {}) {
 		if (told.has(detail)) return;
 		told.add(detail);
 		proc.stderr.write(`[poolshark] ${detail}\n`);
-		appendResetEvent(raw.eventsDir, { at: new Date(now()).toISOString(), type: "warning", kind: "secret-not-read", detail: detail.slice(0, 200) });
+		appendEvent(raw.eventsDir, { type: "warning", kind: "secret-not-read", detail }, now());
 	};
 	const secrets = makeSecrets(setup.adapter, env, { onePassword: setup.onePassword, fetch: fetchFn, exec: deps.opExec, now, onFault, first: ownSecrets });
 	const accountsOf = async () => loadAccounts(accountsSource, deps.exec, await plugin("accounts", true));
@@ -518,7 +519,7 @@ export async function run(proc = process, deps = {}) {
 			// A dry run deletes nothing: old batch intents go on the next real tick.
 			if (!dryRun) await pruneIntents(raw, now());
 			// A warning is also an event line (C-EVT-4); a dry run writes no event.
-			if (!dryRun) for (const w of result.warnings) appendResetEvent(raw.eventsDir, { at: result.at, type: "warning", kind: w.kind, detail: w.detail });
+			if (!dryRun) for (const w of result.warnings) appendEvent(raw.eventsDir, { type: "warning", kind: w.kind, detail: w.detail }, Date.parse(result.at));
 		if (!dryRun) for (const w of result.warnings) await hook("warning", { at: result.at, kind: w.kind, detail: w.detail });
 			writeState(path.join(stateDir, "last-tick.json"), `${JSON.stringify({ at: result.at })}\n`);
 			await out(json ? `${JSON.stringify(result)}\n` : `${[`tick at ${result.at}: ${result.claimed.length} reset claimed, ${result.readings.length} org readings`, ...result.warnings.map((w) => `warning: ${w.detail}`)].join("\n")}\n`);

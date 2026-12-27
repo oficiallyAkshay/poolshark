@@ -18,7 +18,8 @@ import os from "node:os";
 import path from "node:path";
 import { maskEmail } from "../engine/room.mjs";
 import { withLock } from "../engine/lock.mjs";
-import { appendState, writeState } from "../engine/state-file.mjs";
+import { appendEvent } from "../engine/events.mjs";
+import { writeState } from "../engine/state-file.mjs";
 import { claimRequestId, closeRequest, listRequests, proposeRequest, readRequest, saveRequest, whyNot } from "./requests.mjs";
 
 const H = 3_600_000;
@@ -94,15 +95,6 @@ export function pickRule1(rows) {
 	const cands = rows.filter((r) => r.rule1);
 	if (!cands.length) return null;
 	return cands.sort((a, b) => Date.parse(b.weekly.resetsAt) - Date.parse(a.weekly.resetsAt))[0];
-}
-
-/** Writes one event line to <eventsDir>/<UTC day>.jsonl. A failed write never loses the answer. */
-export function appendEvent(eventsDir, event) {
-	try {
-		appendState(path.join(eventsDir, `${event.at.slice(0, 10)}.jsonl`), `${JSON.stringify(event)}\n`);
-	} catch {
-		// the log is secondary
-	}
 }
 
 async function call(ctx, a, method, route, body) {
@@ -224,7 +216,7 @@ export async function claimReset(ctx, a, { grant = null, rule = null, request = 
 	} catch (e) {
 		result = e.name === "LockBusy" ? { outcome: "skipped", grant, reason: e.message } : { outcome: "error", grant, reason: e.message };
 	}
-	if (result.request_id) appendEvent(ctx.eventsDir, { at: new Date(ctx.now()).toISOString(), type: "claim", account: a.number, grant: result.grant, rule, outcome: result.outcome, request_id: result.request_id });
+	if (result.request_id) appendEvent(ctx.eventsDir, { type: "claim", account: a.number, grant: result.grant, rule, outcome: result.outcome, requestId: result.request_id }, ctx.now());
 	return result;
 }
 
@@ -251,7 +243,7 @@ const stateWords = (q) => (q.state === "open" ? `waits for an answer (poolshark 
 function requestFor(ctx, want, { write = true } = {}) {
 	const out = proposeRequest(ctx.stateDir, want, ctx.now(), { write });
 	const q = out.request;
-	if (out.created) appendEvent(ctx.eventsDir, { at: q.created_at, type: "reset-request", id: q.id, account: q.account, grant: q.grant, rule: q.rule, reason: q.reason, weekly_pct: q.weekly_pct, weekly_resets_at: q.weekly_resets_at, reset_ends_at: q.reset_ends_at, expires_at: q.expires_at });
+	if (out.created) appendEvent(ctx.eventsDir, { type: "reset-request", id: q.id, account: q.account, grant: q.grant, rule: q.rule, reason: q.reason, weeklyPct: q.weekly_pct, weeklyResetsAt: q.weekly_resets_at, resetEndsAt: q.reset_ends_at, expiresAt: q.expires_at }, Date.parse(q.created_at));
 	return out;
 }
 
