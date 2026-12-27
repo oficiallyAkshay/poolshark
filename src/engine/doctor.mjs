@@ -8,12 +8,11 @@
  *   repos     the job service lists its repositories (with --repo, that one is on the list)
  *   accounts  at least one pool account has room: the service's own (GET /room), else this machine's
  * The service is the config's `remote` (the dev role). Without one, jobs run here
- * only: the three service checks pass as not needed. A failed check names its cause with a code of NO_LANE_REASONS.
+ * only: the three service checks pass as not needed. A failed check names its cause with a code of NO_LANE_REASONS, or with `no-logins` or `accounts-unreadable`, which only doctor uses.
  */
 import { PROTOCOL_VERSION, serviceHealth } from "./remote.mjs";
 import { NO_LOGINS, noLogins } from "./planner.mjs";
 import { roomOf } from "./room.mjs";
-import { NO_LANE_REASONS } from "./settings.mjs";
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
@@ -45,7 +44,7 @@ const fail = (name, code, detail) => ({ name, ok: false, code, detail });
 /** The free pool accounts in an account list: a check row. */
 function accountsRow(list, where) {
 	const accounts = Array.isArray(list?.accounts) ? list.accounts : null;
-	if (!accounts) return fail("accounts", "accounts-full", `the account list ${where} could not be read`);
+	if (!accounts) return fail("accounts", "accounts-unreadable", `the account list ${where} could not be read`);
 	const free = accounts.filter((a) => roomOf(a).eligible).length;
 	if (free === 0) return fail("accounts", "accounts-full", `none of ${accounts.length} accounts ${where} has room`);
 	return pass("accounts", `${free} of ${accounts.length} accounts ${where} have room`);
@@ -62,7 +61,7 @@ export async function doctor(d, { repo } = {}) {
 		const none = "no job service is set up; jobs run on this machine";
 		checks.push(pass("service", none), pass("token", none), repo ? fail("repos", "repo-not-listed", `no job service holds repository ${repo}`) : pass("repos", none));
 		const list = await d.readPoolList().catch(() => null);
-		checks.push(!list && noLogins(d.config) ? fail("accounts", "accounts-full", NO_LOGINS) : accountsRow(list, "on this machine"));
+		checks.push(!list && noLogins(d.config) ? fail("accounts", "no-logins", NO_LOGINS) : accountsRow(list, "on this machine"));
 		return { ok: checks.every((c) => c.ok), checks };
 	}
 	const health = await serviceHealth(target.url, d.fetch, d.signal);
@@ -86,7 +85,7 @@ export async function doctor(d, { repo } = {}) {
 	const room = await get(`${target.url}/room`, token, d.fetch);
 	if (room.status === 200 && room.json && typeof room.json === "object") {
 		const { accounts, free } = room.json;
-		if (!Number.isInteger(accounts)) checks.push(fail("accounts", "accounts-full", "the job service could not read its account list"));
+		if (!Number.isInteger(accounts)) checks.push(fail("accounts", "accounts-unreadable", "the job service could not read its account list"));
 		else if (!(free > 0)) checks.push(fail("accounts", "accounts-full", `none of ${accounts} accounts on the job service has room`));
 		else checks.push(pass("accounts", `${free} of ${accounts} accounts on the job service have room`));
 	} else {
@@ -102,6 +101,8 @@ const NEXT_STEP = {
 	"no-token": "add the job service token to your key store, then run doctor again",
 	"repo-not-listed": "add the repository to the job service, or pick a repository it holds",
 	draining: "wait a minute for the job service to finish restarting, then run doctor again",
+	"no-logins": "add the account switcher path (cswapPath) to the config file; docs/job-runner.md shows the setting",
+	"accounts-unreadable": "run the account list command by hand to see its error, or check that the job service is up, then run doctor again",
 	"accounts-full": "wait until an account has room, or add a login or key to the pool",
 };
 
