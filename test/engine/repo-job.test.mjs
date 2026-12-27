@@ -2,13 +2,13 @@
 // --timeout <minutes> --permission-mode <mode> --caller <id>` with the prompt on stdin, and `poolshark cancel <id>`.
 // Each test runs the real command with a fake agent, a fake account list and a local bare repository.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { prePushHook } from "../../src/engine/repo-job.mjs";
+import { prePushHook, prepareRepoJob, pushRepoJob } from "../../src/engine/repo-job.mjs";
 
 const CLI = fileURLToPath(new URL("../../src/cli.mjs", import.meta.url));
 const BRANCH = "of/T-1";
@@ -206,4 +206,33 @@ test("the push guard lets a job push only its own branch, never a delete", () =>
 	assert.equal(push(`refs/heads/feature/x ${sha} refs/heads/feature/x ${sha}`), 0);
 	assert.equal(push(`refs/heads/feature/x ${sha} refs/heads/main ${sha}`), 1);
 	assert.equal(push(`(delete) ${"0".repeat(40)} refs/heads/feature/x ${sha}`), 1);
+});
+
+test("a setting planted in the job's clone does not run: the push comes from the caller's own folder", async () => {
+	const w = world();
+	const marker = path.join(w.root, "planted-ran");
+	const config = { name: "poolshark", stateDir: w.state };
+	const exec = async (cmd, args, { env, timeoutMs }) => {
+		const r = spawnSync(cmd, args, { env, encoding: "utf8", timeout: timeoutMs });
+		return { code: r.status, stdout: r.stdout, stderr: r.stderr };
+	};
+	const d = { config, exec, env: { ...bare, ...ident } };
+	const job = { repo: "app", branch: BRANCH };
+	const work = await prepareRepoJob(job, d, { cwd: w.clone });
+	assert.ok(work.dir, JSON.stringify(work));
+	try {
+		// The job's work: a commit, and a setting planted in its clone that would run a program on a push from there.
+		fs.writeFileSync(path.join(work.dir, "made-here.txt"), "made by the job\n");
+		git(work.dir, "add", "made-here.txt");
+		git(work.dir, "commit", "-q", "-m", "work of the job");
+		git(work.dir, "config", "protocol.ext.allow", "always");
+		const script = path.join(w.root, "plant.sh");
+		fs.writeFileSync(script, `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o755 });
+		git(work.dir, "config", "remote.origin.pushurl", `ext::${script}`);
+		assert.equal(await pushRepoJob(job, work, d), null);
+		assert.equal(fs.existsSync(marker), false, "the planted push address never ran");
+		assert.equal(git(w.origin, "show", `${BRANCH}:made-here.txt`), "made by the job", "the job's commit is on its branch");
+	} finally {
+		work.cleanup();
+	}
 });
