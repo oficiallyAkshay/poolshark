@@ -530,7 +530,7 @@ export async function run(proc = process, deps = {}) {
 			return (proc.exitCode = EXIT.OK);
 		}
 		if (rest[0] === "approve" || rest[0] === "reject") {
-			if (!positionals[1]) return fail(`resets ${rest[0]} needs a request id\n${usageLine(raw, command)}`, EXIT.USAGE);
+			if (!positionals[1]) return fail(`resets ${rest[0]} needs a request id. Run \`poolshark resets requests\` to find it.\n${usageLine(raw, command)}`, EXIT.USAGE);
 			const yes = rest[0] === "approve";
 			const a = answerRequest(stateDir, positionals[1], yes, now());
 			if (!a.ok) return fail(a.message, EXIT.FAILED);
@@ -538,7 +538,7 @@ export async function run(proc = process, deps = {}) {
 			await out(json ? `${JSON.stringify(a.request)}\n` : `${a.message}${next}\n`);
 			return (proc.exitCode = EXIT.OK);
 		}
-		if (!ctx) return fail("resets needs a claude-accounts source with beta, claudeVersion and accountsCommand in the config file", EXIT.USAGE);
+		if (!ctx) return fail("resets cannot read your logins: add a claude-accounts source with beta, claudeVersion and accountsCommand to the config file, then run the command again", EXIT.USAGE);
 		const accounts = await accountsOf();
 		if (rest[0] === "list") {
 			const rows = await readRows(ctx, accounts);
@@ -547,7 +547,7 @@ export async function run(proc = process, deps = {}) {
 		}
 		if (rest[0] === "claim" && positionals[1]) {
 			const a = accounts.find((x) => String(x.number) === positionals[1]);
-			if (!a) return fail(`no login numbered ${positionals[1]}`, EXIT.USAGE);
+			if (!a) return fail(`no login is numbered ${positionals[1]}. Run \`poolshark resets list\` to see the numbers.`, EXIT.USAGE);
 			const res = await claimReset(ctx, a, { grant: flags.grant ?? null });
 			await out(json ? `${JSON.stringify(res)}\n` : `${res.outcome}${res.grant ? ` (grant ${res.grant})` : ""}${res.reason ? `: ${res.reason}` : ""}\n`);
 			return (proc.exitCode = res.outcome === "reset" ? EXIT.OK : EXIT.FAILED);

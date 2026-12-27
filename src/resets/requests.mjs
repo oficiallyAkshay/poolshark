@@ -139,11 +139,11 @@ export function proposeRequest(stateDir, { rule, account, row, grant, reason }, 
  */
 export function answerRequest(stateDir, id, yes, nowMs) {
 	const request = listRequests(stateDir, nowMs).find((r) => r.id === id) ?? null;
-	if (!request) return { ok: false, request: null, message: `no request ${id}` };
+	if (!request) return { ok: false, request: null, message: `no reset request has the id ${id}. Run \`poolshark resets requests\` to see the ids.` };
 	const word = yes ? "approved" : "rejected";
 	if (request.state === word) return { ok: true, request, message: `request ${id} is already ${word}` };
 	if (!(yes ? ["open", "rejected"] : ["open", "approved"]).includes(request.state)) {
-		return { ok: false, request, message: `request ${id} is ${request.state}${request.why ? ` (${request.why})` : ""}; nothing is sent` };
+		return { ok: false, request, message: `request ${id} is ${request.state}${request.why ? ` (${request.why})` : ""}; nothing is sent. Run \`poolshark resets requests\` to see what is open.` };
 	}
 	const saved = saveRequest(stateDir, { ...request, state: word, answered_at: new Date(nowMs).toISOString() });
 	return { ok: true, request: saved, message: `request ${id} ${word}` };
