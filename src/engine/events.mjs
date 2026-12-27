@@ -70,19 +70,19 @@ const ident = (v) => (Number.isInteger(v) ? v : text(v, 80));
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
 /** The claim event of a reset request that was sent: `{ at, type: "claim", account, grant, rule, outcome, request_id }`. */
-export function makeClaimEvent({ account, grant, rule, outcome, requestId }, nowMs) {
+function makeClaimEvent({ account, grant, rule, outcome, requestId }, nowMs) {
 	if (typeof requestId !== "string" || !requestId) throw new TypeError("claim event needs a request id");
 	return { at: new Date(nowMs).toISOString(), type: "claim", account: ident(account), grant: text(grant, 80), rule: ident(rule), outcome: text(outcome, 80), request_id: requestId.slice(0, 120) };
 }
 
 /** A warning event: `{ at, type: "warning", kind, detail }`. The kind is a short word; the detail is cut to 200 characters. */
-export function makeWarningEvent({ kind, detail }, nowMs) {
+function makeWarningEvent({ kind, detail }, nowMs) {
 	if (typeof kind !== "string" || !/^[a-z0-9-]{1,60}$/.test(kind)) throw new TypeError("warning kind must be a short lowercase word");
 	return { at: new Date(nowMs).toISOString(), type: "warning", kind, detail: text(detail, 200) };
 }
 
 /** The event of a new reset request. `at` is the request's own creation time, so a replay lands in the day it was made. */
-export function makeRequestEvent({ id, account, grant, rule, reason, weeklyPct, weeklyResetsAt, resetEndsAt, expiresAt }, nowMs) {
+function makeRequestEvent({ id, account, grant, rule, reason, weeklyPct, weeklyResetsAt, resetEndsAt, expiresAt }, nowMs) {
 	if (typeof id !== "string" || !id) throw new TypeError("request event needs an id");
 	return { at: new Date(nowMs).toISOString(), type: "reset-request", id, account: ident(account), grant: text(grant, 80), rule: ident(rule), reason: text(reason, 200), weekly_pct: num(weeklyPct), weekly_resets_at: text(weeklyResetsAt, 40), reset_ends_at: text(resetEndsAt, 40), expires_at: text(expiresAt, 40) };
 }
