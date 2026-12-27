@@ -114,7 +114,9 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 	};
 	if (command === undefined) return usage("a command is needed");
 	if (command === "help" || wantsHelp(argv)) {
-		await io.stdout(`${helpText(config)}\n`);
+		// A named command shows its own lines; no command, or one no line names, shows the whole block.
+		const named = command === "help" ? rest.find((a) => !a.startsWith("-")) : command;
+		await io.stdout(`${(named && usageLine(config, named)) || helpText(config)}\n`);
 		return EXIT.OK;
 	}
 	if (command === "api") {
@@ -225,7 +227,7 @@ export function usageLine(config, command) {
 	if (at < 0) return null;
 	// The command's wrapped lines (indented deeper than a command line) belong to it.
 	let end = at + 1;
-	while (end < lines.length && /^ {10,}\S/.test(lines[end])) end++;
+	while (end < lines.length && (/^ {10,}\S/.test(lines[end]) || namesCommand(lines[end], config.name, command, true))) end++;
 	return [`usage: ${lines[at].replace(/^(usage:)?\s*/, "")}`, ...lines.slice(at + 1, end)].join("\n");
 }
 
