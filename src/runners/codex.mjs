@@ -12,7 +12,8 @@
  * next login gets the job) or error (the run ends: a job with tools may have done work that must not run twice).
  */
 import path from "node:path";
-import { plainValue, scrubKeys } from "../engine/keys.mjs";
+import { plainValue } from "../engine/keys.mjs";
+import { redactSecrets } from "../engine/redact.mjs";
 import { stateFolder } from "../engine/state-file.mjs";
 import { childEnv, RUN_TIMEOUT_MS } from "./pool.mjs";
 
@@ -110,6 +111,6 @@ export async function runCodex({ config, job, step, exec, env, signal, secrets }
 	const input = job.system ? `${job.system}\n\n${job.prompt}` : job.prompt;
 	const r = await exec(config.codexPath, codexArgs(job, cwd), { env: codexEnv(config, env ?? {}, login.home, key), cwd, input, timeoutMs: job.timeoutMs ?? RUN_TIMEOUT_MS, signal });
 	const verdict = classifyCodex(r);
-	if (key && verdict.detail) verdict.detail = scrubKeys(verdict.detail, [key]);
+	if (key && verdict.detail) verdict.detail = redactSecrets(verdict.detail, { values: [key] });
 	return { ...verdict, account, ...(key ? { key: account } : {}) };
 }
