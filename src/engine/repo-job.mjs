@@ -11,7 +11,6 @@
  * The clone, the hook and the record are removed when the job ends.
  */
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { newJobId } from "./remote.mjs";
@@ -60,7 +59,9 @@ export async function prepareRepoJob(job, d, { cwd, pid = process.pid, announce 
 	if (origin.code !== 0 || !url) return { usage: `this folder is not a clone of ${job.repo} with an origin remote; run from a clone of it` };
 	if (repoName(url) !== job.repo) return { usage: `this folder is a clone of ${repoName(url)}, not ${job.repo}` };
 	const id = job.jobId ?? newJobId();
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), `${config.name}-job-${id}-`));
+	const jobsDir = path.join(config.stateDir, "jobs");
+	stateFolder(jobsDir);
+	const dir = fs.mkdtempSync(path.join(jobsDir, `clone-${id}-`));
 	const hooks = path.join(config.stateDir, "jobs", `${id}.hooks`);
 	const cleanup = () => {
 		for (const p of [dir, hooks, jobFile(config, id)]) fs.rmSync(p, { recursive: true, force: true });
