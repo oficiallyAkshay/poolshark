@@ -5,7 +5,7 @@
 import { classifyReply, keyHeaders, regainAt, send } from "./messages.mjs";
 import { API_ORIGIN } from "./settings.mjs";
 
-export const PROBE_TIMEOUT_MS = 30_000;
+const PROBE_TIMEOUT_MS = 30_000;
 
 /** One key's answer: answers | credit-too-low | usage-limit (with until) | rejected (with status) | error (with detail). */
 export async function probeKey({ key, model, fetch, now = Date.now, origin = API_ORIGIN, sleep }) {

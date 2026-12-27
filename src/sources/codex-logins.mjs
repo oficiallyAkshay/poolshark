@@ -15,7 +15,7 @@ import path from "node:path";
 export const NOT_READ = "not read";
 export const NO_LOGIN = "no login";
 /** How many of the newest session files are searched for a reading. */
-export const FILES_SEARCHED = 5;
+const FILES_SEARCHED = 5;
 
 /** The session files under `dir`, newest name first (Codex names folders and files by date and time). */
 function* newestFiles(dir, fs, depth = 0) {
@@ -42,7 +42,7 @@ function windowOf(w, readAtMs) {
 }
 
 /** The newest limits record in a login's session files: `{ read_at, primary, secondary }`, or null when Codex wrote none. */
-export function readLimits(home, fs = nodeFs) {
+function readLimits(home, fs = nodeFs) {
 	let searched = 0;
 	for (const file of newestFiles(path.join(home, "sessions"), fs)) {
 		if (++searched > FILES_SEARCHED) break;

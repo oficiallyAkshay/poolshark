@@ -15,7 +15,7 @@ const USAGE_LIMIT_RE = /reached your specified API usage limits/i;
 const REGAIN_RE = /regain access on (\d{4}-\d{2}-\d{2})(?:(?:[T ]| at )(\d{2}:\d{2}(?::\d{2})?))?/i;
 const MISSING_400_RE = /\bmodel\b[^.]*\b(?:not found|does not exist|not available|unknown|invalid)\b|anthropic-beta|\bbeta\b|\bpermission\b/i;
 const MAX_UNTIL_MS = 400 * 24 * 60 * 60 * 1000;
-export const RETRY_DELAYS_MS = Object.freeze([500, 1500]);
+const RETRY_DELAYS_MS = Object.freeze([500, 1500]);
 
 // Error codes that mean the request never left this machine: nothing was sent, nothing billed.
 const PRE_SOCKET_CODES = new Set(["ENOTFOUND", "EAI_AGAIN", "EAI_NONAME", "ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH", "EADDRNOTAVAIL"]);
@@ -31,7 +31,7 @@ export function apiErrorMessage(text) {
 	}
 }
 
-export const isApiErrorBody = (text) => apiErrorMessage(text) !== "";
+const isApiErrorBody = (text) => apiErrorMessage(text) !== "";
 
 /** When a usage-limit answer says access returns, as an ISO time; null when it names no date in the next 400 days. */
 export function regainAt(text, nowMs) {

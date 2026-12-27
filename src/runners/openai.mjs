@@ -26,7 +26,7 @@ export function openaiRefusal(job, config) {
 }
 
 /** The request body for one job. */
-export function openaiParams({ model, system, prompt, maxTokens }) {
+function openaiParams({ model, system, prompt, maxTokens }) {
 	return { model, input: prompt, ...(system ? { instructions: system } : {}), max_output_tokens: maxTokens, store: false };
 }
 

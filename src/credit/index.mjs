@@ -19,12 +19,12 @@ import { writeState } from "../engine/state-file.mjs";
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
-export const ADMIN_API = "https://api.anthropic.com/v1/organizations";
-export const ANALYTICS_BETA = "analytics-usage-cost-2026-08-24";
+const ADMIN_API = "https://api.anthropic.com/v1/organizations";
+const ANALYTICS_BETA = "analytics-usage-cost-2026-08-24";
 /** One analytics request spans at most 31 days. */
 const ANALYTICS_SPAN = 30 * DAY;
 /** The plan's values; every one is a setting of the caller's config. */
-export const DEFAULTS = {
+const DEFAULTS = {
 	grantDays: 33,
 	nextGrantBeforeExpiryDays: 3,
 	/** A grant that will expire within this many days with value left is warned about. */
@@ -38,7 +38,7 @@ export const DEFAULTS = {
 	/** `tick` reads spend at least this often. */
 	readEveryMs: HOUR,
 };
-export const CANNOT_SEE = "Not seen: credit bought or granted outside the plan, a first grant shorter than the grant length, and a changed grant pattern. A figure that differs from the Console means the config's plan amount or grant day needs a correction. Spend is read in whole UTC days and ends at spend_read_to (not counted).";
+const CANNOT_SEE = "Not seen: credit bought or granted outside the plan, a first grant shorter than the grant length, and a changed grant pattern. A figure that differs from the Console means the config's plan amount or grant day needs a correction. Spend is read in whole UTC days and ends at spend_read_to (not counted).";
 
 const cents = (usd) => Math.round(usd * 100);
 const usd = (c) => Math.round(c) / 100;
@@ -84,7 +84,7 @@ export function allocate(grants, buckets) {
 }
 
 /** True when a key's refusal text is the spend-limit pause. */
-export const pausedByLimit = (message, s = DEFAULTS) => typeof message === "string" && message.includes(s.pausedText);
+const pausedByLimit = (message, s = DEFAULTS) => typeof message === "string" && message.includes(s.pausedText);
 
 /**
  * Pure. One org's figure. `spend` is {buckets, readTo} (readTo: ms, a whole UTC day) or null when spend was not read, with

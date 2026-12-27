@@ -6,7 +6,7 @@
  * minutes old), and 100 - max(5-hour, 7-day) is above POOL_MIN_HEADROOM_PCT. A null 5-hour window means no use in
  * five hours (0% used), not an unread account.
  */
-export const POOL_MIN_HEADROOM_PCT = 5;
+const POOL_MIN_HEADROOM_PCT = 5;
 const USAGE_MAX_AGE_MS = 15 * 60 * 1000;
 
 const isStale = (a) => a.usageStatus === "stale" || (a.usageStatus === "ok" && a.usageAgeSeconds * 1000 > USAGE_MAX_AGE_MS);
@@ -61,7 +61,7 @@ export function accountRoom(a) {
 }
 
 /** The headroom of every account with room, added up, in percent of one account. */
-export function poolHeadroom(list) {
+function poolHeadroom(list) {
 	return accounts(list)
 		.filter((a) => roomOf(a).eligible)
 		.reduce((sum, a) => sum + accountRoom(a).headroom, 0);

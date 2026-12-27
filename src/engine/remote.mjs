@@ -18,19 +18,19 @@ import { BUILT_IN_KINDS } from "./planner.mjs";
 
 export const PROTOCOL_VERSION = 1;
 export const REMOTE_MAX_TIMEOUT_MINUTES = 120;
-export const REMOTE_WAIT_GRACE_MS = 2 * 60 * 1000;
-export const POLL_TIMEOUT_MS = 30_000;
+const REMOTE_WAIT_GRACE_MS = 2 * 60 * 1000;
+const POLL_TIMEOUT_MS = 30_000;
 /** The longest wait between two questions about a job, and the longest a service is asked to hold one. */
-export const POLL_MS = 20_000;
-export const POLL_FIRST_MS = 1000;
+const POLL_MS = 20_000;
+const POLL_FIRST_MS = 1000;
 /** A stopped client has this long in all to stop the job it sent; an id not known there yet is asked again this often. */
-export const STOP_LIMIT_MS = 5000;
+const STOP_LIMIT_MS = 5000;
 const STOP_RETRY_MS = 250;
-export const DRAIN_MAX_WAIT_S = 60;
+const DRAIN_MAX_WAIT_S = 60;
 /** A refused connection is the service between two processes (a restart takes seconds): asked again this often, this many times. */
-export const RESTART_RETRY_S = 5;
-export const RESTART_RETRIES = 3;
-export const CAPACITY_RETRIES = 3;
+const RESTART_RETRY_S = 5;
+const RESTART_RETRIES = 3;
+const CAPACITY_RETRIES = 3;
 export const JOB_ID_PART = "[0-9a-f]{12}";
 export const JOB_ID_RE = new RegExp(`^${JOB_ID_PART}$`);
 

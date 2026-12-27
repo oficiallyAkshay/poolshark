@@ -132,7 +132,7 @@ poolshark reads one JSON file: `--config <file>`, else `$POOLSHARK_CONFIG`, else
 
 poolshark needs your own API keys and Claude logins, read through the environment, the macOS keychain or 1Password, and sends each only to the service it belongs to. A Codex login stays in its own folder: poolshark hands the folder to the `codex` program and never reads the login file. An OpenAI key goes only to `api.openai.com`, and only for a job that asked for it.
 
-This repository holds no private text. The required check runs Spillproof as one step, which screens the new commits of a pull request for keys and private files.
+This repository holds no private text. The `repo-checks` job runs Spillproof as one step, which screens the new commits of a pull request for keys and private files.
 
 - ❌ proxies requests for other people
 - ❌ signs in to a Console page

@@ -99,13 +99,13 @@ export function parseClaudeJson(stdout) {
 }
 
 /** The short model names the claude program takes: each asks for its family's current model. */
-export const MODEL_FAMILIES = Object.freeze(["sonnet", "opus", "haiku", "fable"]);
+const MODEL_FAMILIES = Object.freeze(["sonnet", "opus", "haiku", "fable"]);
 
 /**
  * True when a run asked for `requested` and ran `ran` (both without a `[1m]` tag): the same id, a short name and a model of
  * its family (`sonnet` and `claude-sonnet-4-5-20250929`), or an id without its date and the dated id it names.
  */
-export function sameModel(requested, ran) {
+function sameModel(requested, ran) {
 	const asked = requested.toLowerCase();
 	const main = ran.toLowerCase();
 	if (asked === main) return true;

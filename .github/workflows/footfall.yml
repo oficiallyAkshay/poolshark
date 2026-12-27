@@ -7,8 +7,7 @@ name: footfall
 on:
   schedule: [{cron: "17 3 * * *"}]
   workflow_dispatch:
-permissions:
-  contents: write
+permissions: {}
 concurrency:
   group: footfall-consumer
   cancel-in-progress: false
@@ -30,8 +29,13 @@ jobs:
     needs: clonometer
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # The Footfall action documents contents: write for its job.
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: oficiallyAkshay/footfall@66091f63dd517c08cd92f80a88c10e6eccc44054 # v1.0.0
         env:
           TRAFFIC_TOKEN: ${{ secrets.TRAFFIC_TOKEN }}

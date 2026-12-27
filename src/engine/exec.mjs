@@ -9,12 +9,12 @@
  */
 import { spawn } from "node:child_process";
 
-export const KILL_GRACE_MS = 5000;
+const KILL_GRACE_MS = 5000;
 /** After the command exits, its group gets this long between SIGTERM and SIGKILL (at most the stop grace). */
-export const END_GRACE_MS = 1000;
+const END_GRACE_MS = 1000;
 
 // The shim, run as `node -e SHIM <cmd> <args...>`. Plain CommonJS: it must load with no files.
-export const SHIM = [
+const SHIM = [
 	"const { spawn } = require('child_process');",
 	"const net = require('net');",
 	"const [cmd, ...args] = process.argv.slice(1);",

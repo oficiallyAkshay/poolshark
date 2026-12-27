@@ -13,14 +13,14 @@ import { redactSecrets } from "../engine/redact.mjs";
  * whose message names the reference and the cause and never holds a value or the token.
  */
 export const ONE_PASSWORD = "1password";
-export const MODES = Object.freeze(["service-account", "connect"]);
-export const DEFAULT_TOKEN_ENV = Object.freeze({ "service-account": "OP_SERVICE_ACCOUNT_TOKEN", connect: "OP_CONNECT_TOKEN" });
-export const DEFAULT_CACHE_SECONDS = 60;
-export const MAX_CACHE_SECONDS = 900;
+const MODES = Object.freeze(["service-account", "connect"]);
+const DEFAULT_TOKEN_ENV = Object.freeze({ "service-account": "OP_SERVICE_ACCOUNT_TOKEN", connect: "OP_CONNECT_TOKEN" });
+const DEFAULT_CACHE_SECONDS = 60;
+const MAX_CACHE_SECONDS = 900;
 const READ_TIMEOUT_MS = 10_000;
 const NAME_RE = /^[A-Z][A-Z0-9_]*$/;
 
-export class SecretReadError extends Error {
+class SecretReadError extends Error {
 	constructor(message) {
 		super(message);
 		this.name = "SecretReadError";

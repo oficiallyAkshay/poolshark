@@ -4,13 +4,13 @@
  * Pure: no file, no setting. The bias is to over-redact a look-alike: a leaked secret costs more than a hidden word.
  */
 
-export const REDACTED = "[redacted]";
+const REDACTED = "[redacted]";
 
 /**
  * Values that name themselves as secrets, whatever stands around them: provider-prefixed tokens (Anthropic, OpenAI, GitHub, Linear, Slack,
  * 1Password, GitLab, npm), AWS access key ids, Google API keys, JWTs, Slack webhook URLs, private key blocks.
  */
-export const TOKEN_SHAPES = Object.freeze([
+const TOKEN_SHAPES = Object.freeze([
 	/\bsk-ant-[A-Za-z0-9_-]{8,}/g,
 	/(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{10,}/g,
 	/\b(?:lin_api_|lin_oauth_|gh[opusr]_|github_pat_)[A-Za-z0-9_]{10,}/g,
@@ -24,7 +24,7 @@ export const TOKEN_SHAPES = Object.freeze([
 ]);
 
 /** Secrets told by the words before them: the lead (group 1) stays, the value goes. A credential in a URL keeps only its `@`. */
-export const CONTEXT_SHAPES = Object.freeze([
+const CONTEXT_SHAPES = Object.freeze([
 	/(\bauthorization\s*[:=]\s*)(?:bearer\s+|basic\s+)?\S+/gi,
 	/(\bbearer\s+)[A-Za-z0-9._~+/-]{4,}=*/gi,
 	/(\bx-api-key["']?\s*[:=]\s*["']?)[^\s"',}]+/gi,
