@@ -5,7 +5,7 @@ import http from "node:http";
 import path from "node:path";
 import { test } from "node:test";
 import { main } from "../../src/engine/cli.mjs";
-import { otherBranchPushRefusal, pollJob, PROTOCOL_VERSION, remoteBlockReason, remoteVerdict } from "../../src/engine/remote.mjs";
+import { otherBranchPushRefusal, pollJob, PROTOCOL_VERSION, remoteBlockReason, remoteVerdict, serviceHeaders } from "../../src/engine/remote.mjs";
 import { EXIT } from "../../src/engine/settings.mjs";
 import { KEY_A, capture, fakeFetch, fakeVault, json, lockOpts, testConfig, tmpDir } from "./fixtures/helpers.mjs";
 
@@ -658,4 +658,9 @@ test("a service that names its own job id in its 202 answer is polled by that id
 	assert.equal(fetch.calls[1].body.jobId, JOB, "the caller's id is still sent");
 	assert.match(s.out.stderr, /job fedcba987654 is queued on the job service/);
 	assert.ok(!fetch.calls.some((c) => c.url.endsWith(`/jobs/${JOB}`)), "the caller's id is never polled");
+});
+
+test("serviceHeaders carries the token and the protocol version, and a content type only for a body", () => {
+	assert.deepEqual(serviceHeaders("t"), { authorization: "Bearer t", "x-protocol-version": String(PROTOCOL_VERSION) });
+	assert.deepEqual(serviceHeaders("t", true), { authorization: "Bearer t", "x-protocol-version": String(PROTOCOL_VERSION), "content-type": "application/json" });
 });

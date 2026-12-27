@@ -10,7 +10,7 @@
  * The service is the config's `remote` (the dev role). Without one, jobs run here
  * only: the three service checks pass as not needed. A failed check names its cause with a code of NO_LANE_REASONS, or with `no-logins` or `accounts-unreadable`, which only doctor uses.
  */
-import { PROTOCOL_VERSION, serviceHealth } from "./remote.mjs";
+import { serviceHealth, serviceHeaders } from "./remote.mjs";
 import { NO_LOGINS, noLogins } from "./planner.mjs";
 import { roomOf } from "./room.mjs";
 
@@ -24,7 +24,7 @@ function doctorTarget(config) {
 /** One authorized GET: `{ status, json }`, or `{ error }` when there is no answer. */
 async function get(url, token, fetch) {
 	try {
-		const res = await fetch(url, { headers: { authorization: `Bearer ${token}`, "x-protocol-version": String(PROTOCOL_VERSION) }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+		const res = await fetch(url, { headers: serviceHeaders(token), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
 		return { status: res.status, json: await res.json().catch(() => null) };
 	} catch (e) {
 		return { error: String(e?.cause?.code ?? e?.code ?? e?.name ?? "network error") };
