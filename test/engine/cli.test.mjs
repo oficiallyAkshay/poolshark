@@ -221,3 +221,15 @@ test("C-FLG-2: the caller guard is a plug-in; the public package ships none, and
 	assert.equal(await main([...argv.slice(0, 7), "--dry-run", "--json", "--", "look at it"], { config: testConfig(), deps: deps({ readPoolList: async () => null }), io: free.io }) === EXIT.REFUSED, false, "with no guard plugged in, nothing refuses the caller");
 	assert.doesNotMatch(free.stderr, /refused/);
 });
+
+test("collect, wait, cancel, doctor and self-test read flags with the one reader: a value on --json is refused", async () => {
+	const config = testConfig();
+	for (const argv of [["collect", "abc123", "--json=x"], ["wait", "0123456789ab", "--json=x"], ["cancel", "0123456789ab", "--json=x"], ["doctor", "--json=x"], ["self-test", "--json=x"]]) {
+		const bad = capture();
+		assert.equal(await main(argv, { config, deps: deps(), io: bad.io }), EXIT.USAGE, argv.join(" "));
+		assert.match(bad.stderr, /--json takes no value/, argv.join(" "));
+	}
+	const role = capture();
+	assert.equal(await main(["self-test", "--role=prod"], { config, deps: deps(), io: role.io }), EXIT.USAGE);
+	assert.match(role.stderr, /--role must be production or dev/);
+});
