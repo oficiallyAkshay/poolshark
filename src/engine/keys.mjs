@@ -199,15 +199,7 @@ export function spreadKeys(keys, turn = 0, expiry = {}) {
 		});
 }
 
-/** Every key value in `keys` replaced by [redacted] in `text`. */
-export function scrubKeys(text, values) {
-	let out = String(text ?? "");
-	for (const v of values) if (v && v.length >= 8) out = out.split(v).join("[redacted]");
-	return out;
-}
-
-
 /** One line with every walked key value and every credential shape replaced by [redacted]. */
 export function redactLine(text, values = []) {
-	return redactSecrets(scrubKeys(text, values)); // the credential shapes are redact.mjs's (a superset of the four this file held)
+	return redactSecrets(text, { values });
 }
