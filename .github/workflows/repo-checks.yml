@@ -51,6 +51,7 @@ jobs:
       # Blocks only a hole this pull request adds: the lock file of the base branch is scanned too, and only holes
       # the head has and the base lacks fail. A scan that crashes leaves no report, and the compare step then fails.
       - name: osv-prepare
+        id: osv-prepare
         if: ${{ !cancelled() }}
         env:
           BASE_REF: ${{ github.event.pull_request.base.sha }}
@@ -59,8 +60,13 @@ jobs:
           git show "${BASE_REF}:package-lock.json" > osv-base/package-lock.json 2>/dev/null \
             || echo '{"lockfileVersion":3,"packages":{}}' > osv-base/package-lock.json
           rm -f osv-base.json osv-head.json
+          # A base with no locked package has nothing to scan (the scanner refuses it): its report is empty.
+          if node -e 'process.exit(Object.keys(require("./osv-base/package-lock.json").packages ?? {}).filter(Boolean).length ? 1 : 0)'; then
+            echo '{"results":[]}' > osv-base.json
+            echo "base-empty=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: osv-scanner-base
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.osv-prepare.outputs.base-empty != 'true' }}
         continue-on-error: true
         uses: google/osv-scanner-action/osv-scanner-action@b063649de1d90608953d3544d68935524358a428 # v2.8.1
         with:
