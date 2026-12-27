@@ -151,6 +151,11 @@ test("an unknown command exits 2 with the usage; a bad config file exits 2 befor
 	const proc = fakeProc(["frobnicate"], {});
 	assert.equal(await run(proc, { env: { POOLSHARK_STATE_DIR: setup() } }), 2);
 	assert.match(proc.err, /unknown command frobnicate/);
+	assert.ok(proc.err.trim().split("\n").length <= 9, "a cause line and no more than 8 usage lines");
+	const resets = fakeProc(["resets", "bogus"], {});
+	assert.equal(await run(resets, { env: { POOLSHARK_STATE_DIR: setup() } }), 2);
+	assert.match(resets.err, /usage: poolshark resets list/);
+	assert.doesNotMatch(resets.err, /poolshark run --kind|poolshark tick/);
 	const dir = setup();
 	fs.writeFileSync(path.join(dir, "config.json"), "{nope");
 	const bad = fakeProc(["status"], {});
