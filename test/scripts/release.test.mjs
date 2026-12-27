@@ -150,7 +150,7 @@ test('the real package packs, installs in an empty folder and starts', async () 
   const before = process.env.TMPDIR;
   process.env.TMPDIR = tmpDir("release-smoke-root");
   try {
-    assert.match(smoke(join(out, name), version), new RegExp(version.replace(/\./g, '\\.')));
+    assert.ok(smoke(join(out, name), version).includes(version));
   } finally {
     if (before === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = before;
   }
