@@ -50,3 +50,18 @@ test("the event line follows the install job's credit-event contract", () => {
 	assert.equal(alarmOutcome({ outcome: "ok", caller: "collect" }), "collect", "collect polls never count");
 	for (const mine of EVENT_OUTCOMES) assert.ok(ALARM_OUTCOMES.includes(alarmOutcome({ outcome: mine })), mine);
 });
+
+test("appendEvent is the one checked writer: each type goes through its maker, an unknown or bad one writes nothing", async () => {
+	const dir = tmpDir();
+	assert.equal(await appendEvent(dir, { type: "claim", account: 2, grant: "g", rule: 1, outcome: "reset", requestId: "r1" }, NOW), true);
+	assert.equal(await appendEvent(dir, { type: "warning", kind: "secret-not-read", detail: "x".repeat(300) }, NOW), true);
+	assert.equal(await appendEvent(dir, { type: "reset-request", id: "q1", account: 2, weeklyPct: 90 }, NOW), true);
+	assert.equal(await appendEvent(dir, { type: "warning", kind: "Bad Kind" }, NOW), false);
+	assert.equal(await appendEvent(dir, { type: "claim", account: 2 }, NOW), false);
+	assert.equal(await appendEvent(dir, { type: "mystery" }, NOW), false);
+	const ev = await readEvents(dir, NOW);
+	assert.deepEqual(ev.map((e) => e.type), ["claim", "warning", "reset-request"]);
+	assert.equal(ev[0].account, 2);
+	assert.equal(ev[1].detail.length, 200);
+	assert.equal(ev[2].weekly_pct, 90);
+});
