@@ -6,7 +6,7 @@ import { main } from "../../src/engine/cli.mjs";
 import { setNotCovered } from "../../src/runners/agent.mjs";
 import { runLogFile } from "../../src/engine/router.mjs";
 import { EXIT } from "../../src/engine/settings.mjs";
-import { keyAnswerLabel, renderStatus, runsToday } from "../../src/engine/status.mjs";
+import { keyAnswerLabel, renderStatus, runsToday, timeLeft } from "../../src/engine/status.mjs";
 import { BROWSER, KEY_A, apiError, capture, fakeFetch, fakeVault, json, lockOpts, readEventsSync, testConfig } from "./fixtures/helpers.mjs";
 
 const NOW = Date.parse("2026-11-16T10:00:00Z");
@@ -110,7 +110,7 @@ test("the status table names each lane in words, with the install job's rows", a
 	assert.match(s.out.stdout, /credit +TEST_CREDIT_KEY_A +answers/);
 	assert.match(s.out.stdout, /browser +TEST_BROWSER_KEY +usage limit until 2026-12-01/);
 	assert.match(s.out.stdout, /agent +- +not covered since 2026-11-16/);
-	assert.match(s.out.stdout, /pool +2 p…@….com +room, headroom 60%, resets 2026-11-20/);
+	assert.match(s.out.stdout, /pool +2 p…@….com +room, headroom 60%, resets in 3d \(2026-11-20/);
 	assert.match(s.out.stdout, /self-test: passed 2 hours ago\nrow: $/m);
 	const off = setup({ poolList: null });
 	await off.run(["status", "--pool-only"]);
@@ -143,4 +143,18 @@ test("status shows the off switch and the remote service", async () => {
 	const noLane = renderStatus({ credit: [], credit_source: "vault", agent: { spent_today_usd: 0 }, pool: [], decisions_today: { none: 1 }, open_batches: 0, date_utc: "d", active_login: null }, testConfig());
 	assert.match(noLane, /runs today \(d UTC\): no lane 1$/m, "a job that found no lane is not read as no runs");
 	assert.match(renderStatus({ credit: [], credit_source: "vault", agent: { spent_today_usd: 0 }, pool: [], decisions_today: {}, open_batches: 0, date_utc: "d", active_login: null }, testConfig()), /no credit key found/);
+});
+
+test("timeLeft words the time to a reset and status --json keeps the exact timestamp", () => {
+	const n = Date.parse("2026-12-27T00:00:00Z");
+	assert.equal(timeLeft("2026-12-31T09:00:00+00:00", n), "in 4d");
+	assert.equal(timeLeft("2026-12-27T03:05:30Z", n), "in 3h 5m");
+	assert.equal(timeLeft("2026-12-27T00:12:00Z", n), "in 12m");
+	assert.equal(timeLeft("2026-12-26T00:00:00Z", n), "now");
+	assert.equal(timeLeft("nonsense", n), null);
+	const st = { credit: [], credit_source: "vault", agent: { spent_today_usd: 0 }, pool: [{ number: 1, room: true, headroom: 5, resets_at: "2026-12-31T09:00:00+00:00" }, { number: 2, room: true, headroom: 5, resets_at: "junk" }], decisions_today: {}, open_batches: 0, date_utc: "d", active_login: null };
+	const text = renderStatus(st, testConfig(), n);
+	assert.match(text, /resets in 4d \(2026-12-31T09:00:00\+00:00\)/);
+	assert.match(text, /resets at \(junk\)/);
+	assert.equal(JSON.parse(JSON.stringify(st)).pool[0].resets_at, "2026-12-31T09:00:00+00:00");
 });
