@@ -12,7 +12,7 @@ const CHROME = process.env.CHROME || ['/usr/local/bin/chromium', '/usr/bin/chrom
 
 const probe = `<script>addEventListener('load',()=>{setTimeout(()=>{
 const out=[...document.querySelectorAll('a')].map(a=>{const r=a.getBoundingClientRect();return {t:a.textContent.trim().slice(0,30),h:r.height,shown:r.width>0}});
-const el=document.createElement('pre');el.id='probe';el.textContent=JSON.stringify(out);document.body.append(el)},300)})</script>`;
+const el=document.createElement('pre');el.id='probe';el.textContent=encodeURIComponent(JSON.stringify(out));document.body.append(el)},300)})</script>`;
 
 function heights(dir, width) {
   const r = spawnSync(CHROME, ['--headless=new', '--no-sandbox', '--disable-gpu', '--allow-file-access-from-files',
@@ -20,7 +20,7 @@ function heights(dir, width) {
   { encoding: 'utf8', maxBuffer: 64e6 });
   const m = r.stdout.match(/<pre id="probe">([\s\S]*?)<\/pre>/);
   assert.ok(m, `probe ran at ${width}px: ${r.stderr.slice(0, 200)}`);
-  return JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'));
+  return JSON.parse(decodeURIComponent(m[1]));
 }
 
 test('every visible landing page link is at least 24 px high at 1440, 700 and 390 px', { skip: !CHROME && 'no browser' }, () => {
