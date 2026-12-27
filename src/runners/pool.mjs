@@ -56,6 +56,9 @@ export function childEnv(config, base, extra = {}) {
 	// A machine with its own login (a container) keeps the login's token and folder: they are how claude signs in there.
 	const names = new Set([...STRIPPED.filter((n) => !(config.ownLogin && (n === "CLAUDE_CODE_OAUTH_TOKEN" || n === "CLAUDE_CONFIG_DIR"))), ...config.handedKeyNames, config.browserKey, config.remote?.tokenField, config.service?.tokenField].filter(Boolean));
 	for (const name of Object.keys(env)) if (names.has(name) || config.keyPattern.test(name)) delete env[name];
+	// The vault tokens are read by the engine in its own process; no job needs them. GH_TOKEN and GITHUB_TOKEN stay for the gh wrapper.
+	delete env.OP_SERVICE_ACCOUNT_TOKEN;
+	delete env.OP_CONNECT_TOKEN;
 	return { ...env, CLAUDE_CODE_PROMPT_CACHE_TTL: "5m", ...extra };
 }
 
