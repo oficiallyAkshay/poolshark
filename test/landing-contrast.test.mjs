@@ -90,3 +90,21 @@ test('the header patch has an empty alt and no two images share an alt', () => {
   const alts = [...html.matchAll(/<img[^>]*\salt="([^"]+)"/g)].map((m) => m[1]);
   assert.equal(new Set(alts).size, alts.length, alts.join('|'));
 });
+
+test('the hero caption sets its own dark colour at 4.5:1 on the card', () => {
+  const fg = prop('.rt-cap', 'color');
+  assert.ok(ratio(fg, vars.card) >= 4.5, `.rt-cap: ${fg} on ${vars.card} is ${ratio(fg, vars.card).toFixed(2)}:1`);
+});
+
+test('the scene label stays clear of the logo mark at every width', () => {
+  const js = readFileSync(new URL('site.js', PAGE), 'utf8');
+  const mark = js.match(/'translate\(' \+ \(n\.cx - 45\) \+ ' ' \+ \(n\.cy - \(G\.narrow \? (\d+) : (\d+)\)\) \+ '\) scale\(\.9\)'/);
+  const label = js.match(/txt\(ng, 'rt-node-l', n\.cx, n\.cy \+ \(G\.narrow \? (\d+) : (\d+)\)/);
+  assert.ok(mark && label, 'node mark and label offsets');
+  for (const i of [1, 2]) {
+    // The mark path spans y 8 to 42 of its box, drawn at .9; the label is 19 px, its capitals about 14 px high.
+    const markBottom = -Number(mark[i]) + 42 * 0.9;
+    const labelTop = Number(label[i]) - 14;
+    assert.ok(labelTop - markBottom >= 3, `${i === 1 ? 'narrow' : 'wide'}: gap ${labelTop - markBottom}px`);
+  }
+});

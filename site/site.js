@@ -232,9 +232,9 @@
       if (!one) {
         var n = G.node, ng = mk('g', {}, gN);
         S.nodeRect = mk('rect', { x: n.x, y: n.y, width: n.w, height: n.h, rx: 14, 'class': 'rt-card rt-node' }, ng);
-        var mg = mk('g', { transform: 'translate(' + (n.cx - 45) + ' ' + (n.cy - (G.narrow ? 24 : 34)) + ') scale(.9)' }, ng);
+        var mg = mk('g', { transform: 'translate(' + (n.cx - 45) + ' ' + (n.cy - (G.narrow ? 30 : 34)) + ') scale(.9)' }, ng);
         mk('path', { d: INF, fill: 'none', stroke: COL.credit, 'stroke-width': 5, 'stroke-linejoin': 'round' }, mg);
-        txt(ng, 'rt-node-l', n.cx, n.cy + (G.narrow ? 24 : 34), 'poolshark', 'middle');
+        txt(ng, 'rt-node-l', n.cx, n.cy + (G.narrow ? 27 : 34), 'poolshark', 'middle');
       }
 
       var names = ['API credit', 'Weekly usage', 'Free reset'];
