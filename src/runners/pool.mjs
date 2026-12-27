@@ -95,7 +95,8 @@ export function poolArgs(config, job, env = {}, fs = nodeFs) {
 	// The job's own safeguards, the plugins turned off, then the job service's channel (its message hook and push guard).
 	const parts = [job.denySettings && read(job.denySettings), off && { enabledPlugins: off }, config.settingsChannelEnv && env[config.settingsChannelEnv] && read(env[config.settingsChannelEnv])].filter(Boolean);
 	if (parts.length) args.push("--settings", JSON.stringify(parts.reduce(join)));
-	if (job.noTools) args.push("--tools", "", "--strict-mcp-config", "--disable-slash-commands");
+	// `--text-only` promises no tools: without this the login's own permission mode would hand the job every tool. A job marked text by itself (autoText) keeps its tools.
+	if (job.noTools || (job.textOnly && !job.autoText)) args.push("--tools", "", "--strict-mcp-config", "--disable-slash-commands");
 	return args;
 }
 

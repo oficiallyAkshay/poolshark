@@ -356,3 +356,10 @@ test("a pool job with no tool allowance carries the probe rule that names the mi
 	assert.match(input, /names the tool you lack \(Bash\)/);
 	assert.equal(jobInput({ kind: "mechanical", textOnly: true, prompt: "p" }), "p");
 });
+
+test("a text-only job on the pool gets no tools, no tool servers and no slash commands", () => {
+	const off = ["--tools", "", "--strict-mcp-config", "--disable-slash-commands"];
+	for (const kind of ["mechanical", "judgment"]) assert.deepEqual(poolArgs(poolConfig(), { kind, textOnly: true }).slice(-4), off, kind);
+	assert.ok(!poolArgs(poolConfig(), { kind: "judgment", textOnly: true, autoText: true }).includes("--tools"), "a job the runner marked as text itself keeps its tools");
+	assert.ok(!poolArgs(poolConfig(), { kind: "judgment" }).includes("--tools"));
+});
