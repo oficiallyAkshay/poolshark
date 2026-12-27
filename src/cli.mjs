@@ -116,6 +116,7 @@ export const HELP = [
 
 const OWN = new Set(["lend", "report", "credit", "tick", "resets", "gh", "update"]);
 const TWO_WORD = { resets: "list, claim, requests, approve or reject", gh: "install, remove, calls or check" };
+const TWO_WORD_SUBS = { resets: ["list", "claim", "requests", "approve", "reject"] };
 const SETTING_ONLY = ["sources", "secrets", "claims", "updates"];
 export const CLAIM_MODES = ["auto", "ask", "off"];
 // The address of the usage read and the claim: https, or plain http on this machine only (a stand-in for a test).
@@ -393,7 +394,7 @@ export async function run(proc = process, deps = {}) {
 
 	const [command, ...rest] = argv;
 	const read = ownArgs(command, rest);
-	if (read.error) return fail(`${read.error}\n${usageLine(raw, command)}`, EXIT.USAGE);
+	if (read.error) return fail(`${read.error}\n${usageLine(raw, TWO_WORD[command] && TWO_WORD_SUBS[command]?.includes(rest[0]) ? `${command} ${rest[0]}` : command)}`, EXIT.USAGE);
 	const { flags, positionals } = read;
 	const json = flags.json === true;
 	// The wrapper calls the command a person runs, never the version folder an update forwards to (it deletes old ones).
@@ -530,7 +531,7 @@ export async function run(proc = process, deps = {}) {
 			return (proc.exitCode = EXIT.OK);
 		}
 		if (rest[0] === "approve" || rest[0] === "reject") {
-			if (!positionals[1]) return fail(`resets ${rest[0]} needs a request id. Run \`poolshark resets requests\` to find it.\n${usageLine(raw, command)}`, EXIT.USAGE);
+			if (!positionals[1]) return fail(`resets ${rest[0]} needs a request id. Run \`poolshark resets requests\` to find it.\n${usageLine(raw, `resets ${rest[0]}`)}`, EXIT.USAGE);
 			const yes = rest[0] === "approve";
 			const a = answerRequest(stateDir, positionals[1], yes, now());
 			if (!a.ok) return fail(a.message, EXIT.FAILED);
@@ -538,6 +539,7 @@ export async function run(proc = process, deps = {}) {
 			await out(json ? `${JSON.stringify(a.request)}\n` : `${a.message}${next}\n`);
 			return (proc.exitCode = EXIT.OK);
 		}
+		if (rest[0] === "claim" && !positionals[1]) return fail(`resets claim needs an account number. Run \`poolshark resets list\` to see the numbers.\n${usageLine(raw, "resets claim")}`, EXIT.USAGE);
 		if (!ctx) return fail("resets cannot read your logins: add a claude-accounts source with beta, claudeVersion and accountsCommand to the config file, then run the command again", EXIT.USAGE);
 		const accounts = await accountsOf();
 		if (rest[0] === "list") {
@@ -552,7 +554,7 @@ export async function run(proc = process, deps = {}) {
 			await out(json ? `${JSON.stringify(res)}\n` : `${res.outcome}${res.grant ? ` (grant ${res.grant})` : ""}${res.reason ? `: ${res.reason}` : ""}\n`);
 			return (proc.exitCode = res.outcome === "reset" ? EXIT.OK : EXIT.FAILED);
 		}
-		return fail("usage: poolshark resets list [--json] | resets claim <account> [--grant <id>] [--json] | resets requests [--json] | resets approve <id> | resets reject <id>", EXIT.USAGE);
+		return fail(`${usageLine(raw, rest[0] === "claim" ? "resets claim" : "resets") ?? "usage: poolshark resets list"}`, EXIT.USAGE);
 	} catch (e) {
 		if (e instanceof LendError) return fail(e.message, e.exitCode);
 		return fail(`${command} failed: ${String(e?.message ?? e).slice(0, 300)}`, EXIT.FAILED);

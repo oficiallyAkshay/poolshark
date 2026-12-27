@@ -186,13 +186,42 @@ export function wantsHelp(argv) {
 	return (end < 0 ? argv : argv.slice(0, end)).some((a) => a === "--help" || a === "-h");
 }
 
+/** True when a help line is "<name> [options] <command>" (or, when asked, a "| <command>" continuation). No pattern is built from the arguments. */
+function namesCommand(line, name, command, pipe) {
+	let rest = line.trimStart().replace(/^usage: /, "");
+	if (pipe && rest.split(" | ").slice(1).some((x) => x === command || x.startsWith(`${command} `))) return true;
+	if (pipe && rest.startsWith("| ")) rest = rest.slice(2);
+	else if (rest.startsWith(`${name} `)) {
+		rest = rest.slice(name.length + 1);
+		while (rest.startsWith("[")) {
+			const close = rest.indexOf("]");
+			if (close < 0) return false;
+			rest = rest.slice(close + 1).trimStart();
+		}
+	} else return false;
+	return rest === command || rest.startsWith(`${command} `);
+}
+
+/** The usage of one subcommand ("resets approve"): its own part of the lines that share a command; null when none names it. */
+function subcommandUsage(config, head, sub) {
+	const lines = helpText(config).split("\n");
+	for (let i = 0; i < lines.length; i++) {
+		if (!namesCommand(lines[i], config.name, head, false)) continue;
+		const parts = [lines[i].replace(/^\s*/, "").slice(config.name.length + 1)];
+		for (let j = i + 1; j < lines.length && /^ {10,}\S/.test(lines[j]) && !/^\s*\(/.test(lines[j]); j++) parts.push(lines[j].trim());
+		const seg = parts.join(" ").split(" | ").map((x) => x.replace(/^\|\s*/, "").trim()).find((x) => x === `${head} ${sub}` || x.startsWith(`${head} ${sub} `));
+		if (seg) return `usage: ${config.name} ${seg}`;
+	}
+	return null;
+}
+
 /** The help line for one command, with "usage: " in front; null when no line names it. */
 export function usageLine(config, command) {
 	if (!command || command.startsWith("-")) return null;
-	const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-	const re = new RegExp(`(?:${esc(config.name)}(?: \\[[^\\]]*\\])*|\\|) ${esc(command)}(?: |$)`);
+	const [head, sub] = command.split(" ");
+	if (sub) return subcommandUsage(config, head, sub) ?? usageLine(config, head);
 	const lines = helpText(config).split("\n");
-	const at = lines.findIndex((l) => re.test(l));
+	const at = lines.findIndex((l) => namesCommand(l, config.name, command, true));
 	if (at < 0) return null;
 	// The command's wrapped lines (indented deeper than a command line) belong to it.
 	let end = at + 1;

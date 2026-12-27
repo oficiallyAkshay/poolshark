@@ -851,3 +851,19 @@ test("gh check reads one pull request through the wrapper and passes only when t
 	assert.equal((await go(["acme/widgets", "x"], {})).code, 2);
 	assert.equal((await go(["acme"], {})).code, 2);
 });
+
+test("a resets subcommand with missing arguments shows only its own usage, with no stray bar", async () => {
+	const cases = [
+		[["resets", "approve"], "usage: poolshark resets approve <id> [--json]"],
+		[["resets", "reject"], "usage: poolshark resets reject <id> [--json]"],
+		[["resets", "claim"], "usage: poolshark resets claim <account> [--grant <id>] [--json]"],
+		[["resets", "approve", "--nope"], "usage: poolshark resets approve <id> [--json]"],
+	];
+	for (const [argv, line] of cases) {
+		const dir = setup({ sources: { a: accountsSource } });
+		const proc = fakeProc(argv, { POOLSHARK_STATE_DIR: dir });
+		assert.equal(await run(proc, { env: proc.env, now: () => NOW }), 2, `${argv.join(" ")}: ${proc.err}`);
+		assert.ok(proc.err.split("\n").includes(line), `${argv.join(" ")}: ${proc.err}`);
+		assert.doesNotMatch(proc.err, /usage: \||^usage:.*(resets list|resets requests|reject.*approve|approve.*reject)/m, argv.join(" "));
+	}
+});
