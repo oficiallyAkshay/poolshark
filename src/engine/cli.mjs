@@ -11,7 +11,7 @@ import { runApi, writeSyncAll } from "./api.mjs";
 import { parseDuration, parseRunArgs, MAX_BATCH_TIMEOUT_MS } from "./args.mjs";
 import { readFlags } from "./flags.mjs";
 import { exec as defaultExec } from "./exec.mjs";
-import { createKeyWalk, redactLine } from "./keys.mjs";
+import { createKeyWalk } from "./keys.mjs";
 import { redactSecrets } from "./redact.mjs";
 import { collectIntent, collectOldBatch, INTENT_ID_RE } from "../runners/batch.mjs";
 import { childEnv } from "../runners/pool.mjs";
@@ -105,7 +105,7 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 	const env = deps.env ?? process.env;
 	const keyWalk = deps.keyWalk ?? createKeyWalk({ config, vault: deps.vault ?? null, env, now: deps.now, lockOpts: deps.lockOpts });
 	// Every stderr line is scrubbed of the key values this call walked and of any credential shape.
-	const io = { ...rawIo, stderr: (text) => rawIo.stderr(redactLine(text, keyWalk.seenValues?.() ?? [])) };
+	const io = { ...rawIo, stderr: (text) => rawIo.stderr(redactSecrets(text, { values: keyWalk.seenValues?.() ?? [] })) };
 	const fetch = deps.fetch ?? globalThis.fetch;
 	// A usage error shows the cause, that command's own usage (a one-line shape when no command is known) and a pointer to help.
 	const usage = (why) => {
@@ -127,15 +127,15 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 		return runApi({ config, keyWalk, input: await io.stdin(), fetch, write: io.stdout, marker: io.marker, signal: deps.signal, now: deps.now, sleep: deps.sleep, lockOpts: deps.lockOpts });
 	}
 	if (command === "keys") {
-		const stray = rest.find((a) => a !== "--json");
-		if (stray !== undefined) return usage(`unknown argument ${stray}`);
+		const read = readFlags(rest, { bools: ["json"] });
+		if (read.error) return usage(read.error);
 		const probed = await probeAll({ config, keyWalk, fetch, now: deps.now });
 		if (probed.keys.length === 0) {
-			await io.stdout(rest.includes("--json") ? `${JSON.stringify({ keys: 0 })}\n` : `no credit key found: credit keys are environment names that match ${config.keyPattern.source}\n`);
+			await io.stdout(read.flags.json ? `${JSON.stringify({ keys: 0 })}\n` : `no credit key found: credit keys are environment names that match ${config.keyPattern.source}\n`);
 			return EXIT.OK;
 		}
 		const answer = allSpent(probed);
-		await io.stdout(rest.includes("--json") ? `${JSON.stringify(answer)}\n` : `${answer === null ? "not every key is spent" : `every key is spent${answer.until ? ` until ${answer.until}` : ""}`}\n`);
+		await io.stdout(read.flags.json ? `${JSON.stringify(answer)}\n` : `${answer === null ? "not every key is spent" : `every key is spent${answer.until ? ` until ${answer.until}` : ""}`}\n`);
 		return EXIT.OK;
 	}
 	const ctx = { config, deps, io, env, keyWalk, fetch, usage };
@@ -162,14 +162,14 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 		return r.exitCode;
 	}
 	if (command === "status") {
-		const stray = rest.find((a) => a !== "--json" && a !== "--pool-only");
-		if (stray !== undefined) return usage(`unknown argument ${stray}`);
+		const read = readFlags(rest, { bools: ["json", "pool-only"] });
+		if (read.error) return usage(read.error);
 		const d = routerDeps(ctx);
-		const status = await collectStatus({ ...d, readResets: deps.readResets, updateNotice: deps.updateNotice }, { poolOnly: rest.includes("--pool-only") });
+		const status = await collectStatus({ ...d, readResets: deps.readResets, updateNotice: deps.updateNotice }, { poolOnly: Boolean(read.flags["pool-only"]) });
 		// The gh wrapper warnings `doctor` gives (a dead Pool Shark path, failed lends, another gh first), each naming its repair.
 		const warnings = (await deps.doctorRows?.() ?? []).filter((c) => c.warn && c.name === "gh").map((c) => c.detail);
 		if (warnings.length) status.ghWarnings = warnings;
-		await io.stdout(rest.includes("--json") ? `${JSON.stringify(status, null, 2)}\n` : `${renderStatus(status, config, (d.now ?? Date.now)())}\n${warnings.map((w) => `warning: ${w}\n`).join("")}`);
+		await io.stdout(read.flags.json ? `${JSON.stringify(status, null, 2)}\n` : `${renderStatus(status, config, (d.now ?? Date.now)())}\n${warnings.map((w) => `warning: ${w}\n`).join("")}`);
 		return EXIT.OK;
 	}
 	if (command === "collect") return collectCommand(rest, { config, deps, io, keyWalk, fetch, usage });

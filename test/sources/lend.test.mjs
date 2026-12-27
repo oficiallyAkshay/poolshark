@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -146,13 +146,24 @@ test("parseResetAt reads ISO, epoch seconds and epoch milliseconds", () => {
 test("mintLinearToken gives its request a timeout signal, so a stalled endpoint ends in an error", async () => {
 	const secrets = createEnvSecrets({ env: { LINEAR_TESTAPP_CLIENT_ID: "id", LINEAR_TESTAPP_CLIENT_SECRET: "sec" } });
 	let signal;
-	const f = async (u, init) => {
-		signal = init.signal;
-		throw new Error("stalled");
-	};
-	await assert.rejects(mintLinearToken("TESTAPP", { secrets, fetch: f, url: "https://tokens.example.test/token" }), /stalled/);
+	// A fetch that never answers until its signal aborts: only the timeout ends the wait.
+	const f = (u, init) =>
+		new Promise((resolve, reject) => {
+			signal = init.signal;
+			signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+		});
+	const timeout = mock.method(AbortSignal, "timeout", () => {
+		const c = new AbortController();
+		setTimeout(() => c.abort(new Error("timed out")), 5);
+		return c.signal;
+	});
+	try {
+		await assert.rejects(mintLinearToken("TESTAPP", { secrets, fetch: f, url: "https://tokens.example.test/token" }), /timed out/);
+	} finally {
+		timeout.mock.restore();
+	}
 	assert.ok(signal instanceof AbortSignal, "the request carries an abort signal");
-	assert.equal(signal.aborted, false);
+	assert.equal(timeout.mock.calls[0].arguments[0], 10_000);
 });
 
 test("mintLinearToken posts client credentials and reads the expiry; a refusal or missing secret throws", async () => {

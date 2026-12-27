@@ -44,7 +44,7 @@ export async function mintLinearToken(app, { secrets, fetch: f = globalThis.fetc
 		method: "POST",
 		headers: { "Content-Type": "application/x-www-form-urlencoded" },
 		body: new URLSearchParams({ grant_type: "client_credentials", client_id: id, client_secret: secret, scope }).toString(),
-			signal: AbortSignal.timeout(10_000),
+		signal: AbortSignal.timeout(10_000),
 	});
 	if (!res.ok) throw new Error(`token refused for ${app.toLowerCase()}: ${res.status}`);
 	const j = await res.json();
