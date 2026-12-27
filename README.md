@@ -122,7 +122,7 @@ poolshark reads one JSON file: `--config <file>`, else `$POOLSHARK_CONFIG`, else
 | [OpenAI keys](docs/openai-keys.md) | Run a text job on your OpenAI API keys when the job asks for it |
 | [1Password](docs/1password.md) | Read keys from 1Password on a Mac or on Linux |
 | [A private setup](docs/private-setup.md) | Keep your accounts, hosts, guard and rules in a folder of your own |
-| [Job service](docs/job-service.md) | The job service moved to Outcome Factory |
+| [Several machines](docs/job-service.md) | Run jobs on a second machine: the receiver's guide is `docs/guides/cell.md` in the public outcome-factory repository |
 | [Approve each reset](docs/resets.md) | Claim a free reset only after your yes |
 | [Run the tick](docs/tick.md) | Read credit and claim an expiring reset every 15 minutes |
 | [GitHub reads](docs/github-reads.md) | Send GitHub reads to a lent token, not the login's budget |

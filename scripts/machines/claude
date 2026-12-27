@@ -1,0 +1,18 @@
+#!/usr/bin/env node
+// A stand-in for the claude program, for the several-machines run. It answers `--version` (the acceptance script writes the
+// version the receiver's tool list asks for in place of the placeholder below), and for a job it reads the prompt, writes
+// one line to a start log and answers. A prompt that holds `slow-<word>` takes 15 seconds, so the run can stop a machine
+// or cancel a job while it works. The start log is how the run counts how many times a job started: once, never twice.
+import fs from "node:fs";
+if (process.argv.includes("--version")) {
+	console.log("__CLAUDE_VERSION__ (stand-in)");
+	process.exit(0);
+}
+let input = "";
+process.stdin.on("data", (c) => (input += c));
+process.stdin.on("end", () => {
+	const marker = /\b(?:slow|fast)-[a-z0-9]+\b/.exec(input)?.[0] ?? "other";
+	fs.appendFileSync("/tmp/claude-starts.log", `${marker}\n`);
+	const answer = () => process.stdout.write(JSON.stringify([{ type: "system", subtype: "init", model: "stand-in" }, { type: "result", result: "answer from the stand-in", is_error: false, modelUsage: { "stand-in": {} } }]));
+	setTimeout(answer, marker.startsWith("slow-") ? 15000 : 0);
+});
