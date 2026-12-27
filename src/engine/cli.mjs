@@ -455,6 +455,11 @@ async function jobCommand(command, rest, ctx) {
 	if (command === "cancel") {
 		// A job this machine runs itself (a repository job with no job service) is stopped here.
 		const here = await cancelRepoJob(config, jobId);
+		if (here?.state === "refused") {
+			if (json) await io.stdout(`${JSON.stringify({ job_id: jobId, state: "refused" })}\n`);
+			else io.stderr(`job ${jobId} was refused: its record points outside the job folders, so nothing was cancelled\n`);
+			return EXIT.FAILED;
+		}
 		if (here) {
 			await io.stdout(json ? `${JSON.stringify({ job_id: jobId, state: here.state })}\n` : here.state === "cancelled" ? `job ${jobId} cancelled: its process group was stopped; its branch was left as it is\n` : `job ${jobId} was already done; nothing to cancel\n`);
 			return EXIT.OK;
