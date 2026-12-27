@@ -358,7 +358,7 @@ Every test file in the table passes on poolshark.
 | 12 | Install job | C-CMD-2 (private layer installs the package) | (private layer) |
 | 13 | Credit events (11 outcome words, alarm) | C-EVT-1 to C-EVT-3 | `test/engine/events.test.mjs` |
 | 14 | Private-word screens | C-LND-6, C-STA-1 (no private value in public output), C-SET-6; public CI | Spillproof step of `repo-checks.yml` (`test/release-workflow.test.mjs`) |
-| 15 | Resets (list; hand claim; reset requests in ask mode); credit left per key | C-RST-1 to C-RST-5, C-ASK-1 to C-ASK-6, C-CFG-6, C-CFG-7, C-CRD-1 to C-CRD-7, section 2.1 rows `resets`, `credit` | `test/resets/resets.test.mjs`, `test/acceptance/resets.test.mjs` (also the workflow `acceptance-resets.yml`: every merge to `main` and once a night), `test/credit/credit.test.mjs` |
+| 15 | Resets (list; hand claim; reset requests in ask mode); credit left per key | C-RST-1 to C-RST-5, C-ASK-1 to C-ASK-6, C-CFG-6, C-CFG-7, C-CRD-1 to C-CRD-7, section 2.1 rows `resets`, `credit` | `test/resets/resets.test.mjs`, `test/acceptance/resets.test.mjs` (also the workflow `acceptance-resets.yml`: once a night; `ci.yml` runs the file on every merge), `test/credit/credit.test.mjs` |
 | 18 | Keys from 1Password, by service account and by Connect | C-ADP-7, C-CFG-8, C-EVT-5 | `test/secret-adapters/onepassword.test.mjs` |
 | 16 | Linear app pools | C-LND-1 to C-LND-5, C-ROOM-3 | `test/sources/linear-groups.test.mjs` |
 | 18 | The gh wrapper: `gh install`, `gh remove`, its routing rules, the `gh` line of `doctor` | C-LND-9, section 2.1 row `gh install` | `test/gh-wrapper.test.mjs` |
