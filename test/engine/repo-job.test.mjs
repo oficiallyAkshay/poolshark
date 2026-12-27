@@ -44,6 +44,22 @@ if (mode === "hang") {
 }
 `;
 
+// The git binary on PATH that is not a script: a guard wrapper earlier on PATH would otherwise run the job's pushes.
+function realGitBinary() {
+	for (const dir of (process.env.PATH || "").split(path.delimiter)) {
+		const file = path.join(dir, "git");
+		try {
+			fs.accessSync(file, fs.constants.X_OK);
+			const head = Buffer.alloc(2);
+			const fd = fs.openSync(file, "r");
+			fs.readSync(fd, head, 0, 2, 0);
+			fs.closeSync(fd);
+			if (head.toString() !== "#!") return file;
+		} catch {}
+	}
+	return execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+}
+
 const pool = (pct) => JSON.stringify({ activeAccountNumber: 1, accounts: [{ number: 1, usageStatus: "ok", usageAgeSeconds: 0, usage: { fiveHour: { pct }, sevenDay: { pct } } }] });
 
 function world({ pct = 1 } = {}) {
@@ -62,7 +78,7 @@ function world({ pct = 1 } = {}) {
 	};
 	const claudePath = write("claude", AGENT);
 	// A git that holds each clone until the test lets it go (FAKE_HOLD set), so a test can act while the clone runs.
-	const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+	const realGit = realGitBinary();
 	fs.mkdirSync(path.join(root, "bin"));
 	write("bin/git", `#!/bin/sh\ncase " $* " in *" clone "*) if [ -n "$FAKE_HOLD" ]; then : > "$FAKE_HOLD.started"; while [ ! -f "$FAKE_HOLD.go" ]; do sleep 0.05; done; fi;; esac\nexec "${realGit}" "$@"\n`);
 	const cswapPath = write("cswap", `#!/bin/sh\necho '${pool(pct)}'\n`);
