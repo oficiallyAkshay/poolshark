@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { runApi, writeSyncAll } from "./api.mjs";
 import { parseDuration, parseRunArgs, MAX_BATCH_TIMEOUT_MS } from "./args.mjs";
+import { readFlags } from "./flags.mjs";
 import { exec as defaultExec } from "./exec.mjs";
 import { createKeyWalk, redactLine, scrubKeys } from "./keys.mjs";
 import { collectIntent, collectOldBatch, INTENT_ID_RE } from "../runners/batch.mjs";
@@ -140,31 +141,23 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 	if (command === "run") return runCommand(rest, ctx);
 	if (command === "wait" || command === "cancel") return jobCommand(command, rest, ctx);
 	if (command === "doctor") {
-		let repo;
-		for (let i = 0; i < rest.length; i++) {
-			const [flag, inline] = rest[i].includes("=") ? [rest[i].slice(0, rest[i].indexOf("=")), rest[i].slice(rest[i].indexOf("=") + 1)] : [rest[i], undefined];
-			if (flag === "--repo") {
-				repo = inline ?? rest[++i];
-				if (!repo || repo.startsWith("-")) return usage("--repo needs a repository name");
-			} else if (flag !== "--json") return usage(`unknown argument ${rest[i]}`);
-		}
+		const read = readFlags(rest, { values: ["repo"], bools: ["json"] });
+		if (read.error) return usage(read.error);
+		const repo = read.flags.repo;
+		if (repo !== undefined && (!repo || repo.startsWith("-"))) return usage("--repo needs a repository name");
 		const r = await doctor(routerDeps(ctx), { repo });
 		// Rows a plug-in adds (the gh wrapper's state): told, never a cause of "no lane", so they do not change the exit code.
 		r.checks.push(...(await deps.doctorRows?.() ?? []));
-		await io.stdout(rest.includes("--json") ? `${JSON.stringify(r)}\n` : `${doctorLines(r)}\n`);
+		await io.stdout(read.flags.json ? `${JSON.stringify(r)}\n` : `${doctorLines(r)}\n`);
 		return r.ok ? EXIT.OK : EXIT.NO_LANE;
 	}
 	if (command === "self-test") {
-		let role;
-		for (let i = 0; i < rest.length; i++) {
-			const [flag, inline] = rest[i].includes("=") ? [rest[i].slice(0, rest[i].indexOf("=")), rest[i].slice(rest[i].indexOf("=") + 1)] : [rest[i], undefined];
-			if (flag === "--role") {
-				role = inline ?? rest[++i];
-				if (role !== "production" && role !== "dev") return usage("--role must be production or dev");
-			} else if (flag !== "--json" && flag !== "--agent") return usage(`unknown argument ${rest[i]}`);
-		}
-		const r = await selfTest({ ...routerDeps(ctx), loadSdk: deps.loadSdk }, { agent: rest.includes("--agent"), role });
-		await io.stdout(rest.includes("--json") ? `${selfTestLine(r)}\n` : `${r.rows.map((x) => `${x.ok ? "ok  " : "FAIL"} ${x.kind} ${x.name}${x.detail ? `: ${x.detail}` : ""}`).join("\n")}\n`);
+		const read = readFlags(rest, { values: ["role"], bools: ["json", "agent"] });
+		if (read.error) return usage(read.error);
+		const role = read.flags.role;
+		if (role !== undefined && role !== "production" && role !== "dev") return usage("--role must be production or dev");
+		const r = await selfTest({ ...routerDeps(ctx), loadSdk: deps.loadSdk }, { agent: Boolean(read.flags.agent), role });
+		await io.stdout(read.flags.json ? `${selfTestLine(r)}\n` : `${r.rows.map((x) => `${x.ok ? "ok  " : "FAIL"} ${x.kind} ${x.name}${x.detail ? `: ${x.detail}` : ""}`).join("\n")}\n`);
 		return r.exitCode;
 	}
 	if (command === "status") {
@@ -367,17 +360,14 @@ async function localRepoJob(job, d, { config, args, io, hook, cwd, usage }) {
 
 /** `collect <intent-id|batch-id> [--batch-timeout <d>] [--json]`: read a pending batch; exit 4 while it is still running. */
 async function collectCommand(rest, { config, deps, io, keyWalk, fetch, usage }) {
-	let id = null;
+	const read = readFlags(rest, { values: ["batch-timeout"], bools: ["json"], plain: 1 });
+	if (read.error) return usage(read.error);
+	const id = read.positionals[0] ?? null;
+	const json = Boolean(read.flags.json);
 	let timeoutMs = 0;
-	let json = false;
-	for (let i = 0; i < rest.length; i++) {
-		const [flag, inline] = rest[i].includes("=") ? [rest[i].slice(0, rest[i].indexOf("=")), rest[i].slice(rest[i].indexOf("=") + 1)] : [rest[i], undefined];
-		if (flag === "--json") json = true;
-		else if (flag === "--batch-timeout") {
-			timeoutMs = parseDuration(inline ?? rest[++i]);
-			if (timeoutMs === null || timeoutMs > MAX_BATCH_TIMEOUT_MS) return usage("--batch-timeout must look like 30m, 90s or 2h, at most 12h");
-		} else if (!flag.startsWith("--") && id === null) id = flag;
-		else return usage(`unknown argument ${rest[i]}`);
+	if ("batch-timeout" in read.flags) {
+		timeoutMs = parseDuration(read.flags["batch-timeout"]);
+		if (timeoutMs === null || timeoutMs > MAX_BATCH_TIMEOUT_MS) return usage("--batch-timeout must look like 30m, 90s or 2h, at most 12h");
 	}
 	if (!id) return usage("collect needs an intent id or a batch id");
 	if (JOB_ID_RE.test(id)) return remoteCollect(id, timeoutMs, json, { config, deps, io, keyWalk, fetch, usage });
@@ -450,17 +440,15 @@ async function remoteCollect(jobId, timeoutMs, json, ctx) {
 async function jobCommand(command, rest, ctx) {
 	const { config, io, usage, deps } = ctx;
 	const n = config.name;
+	const read = readFlags(rest, { values: command === "wait" ? ["batch-timeout"] : [], bools: ["json"], plain: 1 });
+	if (read.error) return usage(read.error);
+	const json = Boolean(read.flags.json);
+	const jobId = read.positionals[0] !== undefined && JOB_ID_RE.test(read.positionals[0]) ? read.positionals[0] : null;
+	if (read.positionals[0] !== undefined && jobId === null) return usage(`unknown argument ${read.positionals[0]}`);
 	let timeoutMs = 30 * 60_000;
-	let json = false;
-	let jobId = null;
-	for (let i = 0; i < rest.length; i++) {
-		const [flag, inline] = rest[i].includes("=") ? [rest[i].slice(0, rest[i].indexOf("=")), rest[i].slice(rest[i].indexOf("=") + 1)] : [rest[i], undefined];
-		if (flag === "--json") json = true;
-		else if (flag === "--batch-timeout" && command === "wait") {
-			timeoutMs = parseDuration(inline ?? rest[++i]);
-			if (timeoutMs === null || timeoutMs > MAX_BATCH_TIMEOUT_MS) return usage("--batch-timeout must look like 30m, 90s or 2h, at most 12h");
-		} else if (!flag.startsWith("--") && jobId === null && JOB_ID_RE.test(flag)) jobId = flag;
-		else return usage(`unknown argument ${rest[i]}`);
+	if ("batch-timeout" in read.flags) {
+		timeoutMs = parseDuration(read.flags["batch-timeout"]);
+		if (timeoutMs === null || timeoutMs > MAX_BATCH_TIMEOUT_MS) return usage("--batch-timeout must look like 30m, 90s or 2h, at most 12h");
 	}
 	if (!jobId) return usage(`${command} needs a job id (12 hex characters)`);
 	if (command === "cancel") {
