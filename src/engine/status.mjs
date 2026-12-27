@@ -119,8 +119,19 @@ export function keyAnswerLabel(k) {
 	return `no answer (${k.detail ?? "error"})`;
 }
 
-/** The status as a table. */
-export function renderStatus(status, config) {
+/** The time from `nowMs` to the ISO time `iso` in words: "in 4d", "in 3h 5m", "in 12m", "now" (past or under a minute), or null when unreadable. */
+export function timeLeft(iso, nowMs) {
+	const at = Date.parse(iso);
+	if (!Number.isFinite(at)) return null;
+	const mins = Math.floor((at - nowMs) / 60000);
+	if (mins < 1) return "now";
+	if (mins >= 1440) return `in ${Math.floor(mins / 1440)}d`;
+	if (mins >= 60) return `in ${Math.floor(mins / 60)}h ${mins % 60}m`;
+	return `in ${mins}m`;
+}
+
+/** The status as a table. `nowMs` is the time the "resets in" words count from. */
+export function renderStatus(status, config, nowMs = Date.now()) {
 	const rows = [["lane", "account", "state"]];
 	if (status.credit.length === 0) rows.push(["credit", "-", status.credit_source === "skipped" ? "not asked (--pool-only)" : status.credit_source === "disabled" ? "switched off" : "no credit key found"]);
 	for (const c of status.credit) rows.push(["credit", c.id, keyAnswerLabel(c)]);
@@ -130,7 +141,7 @@ export function renderStatus(status, config) {
 	else if (!status.pool) rows.push(["pool", "-", noLogins(config) ? NO_LOGINS : "account list unavailable"]);
 	for (const p of status.pool ?? []) {
 		const room = p.room ? "room" : `no room (usage ${p.usage_status ?? "unknown"})`;
-		rows.push(["pool", `${p.number} ${p.email ?? ""}`.trim(), [room, p.headroom === null ? null : `headroom ${Math.round(p.headroom)}%`, p.resets_at ? `resets ${p.resets_at}` : null, p.active ? "active" : null].filter(Boolean).join(", ")]);
+		rows.push(["pool", `${p.number} ${p.email ?? ""}`.trim(), [room, p.headroom === null ? null : `headroom ${Math.round(p.headroom)}%`, p.resets_at ? `resets ${timeLeft(p.resets_at, nowMs) ?? "at"} (${p.resets_at})` : null, p.active ? "active" : null].filter(Boolean).join(", ")]);
 	}
 	for (const c of status.codex ?? []) rows.push(["codex", c.login, loginLabel(c)]);
 	const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
