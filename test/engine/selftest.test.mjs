@@ -10,6 +10,7 @@ import { readSelfTest } from "../../src/runners/agent.mjs";
 import { agentScript, fakeOrigin, scriptedResult, selfTest } from "../../src/engine/selftest.mjs";
 import { EXIT } from "../../src/engine/settings.mjs";
 import { KEY_A, capture, fakeVault, json, lockOpts, testConfig } from "./fixtures/helpers.mjs";
+import { tmpDir } from "../support/tmp.mjs";
 
 const roomy = { activeAccountNumber: 1, accounts: [{ number: 1, usageStatus: "ok", usage: { fiveHour: { pct: 1 }, sevenDay: { pct: 1 } } }] };
 
@@ -191,7 +192,7 @@ test("the self-test's envelope spends nothing, so it is never published as a run
 });
 
 test("the bin started as self-test --json on an empty HOME prints one JSON line and exits 0, 1 or 3 (C-EXIT-2)", () => {
-	const home = fs.mkdtempSync(path.join(os.tmpdir(), "poolshark-selftest-home-"));
+	const home = tmpDir("poolshark-selftest-home");
 	const bin = path.join(import.meta.dirname, "..", "..", "src", "cli.mjs");
 	const env = { HOME: home, PATH: process.env.PATH, LANG: "C" };
 	const r = spawnSync(process.execPath, [bin, "self-test", "--json"], { env, encoding: "utf8", timeout: 60_000 });

@@ -5,12 +5,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseLine, readCalls, summarize, summaryText } from "../src/gh-calls.mjs";
+import { tmpDir } from "./support/tmp.mjs";
 
 const NOW = 1_900_000_000_000;
 const S = NOW / 1000;
 
 function logDir(files) {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "poolshark-calls-"));
+	const dir = tmpDir("poolshark-calls");
 	for (const [name, lines] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), lines.join("\n") + "\n");
 	return dir;
 }

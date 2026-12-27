@@ -10,10 +10,11 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { tmpDir } from "../support/tmp.mjs";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const stub = path.join(repo, "test", "acceptance", "stub", "npm.mjs");
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ps-update-acc-"));
+const tmp = tmpDir("ps-update-acc");
 
 /** A copy of this checkout as version `v`; `broken` makes every command of it fail. */
 function copy(dir, v, broken = false) {

@@ -5,8 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { consumerRun, PACKAGE_DIR, parseArgs } from "../../scripts/consumer-run.mjs";
+import { tmpDir } from "../support/tmp.mjs";
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "consumer-run-test-"));
+const tmp = () => tmpDir("consumer-run-test");
 
 function fixtureConsumer(testSource) {
 	const dir = tmp();

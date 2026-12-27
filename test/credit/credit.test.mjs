@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { allocate, computeOrg, creditLeft, grantsFor, keyHasBalance, keyRows, nextGrantAt, readAnalyticsSpend, readSpend, tick } from "../../src/credit/index.mjs";
+import { tmpDir } from "../support/tmp.mjs";
 
 const NOW = Date.parse("2026-12-20T10:00:00Z");
 const DAY = 86_400_000;
@@ -135,7 +136,7 @@ test("an Individual org shows 'spend not read'", async () => {
 });
 
 test("tick reads spend once an hour and once just after a grant expires, and writes the figure file with mode 600", async () => {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "credit-test-"));
+	const dir = tmpDir("credit-test");
 	const api = fakeAdmin();
 	let now = NOW;
 	const base = { stateDir: dir, orgs: [org], readSecret: () => "k", fetch: api.fetch, now: () => now };
@@ -152,7 +153,7 @@ test("tick reads spend once an hour and once just after a grant expires, and wri
 	// A grant that expired since the last reading is read at once, inside the hour.
 	const justBefore = Date.parse("2026-12-14T23:50:00Z");
 	const justAfter = Date.parse("2026-12-15T00:05:00Z");
-	const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), "credit-test-"));
+	const dir2 = tmpDir("credit-test");
 	now = justBefore;
 	await tick({ ...base, stateDir: dir2, orgs: [{ ...org, grantDay: 12 }] });
 	now = justAfter;
@@ -161,7 +162,7 @@ test("tick reads spend once an hour and once just after a grant expires, and wri
 });
 
 test("after a failed read, each tick inside the hour repeats the credit-not-read warning from the stored reading", async () => {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "credit-test-"));
+	const dir = tmpDir("credit-test");
 	const api = fakeAdmin({ failFor: "k" });
 	let now = NOW;
 	const base = { stateDir: dir, orgs: [org], readSecret: () => "k", fetch: api.fetch, now: () => now };
