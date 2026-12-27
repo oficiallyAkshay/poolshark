@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { creditDeadlineMs, messageParams, messageVerdict, runCredit } from "../../src/runners/credit.mjs";
 import { readRefusals } from "../../src/engine/marks.mjs";
 import { DEFAULT_DISALLOWED_TOOLS } from "../../src/engine/settings.mjs";
+import { codexEnv } from "../../src/runners/codex.mjs";
 import { childEnv, classifyRun, parseClaudeJson, PROBE_RULE, jobInput, pluginsOff, poolArgs, runModel, runPool } from "../../src/runners/pool.mjs";
 import { KEY_A, KEY_B, apiError, fakeFetch, preSocket, sseBody, testConfig, tmpDir } from "../engine/fixtures/helpers.mjs";
 
@@ -161,6 +162,15 @@ test("pool children never hold the vault token names", () => {
 	assert.equal(env.OP_CONNECT_TOKEN, undefined);
 	assert.equal(env.GH_TOKEN, "g");
 	assert.equal(env.GITHUB_TOKEN, "h");
+});
+
+test("pool and Codex children never hold a custom vault token name", () => {
+	const config = testConfig({ secrets: { adapter: "1password", onePassword: { mode: "service-account", tokenEnv: "MY_OP_TOKEN", refs: {} } } });
+	const base = { PATH: "/bin", MY_OP_TOKEN: "m", OP_SERVICE_ACCOUNT_TOKEN: "s", OP_CONNECT_TOKEN: "c", GH_TOKEN: "g" };
+	for (const env of [childEnv(config, base), codexEnv(config, base, "/h")]) {
+		for (const name of ["MY_OP_TOKEN", "OP_SERVICE_ACCOUNT_TOKEN", "OP_CONNECT_TOKEN"]) assert.equal(env[name], undefined, name);
+		assert.equal(env.GH_TOKEN, "g");
+	}
 });
 
 test("the default blocked tool list is pinned (the session manager and the pull-request server) and names no private tool; no plugin is off by default", () => {

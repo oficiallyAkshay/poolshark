@@ -6,6 +6,7 @@
  * fills neutral defaults. A missing or malformed field throws a ConfigError naming the field.
  */
 import path from "node:path";
+import { vaultTokenNames } from "../secret-adapters/onepassword.mjs";
 
 export const EXIT = Object.freeze({
 	OK: 0,
@@ -308,6 +309,8 @@ export function loadConfig(raw) {
 		laneKeys: Object.freeze({ agent: Object.freeze([...(laneKeys.agent ?? [])]), batch: Object.freeze([...(laneKeys.batch ?? [])]) }),
 		// Key name to the epoch time its credit expires; it only orders the keys (keys.mjs spreadKeys).
 		keyExpiry: Object.freeze({ ...optional(raw, "keyExpiry", (v) => isObject(v) && Object.values(v).every(Number.isFinite), "must map key names to epoch milliseconds", {}) }),
+		// Every name the vault token may sit under (the defaults and secrets.onePassword.tokenEnv): a job never holds one.
+		vaultTokenNames: Object.freeze(vaultTokenNames(raw.secrets?.onePassword)),
 		handedKeyNames: optional(raw, "handedKeyNames", envNames, "must be a list of key names", []),
 		envAllow: Object.freeze([...optional(raw, "envAllow", envNames, "must be a list of environment names", [])]),
 		role,

@@ -15,6 +15,10 @@ import { redactSecrets } from "../engine/redact.mjs";
 export const ONE_PASSWORD = "1password";
 const MODES = Object.freeze(["service-account", "connect"]);
 const DEFAULT_TOKEN_ENV = Object.freeze({ "service-account": "OP_SERVICE_ACCOUNT_TOKEN", connect: "OP_CONNECT_TOKEN" });
+/** Every environment name that can hold the vault token: the two defaults and the block's own `tokenEnv`. One mapping, shared with the job environments that strip them. */
+export function vaultTokenNames(block) {
+	return [...new Set([...Object.values(DEFAULT_TOKEN_ENV), ...(typeof block?.tokenEnv === "string" ? [block.tokenEnv] : [])])];
+}
 const DEFAULT_CACHE_SECONDS = 60;
 const MAX_CACHE_SECONDS = 900;
 const READ_TIMEOUT_MS = 10_000;
