@@ -7,6 +7,7 @@
  * key name, the browser key, the service token, the names config lists as handed, the remote token, API keys and the
  * profile folder are removed. A job with no working folder runs in an empty scratch folder with instruction files off.
  */
+import { vaultTokenNames } from "../secret-adapters/onepassword.mjs";
 import nodeFs from "node:fs";
 import path from "node:path";
 import { READ_ONLY_TOOLS } from "../engine/guard.mjs";
@@ -57,8 +58,7 @@ export function childEnv(config, base, extra = {}) {
 	const names = new Set([...STRIPPED.filter((n) => !(config.ownLogin && (n === "CLAUDE_CODE_OAUTH_TOKEN" || n === "CLAUDE_CONFIG_DIR"))), ...config.handedKeyNames, config.browserKey, config.remote?.tokenField, config.service?.tokenField].filter(Boolean));
 	for (const name of Object.keys(env)) if (names.has(name) || config.keyPattern.test(name)) delete env[name];
 	// The vault tokens are read by the engine in its own process; no job needs them. GH_TOKEN and GITHUB_TOKEN stay for the gh wrapper.
-	delete env.OP_SERVICE_ACCOUNT_TOKEN;
-	delete env.OP_CONNECT_TOKEN;
+	for (const name of config.vaultTokenNames ?? vaultTokenNames(null)) delete env[name];
 	return { ...env, CLAUDE_CODE_PROMPT_CACHE_TTL: "5m", ...extra };
 }
 
