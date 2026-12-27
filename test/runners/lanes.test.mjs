@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { creditDeadlineMs, messageParams, messageVerdict, runCredit } from "../../src/runners/credit.mjs";
 import { readRefusals } from "../../src/engine/marks.mjs";
 import { DEFAULT_DISALLOWED_TOOLS } from "../../src/engine/settings.mjs";
-import { childEnv, classifyRun, parseClaudeJson, pluginsOff, poolArgs, runModel, runPool } from "../../src/runners/pool.mjs";
+import { childEnv, classifyRun, parseClaudeJson, PROBE_RULE, jobInput, pluginsOff, poolArgs, runModel, runPool } from "../../src/runners/pool.mjs";
 import { KEY_A, KEY_B, apiError, fakeFetch, preSocket, sseBody, testConfig, tmpDir } from "../engine/fixtures/helpers.mjs";
 
 const textEvents = (text, stop = "end_turn") => [
@@ -213,7 +213,7 @@ test("a pool job on the active login runs claude in a scratch folder with instru
 	assert.ok(fs.existsSync(seen.opts.cwd));
 	assert.equal(seen.opts.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, "1");
 	assert.equal(seen.opts.env.TEST_CREDIT_KEY_A, undefined);
-	assert.equal(seen.opts.input, "s\n\np");
+	assert.equal(seen.opts.input, `s\n\n${PROBE_RULE}\n\np`);
 	assert.equal(seen.opts.timeoutMs, 15 * 60 * 1000);
 });
 
@@ -329,4 +329,11 @@ test("limit-wording-session-limit-detected", () => {
 	// An answer that only mentions a session limit is still an answer.
 	const answer = "The doc says: when you've hit your session limit, wait for the reset. Then rerun the job and compare the outputs line by line.";
 	assert.equal(classifyRun({ code: 0, stdout: JSON.stringify([init, { type: "result", is_error: false, result: answer, modelUsage: { "model-main": {} } }]) }, "model-main").outcome, "ok");
+});
+
+test("a pool job with no tool allowance carries the probe rule that names the missing tool; a text-only job does not", () => {
+	const input = jobInput({ kind: "judgment", system: "sys", prompt: "read the live log" });
+	assert.equal(input, `sys\n\n${PROBE_RULE}\n\nread the live log`);
+	assert.match(input, /names the tool you lack \(Bash\)/);
+	assert.equal(jobInput({ kind: "mechanical", textOnly: true, prompt: "p" }), "p");
 });
