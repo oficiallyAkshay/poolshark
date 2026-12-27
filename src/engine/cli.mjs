@@ -105,9 +105,11 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 	// Every stderr line is scrubbed of the key values this call walked and of any credential shape.
 	const io = { ...rawIo, stderr: (text) => rawIo.stderr(redactLine(text, keyWalk.seenValues?.() ?? [])) };
 	const fetch = deps.fetch ?? globalThis.fetch;
-	// A usage error on a known command shows that command's usage line; with no known command, the whole help.
+	// A usage error shows the cause, that command's own usage (a one-line shape when no command is known) and a pointer to help.
 	const usage = (why) => {
-		io.stderr(`[${config.name}] ${why}\n${usageLine(config, command) ?? helpText(config)}\n`);
+		const own = usageLine(config, command);
+		const shown = own ?? `usage: ${config.name} <command> [options]`;
+		io.stderr(`[${config.name}] ${why}\n${shown}\nrun \`${config.name} help\` for every command\n`);
 		return EXIT.USAGE;
 	};
 	if (command === undefined) return usage("a command is needed");
