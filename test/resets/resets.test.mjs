@@ -420,3 +420,11 @@ test("ask mode: a dry run makes no request and plans only an approved, due claim
 test("listText with no login says so, never an empty line", () => {
 	assert.match(listText([]), /no login/);
 });
+
+test("a refused answer to a reset request names the next command to run", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "resets-words-"));
+	const none = answerRequest(dir, "missing-id", true, NOW);
+	assert.equal(none.ok, false);
+	assert.match(none.message, /poolshark resets requests/);
+	assert.doesNotMatch(none.message, /^no request \S+$/);
+});
