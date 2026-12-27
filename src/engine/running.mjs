@@ -18,7 +18,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { EVENT_LANES } from "./events.mjs";
 import { withLock } from "./lock.mjs";
-import { JOB_ID_RE } from "./remote.mjs";
+import { JOB_ID_RE, serviceHeaders } from "./remote.mjs";
 import { writeState } from "./state-file.mjs";
 
 const RUNNING_FILE = "credit-running.json";
@@ -115,7 +115,7 @@ export function createPublisher(d) {
 		if (!token) return;
 		await d.fetch(`${remote.url}/credit-running`, {
 			method: "POST",
-			headers: { authorization: `Bearer ${token}`, "x-protocol-version": "1", "content-type": "application/json" },
+			headers: serviceHeaders(token, true),
 			body: JSON.stringify(body),
 			signal: AbortSignal.timeout(POST_TIMEOUT_MS),
 		});
