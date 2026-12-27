@@ -383,3 +383,13 @@ test("pruneIntents deletes a done, failed, malformed or empty intent file older 
 	const { config: empty } = setup();
 	assert.equal(await pruneIntents(empty), 0, "no intents folder prunes nothing");
 });
+
+test("collect on an open intent with no batch past its window sends no request and keeps the intent", async () => {
+	const s = setup();
+	s.writeIntent({});
+	s.clock.t = T0 + WINDOW_MS * 3;
+	const r = await s.collect(s.id);
+	assert.equal(r.outcome, "pending");
+	assert.equal(s.api.submits, 0);
+	assert.equal((await readIntent(s.config, s.id)).state, "open");
+});
