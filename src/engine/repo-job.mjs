@@ -5,7 +5,7 @@
  *
  * The job runs in a fresh clone of the branch, taken from the `origin` of the folder it is started in (that origin's last
  * part must be the --repo name). A pre-push hook lets the job push only that branch, never a delete. After an ok run,
- * commits the agent made and did not push are pushed to that branch. A job on the default branch (`main` or `master`, a
+ * commits the agent made and did not push are fetched into the caller's folder and pushed from there to that branch. A job on the default branch (`main` or `master`, a
  * caller's run with no branch of its own) is read only: its hook refuses every push, and nothing is pushed after it. A stderr line `job <id> is running` names the job;
  * `<stateDir>/jobs/<id>.json` holds its process id while it runs, and `cancel <id>` stops that process and its children.
  * The clone, the hook and the record are removed when the job ends.
@@ -48,7 +48,7 @@ const repoName = (url) =>
 
 /**
  * Make the job's checkout. Returns `{ usage }` (the call is not taken, exit 2) or the work:
- * `{ id, dir, env, brief, start, cleanup }`. `d`: { config, exec, env }. `announce(id)` runs once the job can be cancelled,
+ * `{ id, dir, owner, env, brief, start, cleanup }`. `d`: { config, exec, env }. `announce(id)` runs once the job can be cancelled,
  * before the clone, so a caller that stops the job at once still has its id.
  */
 export async function prepareRepoJob(job, d, { cwd, pid = process.pid, announce = () => {} }) {
@@ -81,16 +81,22 @@ export async function prepareRepoJob(job, d, { cwd, pid = process.pid, announce 
 	const start = String((await git(["-C", dir, "rev-parse", "HEAD"])).stdout ?? "").trim();
 	const push = readOnly ? `Branch: ${job.branch}. Push nothing: every push is refused.` : `Push branch: ${job.branch}. This is the only branch you may push; push with \`git push origin HEAD:${job.branch}\`.`;
 	const brief = `${push}\nWork path: ${dir}. Do all work there.\n\n`;
-	return { id, dir, env, brief, start, readOnly, cleanup };
+	return { id, dir, owner: cwd, env, brief, start, readOnly, cleanup };
 }
 
-/** Push the commits the job made and did not push. Returns null, or why the push failed. */
+/**
+ * Push the commits the job made and did not push. Returns null, or why the push failed. The commits are fetched into the
+ * caller's own folder and pushed from there: git never runs inside the clone the job could edit, so a setting planted in
+ * its .git/config runs nothing.
+ */
 export async function pushRepoJob(job, work, d) {
-	const git = (args) => d.exec("git", ["-C", work.dir, ...args], { env: { ...work.env, GIT_TERMINAL_PROMPT: "0" }, timeoutMs: GIT_TIMEOUT_MS });
 	if (work.readOnly) return null;
-	const head = String((await git(["rev-parse", "HEAD"])).stdout ?? "").trim();
+	const git = (args) => d.exec("git", ["-C", work.owner, ...args], { env: { ...work.env, GIT_TERMINAL_PROMPT: "0" }, timeoutMs: GIT_TIMEOUT_MS });
+	const fetched = await git(["fetch", "--quiet", "--no-tags", work.dir, "HEAD"]);
+	if (fetched.code !== 0) return `branch ${job.branch} could not be pushed: the job's commits could not be fetched`;
+	const head = String((await git(["rev-parse", "FETCH_HEAD"])).stdout ?? "").trim();
 	if (!head || head === work.start) return null;
-	const pushed = await git(["push", "--quiet", "origin", `HEAD:refs/heads/${job.branch}`]);
+	const pushed = await git(["push", "--quiet", "origin", `${head}:refs/heads/${job.branch}`]);
 	if (pushed.code === 0) return null;
 	const said = String(pushed.stderr ?? "").split("\n").find((l) => l.trim()) ?? `exit ${pushed.code}`;
 	return `branch ${job.branch} could not be pushed: ${said.trim().slice(0, 200)}`;

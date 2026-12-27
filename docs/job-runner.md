@@ -12,7 +12,7 @@ poolshark cancel <id>
 - The prompt comes on stdin. The answer goes to stdout.
 - A stderr line `job <id> is running` names the job. `cancel <id>` takes that id.
 - Run the command in a clone of the repository. Its `origin` remote is where the branch comes from and where it goes back to. `<name>` is the last part of that address, without `.git`.
-- The job runs in a fresh clone of `<branch>`, in a temporary folder. A pre-push hook lets it push only `<branch>`, and never delete a branch. After an ok run, poolshark pushes the commits the agent made and did not push. The clone is removed when the job ends.
+- The job runs in a fresh clone of `<branch>`, in a temporary folder. A pre-push hook is a seatbelt, not a guard: it keeps an honest job to `<branch>` and never a delete, but `--no-verify` skips it, so the remote's branch rules are the guard. After an ok run, poolshark fetches the commits the agent made and did not push into your own folder and pushes them from there, never from the clone. The clone is removed when the job ends.
 - `cancel <id>` stops the job's process group (a stop signal, then a kill after 10 seconds) and exits 0. The branch stays as it is.
 
 | Exit | Meaning |
