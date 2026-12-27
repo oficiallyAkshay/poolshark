@@ -123,6 +123,9 @@ export async function cancelRepoJob(config, id, { waitMs = CANCEL_WAIT_MS, sleep
 	} catch {
 		return null;
 	}
+	// A hand-made or old record must never point the recursive delete outside the state folder.
+	const inside = (p) => p === undefined || (typeof p === "string" && path.isAbsolute(p) && !path.relative(config.stateDir, p).startsWith(".."));
+	if (!inside(rec?.dir) || !inside(rec?.hooks)) return { state: "refused" };
 	const pid = Number(rec?.pid);
 	if (!(pid > 1) || !pidAlive(pid)) {
 		fs.rmSync(jobFile(config, id), { force: true });
