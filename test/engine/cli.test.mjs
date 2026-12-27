@@ -77,13 +77,13 @@ test("a usage error on a known command prints the error and only that command's 
 	const config = testConfig({ help: "usage: lanes run --kind <kind>\n       lanes keys [--json]\n       lanes collect <id> | wait <id>\n       lanes help\nexit codes: 0 done" });
 	const bad = capture();
 	assert.equal(await main(["keys", "--all"], { config, deps: deps(), io: bad.io }), EXIT.USAGE);
-	assert.equal(bad.stderr, "[lanes] unknown argument --all\nusage: lanes keys [--json]\n");
+	assert.equal(bad.stderr, "[lanes] unknown argument --all\nusage: lanes keys [--json]\nrun `lanes help` for every command\n");
 	const wait = capture();
 	assert.equal(await main(["wait"], { config, deps: deps(), io: wait.io }), EXIT.USAGE);
-	assert.equal(wait.stderr, "[lanes] wait needs a job id (12 hex characters)\nusage: lanes collect <id> | wait <id>\n");
+	assert.equal(wait.stderr, "[lanes] wait needs a job id (12 hex characters)\nusage: lanes collect <id> | wait <id>\nrun `lanes help` for every command\n");
 	const odd = capture();
 	assert.equal(await main(["fly"], { config, deps: deps(), io: odd.io }), EXIT.USAGE);
-	assert.match(odd.stderr, /exit codes: 0 done/);
+	assert.equal(odd.stderr, "[lanes] unknown command fly\nusage: lanes <command> [options]\nrun `lanes help` for every command\n");
 });
 
 function fakeProc({ argv, stdin = "", env = {} }) {
@@ -201,6 +201,8 @@ test("seed and credit-running are unknown commands: exit 2 with the help text", 
 		assert.equal(await main([command], { config: testConfig(), deps: deps(), io: out.io }), EXIT.USAGE);
 		assert.match(out.stderr, new RegExp(`unknown command ${command}`));
 		assert.match(out.stderr, /usage:/);
+		assert.ok(out.stderr.trim().split("\n").length <= 9, "a cause line and a short usage");
+		assert.match(out.stderr, /help` for every command/);
 	}
 });
 
