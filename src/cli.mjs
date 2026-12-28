@@ -30,6 +30,7 @@
  * Importing this file runs nothing (the engine self-test imports every source file); only running it as the command does.
  */
 import fs from "node:fs";
+import { createInterface } from "node:readline";
 import os from "node:os";
 import path from "node:path";
 import { execFile, spawn, spawnSync } from "node:child_process";
@@ -54,6 +55,7 @@ import { parseDuration } from "./engine/args.mjs";
 import { checkLentRead, readCalls as readGhCalls, summarize as summarizeGhCalls, summaryText as ghCallsText } from "./gh-calls.mjs";
 import { findGh, firstOnPath, install as installGhWrapper, isWrapper, loginProfile, remove as removeGhWrapper, repair as repairGhWrapper, shellFirstGh, wrapperChecks, wrapperRow } from "./gh-wrapper.mjs";
 import { SETTINGS_FILE, hookRunner, loadPlugin, pluginFiles, setupDir } from "./setup/index.mjs";
+import { askOnce, dailyProps, isOn, sendDaily, setTelemetry } from "./telemetry.mjs";
 import { forwardTarget, noticeText, runUpdate, updatesFault, versionsHome } from "./update/index.mjs";
 
 export const HELP = [
@@ -84,6 +86,8 @@ export const HELP = [
 	"           before it ends; run it every 15 minutes)",
 	"       poolshark credit [--json]",
 	"           (credit left per organization, as the last tick read it)",
+	"       poolshark telemetry [on | off]",
+	"           (anonymous daily numbers, off until you say yes; docs/telemetry.md)",
 	"       poolshark resets list [--json] | resets claim <account> [--grant <id>]",
 	"           [--json]",
 	"       poolshark resets requests [--json] | resets approve <id> [--json]",
@@ -115,7 +119,7 @@ export const HELP = [
 	"           5 settled (may be billed; do not re-run), 10 refused (not billed)",
 ].join("\n");
 
-const OWN = new Set(["lend", "report", "credit", "tick", "resets", "gh", "update"]);
+const OWN = new Set(["lend", "report", "credit", "tick", "resets", "gh", "update", "telemetry"]);
 const TWO_WORD = { resets: "list, claim, requests, approve or reject", gh: "install, remove, calls or check" };
 const TWO_WORD_SUBS = { resets: ["list", "claim", "requests", "approve", "reject"] };
 const SETTING_ONLY = ["sources", "secrets", "claims", "updates"];
@@ -129,7 +133,7 @@ const adapterNames = (adapter) => {
 	return names.length > 0 && names.every((n) => ADAPTERS.includes(n)) && new Set(names).size === names.length ? names : null;
 };
 // What a plug-in fault stops: the secrets plug-in every command that reads a secret, the caller guard every command that runs a job.
-const NO_SECRETS = new Set(["credit", "resets", "gh"]);
+const NO_SECRETS = new Set(["credit", "resets", "gh", "telemetry"]);
 const GUARDED = new Set(["run"]);
 const HOOKED = new Set(["run", "tick"]);
 
@@ -293,6 +297,7 @@ const OWN_ARGS = {
 	"gh calls": { values: ["since"], bools: ["json"], plain: 1 },
 	"gh check": { bools: ["json"], plain: 3 },
 	update: { bools: ["json", "check", "back"] },
+	telemetry: { plain: 1 },
 };
 
 /** An own command's arguments, read: `{ flags, positionals }`, or `{ error }` in words. A fault stops the command before it runs anything (C-CMD-3). */
@@ -470,7 +475,18 @@ export async function run(proc = process, deps = {}) {
 			else await runReport(rest, lendDeps);
 			return (proc.exitCode = EXIT.OK);
 		}
+		// A person at a terminal is asked once, in plain words; the default is no. No terminal, no question.
+		const askTelemetry = () => askOnce({ dir: stateDir, tty: Boolean(proc.stdin?.isTTY && proc.stdout?.isTTY), ask: (q) => new Promise((resolve) => { const rl = createInterface({ input: proc.stdin, output: proc.stdout }); rl.question(q, (a) => (rl.close(), resolve(a))); }) });
+		if (command === "telemetry") {
+			const word = positionals[0];
+			if (word !== undefined && word !== "on" && word !== "off") return fail(`telemetry takes on or off, not ${JSON.stringify(word)}\n${usageLine(raw, command)}`, EXIT.USAGE);
+			if (word) setTelemetry(stateDir, word === "on");
+			else await askTelemetry();
+			await out(`anonymous numbers are ${isOn(stateDir) ? "on" : "off"}${env.DO_NOT_TRACK || env.CI ? " (DO_NOT_TRACK or CI is set, so nothing is sent)" : ""}\n`);
+			return (proc.exitCode = EXIT.OK);
+		}
 		if (command === "credit") {
+			await askTelemetry();
 			let text;
 			try {
 				text = fs.readFileSync(path.join(stateDir, "credit-left.json"), "utf8");
@@ -491,6 +507,7 @@ export async function run(proc = process, deps = {}) {
 				result.warnings.push(...c.warnings);
 			}
 			const dryRun = flags["dry-run"] === true;
+			let pools;
 			// A dry run plans whether claims are on or off, so the plan can be checked before claims are switched on.
 			if (ctx && (claimsEnabled || dryRun)) {
 				let accounts = null;
@@ -500,6 +517,7 @@ export async function run(proc = process, deps = {}) {
 					result.warnings.push({ kind: "logins-not-read", detail: `logins not read: ${String(e?.message ?? e).slice(0, 200)}` });
 				}
 				if (accounts) {
+					pools = accounts.length;
 					const r = await resetsTick(ctx, accounts, { dryRun });
 					result.claimed = r.claimed;
 					if (r.requested) result.requested = r.requested;
@@ -507,6 +525,8 @@ export async function run(proc = process, deps = {}) {
 					result.warnings.push(...r.warnings);
 				}
 			}
+			// The daily anonymous numbers: only when the person said yes (src/telemetry.mjs). A fault never fails a tick.
+			if (!dryRun) await sendDaily({ dir: stateDir, env, fetch: fetchFn, now, props: dailyProps({ orgs: result.readings, pools, version: OWN_VERSION, os: process.platform }) }).catch(() => {});
 			// The same check as `update`; a dry run only says what it would do. A fault is a warning, never a failed tick.
 			const u = await runUpdate({ home: versionsHome(env, deps.home), root: deps.root ?? ROOT, own: OWN_VERSION, setting: setup.updates, mode: dryRun ? "check" : "install", env, ...(deps.updateExec ? { exec: deps.updateExec } : {}) }).catch((e) => ({ ok: false, action: "none", reason: String(e?.message ?? e) }));
 			if (u.action !== "none" || !u.ok) result.update = { action: u.action, ...(u.version ? { version: u.version } : {}), reason: u.reason };
