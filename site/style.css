@@ -407,3 +407,9 @@ h2{font-size:clamp(32px,4.2vw,58px);max-width:16em}
 }
 @media (max-width:420px){.top-nav a:not(.btn){display:none}.cost-fig{font-size:10.2vw}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.rt-replay{display:none}.js [data-reveal] .keychip{opacity:1}}
+.nums{padding:72px 0;border-top:1px solid var(--line)}
+.nums h2{font-size:38px;margin:0 0 24px}
+.nums .s{font-size:30px;line-height:1.45;letter-spacing:-.02em;max-width:900px;margin:0}
+.nums .s b{color:var(--teal-text);border-bottom:3px solid var(--teal)}
+.nums .s b.na{color:var(--mute);border-color:var(--line);font-weight:500;font-size:.7em}
+.nums .fine{color:var(--mute);font-size:14px;margin-top:24px}
