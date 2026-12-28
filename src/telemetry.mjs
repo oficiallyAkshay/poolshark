@@ -13,10 +13,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { writeState } from "./engine/state-file.mjs";
 
-export const ENDPOINT = "https://us.i.posthog.com/i/v0/e/";
+const ENDPOINT = "https://us.i.posthog.com/i/v0/e/";
 // PostHog's public, write-only project key, the one the other products use: anyone may read it, and it can only add events.
 export const KEY = "phc_BGLN5bXDwYbwdzkzci7L2tNbyWXtUfwokDRhP6TG5w2Q";
-export const TIMEOUT_MS = 3000;
+const TIMEOUT_MS = 3000;
 export const COMMON = Object.freeze({ product: "poolshark", schema_version: 1, $process_person_profile: false, $geoip_disable: true });
 
 const SYSTEMS = ["darwin", "linux", "win32"];
@@ -64,7 +64,7 @@ export function setTelemetry(dir, on) {
 
 const set = (v) => typeof v === "string" && v !== "" && !/^(0|false)$/i.test(v);
 /** True when the environment says never send: DO_NOT_TRACK, or CI. */
-export const blocked = (env) => set(env.DO_NOT_TRACK) || set(env.CI);
+const blocked = (env) => set(env.DO_NOT_TRACK) || set(env.CI);
 
 const QUESTION = "Share anonymous usage numbers with the maintainer (a daily count of credit used, pools and keys; never a job, account or key name; see docs/telemetry.md)? [y/N] ";
 
