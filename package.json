@@ -27,7 +27,8 @@
     "acceptance:update": "node --test test/acceptance/update.acceptance.mjs",
     "test:acceptance-providers": "node --test test/acceptance/providers.acceptance.mjs",
     "acceptance:private-setup": "node --test test/private-setup.test.mjs",
-    "acceptance:machines": "node scripts/acceptance-machines.mjs"
+    "acceptance:machines": "node scripts/acceptance-machines.mjs",
+    "preview": "node scripts/preview.mjs"
   },
   "engines": {
     "node": ">=22"
