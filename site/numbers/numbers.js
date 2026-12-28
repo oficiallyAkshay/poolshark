@@ -18,11 +18,21 @@
     return out;
   }
 
+  // 930 -> "930", 4900 -> "4.9k", 186400 -> "186k", 2500000 -> "2.5m".
+  function short(v) {
+    var n = Math.round(v);
+    if (n < 1000) return String(n);
+    var unit = n >= 999500 ? 'm' : 'k', d = unit === 'm' ? 1e6 : 1e3;
+    var x = n / d, s = x < 10 ? (Math.round(x * 10) / 10).toString() : String(Math.round(x));
+    return s + unit;
+  }
+
   function show(k, v) {
     if (v === null) return null;
-    var s = Math.round(v).toLocaleString('en-US');
-    return k === 'credit' ? '$' + s : s;
+    return (k === 'credit' ? '$' : '') + short(v);
   }
+
+  function state(totals) { return totals.credit === null ? 'empty' : 'full'; }
 
   function load(fetchFn) {
     return fetchFn(URL, { cache: 'no-store' })
@@ -36,11 +46,13 @@
       if (!el) return;
       var t = show(k, totals[k]);
       el.textContent = t === null ? 'not enough data yet' : t;
-      el.className = t === null ? 'na' : '';
+      el.classList.toggle('na-none', t === null);
     });
+    var sec = doc.getElementById('numbers');
+    if (sec) sec.setAttribute('data-state', state(totals));
   }
 
-  var api = { URL: URL, read: read, show: show, load: load, paint: paint };
+  var api = { URL: URL, read: read, short: short, show: show, state: state, load: load, paint: paint };
   root.PoolsharkNumbers = api;
   if (root.document && root.fetch) load(root.fetch.bind(root)).then(function (t) { paint(root.document, t); });
 })(typeof window !== 'undefined' ? window : globalThis);
