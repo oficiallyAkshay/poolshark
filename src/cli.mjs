@@ -55,7 +55,7 @@ import { parseDuration } from "./engine/args.mjs";
 import { checkLentRead, readCalls as readGhCalls, summarize as summarizeGhCalls, summaryText as ghCallsText } from "./gh-calls.mjs";
 import { findGh, firstOnPath, install as installGhWrapper, isWrapper, loginProfile, remove as removeGhWrapper, repair as repairGhWrapper, shellFirstGh, wrapperChecks, wrapperRow } from "./gh-wrapper.mjs";
 import { SETTINGS_FILE, hookRunner, loadPlugin, pluginFiles, setupDir } from "./setup/index.mjs";
-import { askOnce, dailyProps, isOn, sendDaily, setTelemetry } from "./telemetry.mjs";
+import { askOnce, dailyProps, faultClass, isOn, sendDaily, sendFault, setTelemetry } from "./telemetry.mjs";
 import { forwardTarget, noticeText, runUpdate, updatesFault, versionsHome } from "./update/index.mjs";
 
 export const HELP = [
@@ -538,6 +538,8 @@ export async function run(proc = process, deps = {}) {
 			}
 			// A dry run deletes nothing: old batch intents go on the next real tick.
 			if (!dryRun) await pruneIntents(raw, now());
+			// A fault goes out as a class and a place only (src/telemetry.mjs); a send fault never fails a tick.
+			if (!dryRun) for (const w of result.warnings) await sendFault({ dir: stateDir, env, fetch: fetchFn, now, cls: faultClass(String(w.kind)), place: `tick:${w.kind}` }).catch(() => {});
 			// A warning is also an event line (C-EVT-4); a dry run writes no event.
 			if (!dryRun) for (const w of result.warnings) appendEvent(raw.eventsDir, { type: "warning", kind: w.kind, detail: w.detail }, Date.parse(result.at));
 		if (!dryRun) for (const w of result.warnings) await hook("warning", { at: result.at, kind: w.kind, detail: w.detail });
