@@ -1,7 +1,7 @@
 /**
  * src/telemetry.mjs: opt-in anonymous numbers, off until a person says yes.
  *
- * Two events. `daily_report`: at most once a UTC day, sent from `poolshark tick`. `fault`: a cause class and a code place,
+ * Two events. `daily_report`: once the last one is 20 hours old, sent by any command an install runs (so a running install reports every day, with no tick job needed). `fault`: a cause class and a code place,
  * at most once an hour for each class, sent when a tick meets a warning. Nothing is sent when the choice is
  * missing or off, when DO_NOT_TRACK is set, or in CI. EVENTS lists every field and the check its value must pass;
  * `clean` drops anything else, so no job text, account or key name can leave. docs/telemetry.md lists the same
@@ -34,7 +34,6 @@ export const EVENTS = {
 		credit_used_usd: (v) => typeof v === "number" && Number.isFinite(v) && v >= 0,
 		pools: isCount,
 		keys: isCount,
-		diag_schema: (v) => v === 1,
 	},
 	fault: {
 		class: (v) => CLASSES.includes(v),
@@ -90,7 +89,7 @@ export function dailyProps({ orgs = [], pools, version, os }) {
 	const list = Array.isArray(orgs) ? orgs : [];
 	const used = list.reduce((t, o) => t + (typeof o?.spend_usd === "number" ? o.spend_usd : 0), 0);
 	const keys = list.reduce((t, o) => t + (Array.isArray(o?.keys) ? o.keys.length : 0), 0);
-	return { version, os, credit_used_usd: Math.round(used * 100) / 100, ...(isCount(pools) ? { pools } : {}), keys, diag_schema: 1 };
+	return { version, os, credit_used_usd: Math.round(used * 100) / 100, ...(isCount(pools) ? { pools } : {}), keys };
 }
 
 function installId(dir) {
@@ -103,19 +102,21 @@ function installId(dir) {
 	return id;
 }
 
-/** Send the daily event, only when on, not blocked and not yet sent today. Never throws; a failed send is dropped. */
+const DAILY_GAP_MS = 20 * 3600_000;
+
+/** Send the daily event, only when on, not blocked and the last one is 20 hours old or more. Never throws; a failed send is dropped. */
 export async function sendDaily({ dir, env = process.env, fetch: doFetch = globalThis.fetch, now = Date.now, props }) {
 	if (!isOn(dir) || blocked(env)) return { sent: false };
-	const day = new Date(now()).toISOString().slice(0, 10);
 	try {
-		if (fs.readFileSync(dailyPath(dir), "utf8").trim() === day) return { sent: false };
+		const last = Number(fs.readFileSync(dailyPath(dir), "utf8").trim());
+		if (Number.isFinite(last) && now() - last < DAILY_GAP_MS && now() >= last) return { sent: false };
 	} catch {}
 	const properties = clean("daily_report", props);
 	try {
 		const body = { api_key: KEY, batch: [{ event: "daily_report", distinct_id: installId(dir), timestamp: new Date(now()).toISOString(), properties: { ...properties, ...COMMON } }] };
 		const r = await doFetch(ENDPOINT, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT_MS) });
 		if (!r.ok) return { sent: false };
-		writeState(dailyPath(dir), `${day}\n`);
+		writeState(dailyPath(dir), `${now()}\n`);
 		return { sent: true };
 	} catch {
 		return { sent: false };
