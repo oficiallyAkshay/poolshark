@@ -2,18 +2,16 @@
   'use strict';
   var URL = 'https://raw.githubusercontent.com/oficiallyAkshay/footfall/footfall/products/poolshark.json';
   var KEYS = ['installs', 'users', 'credit', 'pools', 'keys'];
-  var FIELDS = { installs: ['installs'], users: ['unique_users', 'users'], credit: ['credit_used_usd', 'credit_used'], pools: ['pools'], keys: ['keys'] };
+  // Where each number sits in the file: a group and a key, or a key of the file itself.
+  var FIELDS = { installs: ['installs_sending'], users: ['adoption', 'unique_users'], credit: ['impact', 'credit_used_usd'], pools: ['usage', 'pools'], keys: ['usage', 'keys'] };
 
-  // A total is a finite number of 0 or more. Anything else is unread: null, never 0.
+  // A total is a whole number of 0 or more. Anything else is unread: null, never 0.
   function read(data) {
-    var src = data && typeof data === 'object' ? (data.totals && typeof data.totals === 'object' ? data.totals : data) : {};
+    var src = data && typeof data === 'object' && data.status === 'ok' ? data : {};
     var out = {};
     KEYS.forEach(function (k) {
-      out[k] = null;
-      FIELDS[k].forEach(function (f) {
-        var v = src[f];
-        if (out[k] === null && typeof v === 'number' && isFinite(v) && v >= 0) out[k] = v;
-      });
+      var v = FIELDS[k].reduce(function (at, f) { return at && typeof at === 'object' ? at[f] : undefined; }, src);
+      out[k] = Number.isInteger(v) && v >= 0 ? v : null;
     });
     return out;
   }
