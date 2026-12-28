@@ -1,7 +1,8 @@
 /**
  * src/telemetry.mjs: opt-in anonymous numbers, off until a person says yes.
  *
- * One event, `daily_report`, at most once a UTC day, sent from `poolshark tick`. Nothing is sent when the choice is
+ * Two events. `daily_report`: at most once a UTC day, sent from `poolshark tick`. `fault`: a cause class and a code place,
+ * at most once an hour for each class, sent when a tick meets a warning. Nothing is sent when the choice is
  * missing or off, when DO_NOT_TRACK is set, or in CI. EVENTS lists every field and the check its value must pass;
  * `clean` drops anything else, so no job text, account or key name can leave. docs/telemetry.md lists the same
  * fields and a test compares the two. Installs and unique users are counted by PostHog from the random install id.
@@ -21,6 +22,8 @@ export const COMMON = Object.freeze({ product: "poolshark", schema_version: 1, $
 
 const SYSTEMS = ["darwin", "linux", "win32"];
 const isCount = (v) => Number.isInteger(v) && v >= 0;
+const CLASSES = ["logins", "update", "gh", "credit", "other"];
+const isPlace = (v) => typeof v === "string" && /^[a-z][a-z0-9-]{0,23}:[a-z][a-z0-9-]{0,31}$/.test(v);
 const isVersion = (v) => typeof v === "string" && /^\d{1,4}(\.\d{1,4}){0,2}(-[a-z]{1,10}\.\d{1,4})?$/.test(v);
 
 /** Every event, each field, and the check its value must pass. */
@@ -31,6 +34,11 @@ export const EVENTS = {
 		credit_used_usd: (v) => typeof v === "number" && Number.isFinite(v) && v >= 0,
 		pools: isCount,
 		keys: isCount,
+		diag_schema: (v) => v === 1,
+	},
+	fault: {
+		class: (v) => CLASSES.includes(v),
+		place: isPlace,
 	},
 };
 
@@ -43,6 +51,7 @@ export function clean(name, props) {
 const choicePath = (dir) => path.join(dir, "telemetry.json");
 const idPath = (dir) => path.join(dir, "telemetry-id");
 const dailyPath = (dir) => path.join(dir, "telemetry-daily");
+const faultPath = (dir, cls) => path.join(dir, `telemetry-fault-${cls}`);
 
 const readChoice = (dir) => {
 	try {
@@ -59,7 +68,7 @@ export const isOn = (dir) => readChoice(dir) === true;
 /** Save the choice. Off also deletes the install id and the day marker. */
 export function setTelemetry(dir, on) {
 	writeState(choicePath(dir), `${JSON.stringify({ metrics: on === true })}\n`);
-	if (!on) for (const f of [idPath(dir), dailyPath(dir)]) fs.rmSync(f, { force: true });
+	if (!on) for (const f of [idPath(dir), dailyPath(dir), ...CLASSES.map((c) => faultPath(dir, c))]) fs.rmSync(f, { force: true });
 }
 
 const set = (v) => typeof v === "string" && v !== "" && !/^(0|false)$/i.test(v);
@@ -81,7 +90,7 @@ export function dailyProps({ orgs = [], pools, version, os }) {
 	const list = Array.isArray(orgs) ? orgs : [];
 	const used = list.reduce((t, o) => t + (typeof o?.spend_usd === "number" ? o.spend_usd : 0), 0);
 	const keys = list.reduce((t, o) => t + (Array.isArray(o?.keys) ? o.keys.length : 0), 0);
-	return { version, os, credit_used_usd: Math.round(used * 100) / 100, ...(isCount(pools) ? { pools } : {}), keys };
+	return { version, os, credit_used_usd: Math.round(used * 100) / 100, ...(isCount(pools) ? { pools } : {}), keys, diag_schema: 1 };
 }
 
 function installId(dir) {
@@ -107,6 +116,29 @@ export async function sendDaily({ dir, env = process.env, fetch: doFetch = globa
 		const r = await doFetch(ENDPOINT, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT_MS) });
 		if (!r.ok) return { sent: false };
 		writeState(dailyPath(dir), `${day}\n`);
+		return { sent: true };
+	} catch {
+		return { sent: false };
+	}
+}
+
+/** The cause class of a tick warning, by its fixed kind. Anything not listed is `other`. */
+export const faultClass = (kind) => (/^logins/.test(kind) ? "logins" : /^update/.test(kind) ? "update" : /^gh/.test(kind) ? "gh" : /^credit/.test(kind) ? "credit" : "other");
+
+/** Send a fault: only a class and a code place (`<place>:<kind>`), when on and not blocked, at most once an hour for each class. Never throws. */
+export async function sendFault({ dir, env = process.env, fetch: doFetch = globalThis.fetch, now = Date.now, cls, place }) {
+	if (!isOn(dir) || blocked(env)) return { sent: false };
+	const properties = clean("fault", { class: cls, place });
+	if (Object.keys(properties).length !== 2) return { sent: false };
+	try {
+		const last = Number(fs.readFileSync(faultPath(dir, cls), "utf8").trim());
+		if (Number.isFinite(last) && now() - last < 3600_000 && now() >= last) return { sent: false };
+	} catch {}
+	try {
+		const body = { api_key: KEY, batch: [{ event: "fault", distinct_id: installId(dir), timestamp: new Date(now()).toISOString(), properties: { ...properties, ...COMMON } }] };
+		const r = await doFetch(ENDPOINT, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT_MS) });
+		if (!r.ok) return { sent: false };
+		writeState(faultPath(dir, cls), `${now()}\n`);
 		return { sent: true };
 	} catch {
 		return { sent: false };

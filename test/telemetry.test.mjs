@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { COMMON, EVENTS, KEY, askOnce, clean, dailyProps, isOn, sendDaily, setTelemetry } from "../src/telemetry.mjs";
+import { COMMON, EVENTS, KEY, askOnce, clean, dailyProps, faultClass, isOn, sendDaily, sendFault, setTelemetry } from "../src/telemetry.mjs";
 import { tmpDir } from "./support/tmp.mjs";
 
 const NOW = Date.parse("2026-12-20T10:00:00Z");
@@ -70,7 +70,7 @@ test("a field outside the list, or a value of the wrong kind, never leaves", () 
 
 test("the daily figures come from the last credit reading: dollars used and keys, with the pool count when known", () => {
 	const p = dailyProps({ orgs: [{ spend_usd: 10.25, keys: ["A", "B"] }, { spend_usd: null, keys: ["C"] }], pools: 4, version: "0.1.0", os: "linux" });
-	assert.deepEqual(p, { version: "0.1.0", os: "linux", credit_used_usd: 10.25, pools: 4, keys: 3 });
+	assert.deepEqual(p, { version: "0.1.0", os: "linux", credit_used_usd: 10.25, pools: 4, keys: 3, diag_schema: 1 });
 });
 
 test("the question asks once, defaults to no, and never asks without a terminal", async () => {
@@ -96,4 +96,29 @@ test("docs/telemetry.md lists every field of the code, and nothing else", () => 
 	assert.deepEqual(rows("Properties on every event"), Object.keys(COMMON).sort());
 	for (const name of Object.keys(EVENTS)) assert.deepEqual(rows(`\`${name}\``), Object.keys(EVENTS[name]).sort(), name);
 	assert.ok(doc.includes(KEY));
+});
+
+test("a fault event holds only its class and place, never a message, path or name, and goes once an hour for each class", async () => {
+	const dir = tmpDir("tele");
+	on(dir);
+	const s = spy();
+	const args = { dir, env: {}, fetch: s.fetch };
+	assert.equal((await sendFault({ ...args, now: () => NOW, cls: "update", place: "tick:update-failed" })).sent, true);
+	assert.equal((await sendFault({ ...args, now: () => NOW + 60_000, cls: "update", place: "tick:update-failed" })).sent, false);
+	assert.equal((await sendFault({ ...args, now: () => NOW + 60_000, cls: "gh", place: "tick:gh-not-repaired" })).sent, true);
+	assert.equal((await sendFault({ ...args, now: () => NOW + 3600_000, cls: "update", place: "tick:update-failed" })).sent, true);
+	const p = s.calls[0].body.batch[0].properties;
+	assert.equal(s.calls[0].body.batch[0].event, "fault");
+	assert.deepEqual(Object.keys(p).filter((k) => !Object.hasOwn(COMMON, k)).sort(), ["class", "place"]);
+	// outside the list, or a message, path, account or key name: nothing leaves
+	for (const [cls, place] of [["update", "/Users/me/.poolshark:crash"], ["update", "tick:update failed: ENOENT /home/me"], ["me@example.com", "tick:x"], ["update", "tick:" + "a".repeat(40)], ["update", "nocolon"]]) {
+		assert.equal((await sendFault({ ...args, now: () => NOW + 9e9, cls, place })).sent, false, `${cls} ${place}`);
+	}
+	assert.deepEqual(clean("fault", { class: "update", place: "tick:x-y", message: "boom", path: "/a" }), { class: "update", place: "tick:x-y" });
+	const off = tmpDir("tele");
+	assert.equal((await sendFault({ dir: off, env: {}, fetch: s.fetch, now: () => NOW, cls: "gh", place: "tick:x" })).sent, false);
+	assert.equal(faultClass("update-failed"), "update");
+	assert.equal(faultClass("whatever"), "other");
+	setTelemetry(dir, false);
+	assert.equal(fs.existsSync(path.join(dir, "telemetry-fault-update")), false);
 });
