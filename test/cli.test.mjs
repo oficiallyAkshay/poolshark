@@ -889,3 +889,15 @@ test("a resets subcommand with missing arguments shows only its own usage, with 
 		assert.doesNotMatch(proc.err, /usage: \||^usage:.*(resets list|resets requests|reject.*approve|approve.*reject)/m, argv.join(" "));
 	}
 });
+
+test("a command that is not tick sends the daily report once when the numbers are on, so an install in use reports every day", async () => {
+	const dir = setup();
+	fs.writeFileSync(path.join(dir, "telemetry.json"), '{"metrics":true}\n');
+	const env = { POOLSHARK_STATE_DIR: dir };
+	const posts = [];
+	const fetch = async (url, o) => (String(url).includes("posthog") ? (posts.push(JSON.parse(o.body)), { ok: true }) : { ok: true, status: 200, text: async () => "{}", json: async () => ({}) });
+	for (const t of [NOW, NOW + HOUR]) assert.equal(await run(fakeProc(["status", "--json"], env), { env, fetch, now: () => t }), 0);
+	assert.equal(posts.length, 1);
+	assert.equal(posts[0].batch[0].event, "daily_report");
+	assert.deepEqual(Object.keys(posts[0].batch[0].properties).filter((k) => !k.startsWith("$")).sort(), ["credit_used_usd", "keys", "os", "product", "schema_version", "version"]);
+});

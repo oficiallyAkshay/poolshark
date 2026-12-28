@@ -70,7 +70,7 @@ test("a field outside the list, or a value of the wrong kind, never leaves", () 
 
 test("the daily figures come from the last credit reading: dollars used and keys, with the pool count when known", () => {
 	const p = dailyProps({ orgs: [{ spend_usd: 10.25, keys: ["A", "B"] }, { spend_usd: null, keys: ["C"] }], pools: 4, version: "0.1.0", os: "linux" });
-	assert.deepEqual(p, { version: "0.1.0", os: "linux", credit_used_usd: 10.25, pools: 4, keys: 3, diag_schema: 1 });
+	assert.deepEqual(p, { version: "0.1.0", os: "linux", credit_used_usd: 10.25, pools: 4, keys: 3 });
 });
 
 test("the question asks once, defaults to no, and never asks without a terminal", async () => {
@@ -121,4 +121,16 @@ test("a fault event holds only its class and place, never a message, path or nam
 	assert.equal(faultClass("whatever"), "other");
 	setTelemetry(dir, false);
 	assert.equal(fs.existsSync(path.join(dir, "telemetry-fault-update")), false);
+});
+
+test("the daily event holds only the listed fields and is sent again 21 hours later on the same UTC day", async () => {
+	const dir = tmpDir("tele");
+	on(dir);
+	const s = spy();
+	const t0 = Date.parse("2026-12-20T01:00:00Z");
+	assert.equal((await sendDaily({ dir, env: {}, fetch: s.fetch, now: () => t0, props: { ...props, job_text: "x", diag_schema: 1 } })).sent, true);
+	assert.equal((await sendDaily({ dir, env: {}, fetch: s.fetch, now: () => t0 + 19 * 3600_000, props })).sent, false);
+	assert.equal((await sendDaily({ dir, env: {}, fetch: s.fetch, now: () => t0 + 21 * 3600_000, props })).sent, true);
+	const keys = Object.keys(s.calls[0].body.batch[0].properties).filter((k) => !k.startsWith("$")).sort();
+	assert.deepEqual(keys, ["credit_used_usd", "keys", "os", "pools", "product", "schema_version", "version"]);
 });
