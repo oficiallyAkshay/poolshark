@@ -39,13 +39,24 @@ at most once a UTC day, with a timeout of 3 seconds. A send that fails is droppe
 | `credit_used_usd` | dollars of grant credit spent, from the last credit reading, added up over all organizations |
 | `pools` | how many Claude logins the pool holds, when the tick could read them |
 | `keys` | how many credit keys are under management |
+| `diag_schema` | `1`: the version of the fault event below |
+
+### `fault`
+
+Sent when a tick meets a warning, at most once an hour for each class. It holds a cause class and a code
+place, nothing else.
+
+| Property | Value |
+|---|---|
+| `class` | `logins`, `update`, `gh`, `credit` or `other` |
+| `place` | a code place, `<place>:<kind>`, such as `tick:update-failed`: lower-case letters, digits and hyphens only |
 
 Installs and unique users are not fields. PostHog counts them from the install id, one per install.
 A value that is not known, or is not of the kind listed, is left out.
 
 ### Never sent
 
-A job text, a prompt, an account, an email address, a key name, an organization name, a path, a repository
+A job text, a prompt, a fault message, an account, an email address, a key name, an organization name, a path, a repository
 name or an error message. Every value is a number, a version number or a word from the fixed list above;
 the code drops anything else.
 
