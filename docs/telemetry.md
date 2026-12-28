@@ -18,8 +18,8 @@ that cannot be read or any other value means off. `DO_NOT_TRACK` set to anything
 ## What is sent
 
 One JSON `POST` over HTTPS to PostHog Cloud (US), `https://us.i.posthog.com/i/v0/e/`:
-`{api_key, batch}`, with one entry `{event, distinct_id, timestamp, properties}`. `poolshark tick` sends it
-at most once a UTC day, with a timeout of 3 seconds. A send that fails is dropped and never tried again.
+`{api_key, batch}`, with one entry `{event, distinct_id, timestamp, properties}`. Any `poolshark` command
+you run, and `poolshark tick`, sends it when the last one is 20 hours old or more, with a timeout of 3 seconds. A send that fails is dropped and never tried again.
 
 ### Properties on every event
 
@@ -39,7 +39,6 @@ at most once a UTC day, with a timeout of 3 seconds. A send that fails is droppe
 | `credit_used_usd` | dollars of grant credit spent, from the last credit reading, added up over all organizations |
 | `pools` | how many Claude logins the pool holds, when the tick could read them |
 | `keys` | how many credit keys are under management |
-| `diag_schema` | `1`: the version of the fault event below |
 
 ### `fault`
 

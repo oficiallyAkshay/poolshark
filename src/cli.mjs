@@ -389,6 +389,16 @@ export async function run(proc = process, deps = {}) {
 	const accountsOf = async () => loadAccounts(accountsSource, deps.exec, await plugin("accounts", true));
 	const ctx = hasResets(accountsSource, Boolean(plugins.accounts)) ? makeContext({ beta: accountsSource.beta, claudeVersion: accountsSource.claudeVersion, stateDir, eventsDir: raw.eventsDir, fetch: fetchFn, now, mode: claimsMode, ...(accountsSource.api ? { api: accountsSource.api } : {}) }) : null;
 
+	// The daily anonymous numbers go out from any command an install runs, not only `tick`, so an install in use reports every
+	// day whether or not a tick job is set up. A tick sends its own, with fresher figures. Only when the person said yes.
+	if (!helpOnly && argv[0] !== "tick" && argv[0] !== "telemetry") {
+		let orgs = [];
+		try {
+			orgs = JSON.parse(fs.readFileSync(path.join(stateDir, "credit-left.json"), "utf8")).orgs;
+		} catch {}
+		await sendDaily({ dir: stateDir, env, fetch: fetchFn, now, props: dailyProps({ orgs, version: OWN_VERSION, os: process.platform }) }).catch(() => {});
+	}
+
 	// Help works on every command (contract section 2): it is checked before this file's own commands run anything.
 	if (!OWN.has(argv[0]) || wantsHelp(argv)) {
 		const readResets = ctx ? async () => resetsRows(await readRows(ctx, await accountsOf())) : undefined;
