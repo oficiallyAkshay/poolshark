@@ -17,6 +17,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://oficiallyakshay.github.io/poolshark/social-preview.png">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="numbers/numbers.css">
 </head>
 <body>
 
@@ -381,11 +382,21 @@
   </div>
 </section>
 
-<section class="nums" id="numbers">
+<section class="pn-sec" id="numbers" data-state="empty">
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <symbol id="i-pool" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 12h.01M12 12h.01M16 12h.01" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></symbol>
+  </svg>
   <div class="wrap">
-    <h2>Poolshark in numbers</h2>
-    <p class="s"><b data-num="installs" class="na">not enough data yet</b> installs from <b data-num="users" class="na">not enough data yet</b> unique users have put <b data-num="credit" class="na">not enough data yet</b> of credit to work before it expired, across <b data-num="pools" class="na">not enough data yet</b> pools and <b data-num="keys" class="na">not enough data yet</b> keys.</p>
-    <p class="fine">These numbers come from people who chose to share. A number with too little data says "not enough data yet".</p>
+    <div class="na-top">
+      <h2 class="na-fig">
+        <span class="na-full"><span><span data-num="credit">not enough data yet</span> of credit.</span> <span>Used, not expired.</span></span>
+        <span class="na-gap"><span>Credit used in time:</span> <span class="na-none">not enough data yet.</span></span>
+      </h2>
+      <div class="na-meter" aria-hidden="true"><i></i></div>
+    </div>
+    <p class="na-two">Across <span class="nw"><svg class="ic" aria-hidden="true"><use href="#i-key"/></svg><span data-num="keys">not enough data yet</span> keys</span> <span class="nw">in <svg class="ic" aria-hidden="true"><use href="#i-pool"/></svg><span data-num="pools">not enough data yet</span> pools.</span></p>
+    <p class="na-three"><span data-num="installs">not enough data yet</span> installs, <span data-num="users">not enough data yet</span> people.</p>
+    <p class="fine pn-fine">These numbers come from people who chose to share.</p>
   </div>
 </section>
 
@@ -405,7 +416,7 @@
 <footer class="foot"><div class="wrap">
   <p class="fine">poolshark is free under the <a href="https://github.com/oficiallyAkshay/poolshark/blob/main/LICENSE">MIT licence</a> · Source: <a href="https://github.com/oficiallyAkshay/poolshark">github.com/oficiallyAkshay/poolshark</a> · Install: <a href="https://www.npmjs.com/package/poolshark">npm package</a></p>
 </div></footer>
-<script src="numbers.js"></script>
 <script src="site.js"></script>
+<script src="numbers/numbers.js"></script>
 </body>
 </html>
