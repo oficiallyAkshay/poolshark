@@ -24,6 +24,7 @@
   .pn-sec{padding:72px 0 64px}
   .na-fig{font-size:10.2vw}
   [data-state=empty] .na-fig{font-size:9.4vw}
+  .na-fig{text-wrap:wrap;overflow-wrap:anywhere}
   .na-top{width:auto}
   .na-meter{margin:28px 0 32px}
 }
