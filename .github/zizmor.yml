@@ -1,5 +1,0 @@
-rules:
-  adhoc-packages:
-    ignore:
-      # Trusted publishing needs npm 11.5.1 or later, newer than the one setup-node brings; the version is pinned exactly.
-      - release.yml:129

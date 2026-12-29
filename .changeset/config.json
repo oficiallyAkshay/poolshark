@@ -1,5 +1,0 @@
-{
-  "package": "poolshark",
-  "baseBranch": "main",
-  "rule": ".changeset/README.md"
-}

@@ -1,9 +1,0 @@
-{
-  "pathAllow": [
-    {
-      "glob": ".changeset/**",
-      "rules": ["disallowed-dir"],
-      "reason": "The changeset folder holds the release notes this package ships with; it is public by design."
-    }
-  ]
-}

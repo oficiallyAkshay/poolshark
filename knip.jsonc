@@ -1,9 +1,0 @@
-{
-  "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": ["scripts/*.mjs", "test/**/*.{test,acceptance}.mjs"],
-  "project": ["src/**/*.mjs", "scripts/**/*.mjs", "test/**/*.mjs"],
-  "ignoreBinaries": [
-    // test/gh-wrapper.test.mjs runs the system `script` program to get a terminal; it is not a package binary.
-    "script"
-  ]
-}
