@@ -30,7 +30,7 @@ test("totals are shown with k and m short forms", () => {
 test("the page is Look A only: no sample number, no review bar, no second look", () => {
 	assert.doesNotMatch(html, /_review|numbers mock-up|look-b|data-look|data-to=/);
 	assert.doesNotMatch(html, /186|4\.9k|1\.7k|930|780/);
-	assert.match(html, /come from people who chose to share/);
+	assert.match(html, /Totals from people who chose to share\./);
 	assert.match(html, /Used, not expired\./);
 	assert.ok(N.URL.endsWith("/footfall/products/poolshark.json"));
 });
