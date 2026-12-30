@@ -46,7 +46,7 @@ jobs:
       # The public rules only; the private word list never goes into public CI. Blocks.
       - name: spillproof
         if: ${{ !cancelled() }}
-        uses: oficiallyAkshay/spillproof@4a27c14ec30dfd28627cdf5edf001f4788001eae # v0.3.14
+        uses: oficiallyAkshay/spillproof@f4900596182b63044d93922f972508cae86affad # v0.3.16
 
       # Blocks only a hole this pull request adds: the lock file of the base branch is scanned too, and only holes
       # the head has and the base lacks fail. A scan that crashes leaves no report, and the compare step then fails.
