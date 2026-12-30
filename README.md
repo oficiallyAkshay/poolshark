@@ -126,7 +126,7 @@ poolshark reads one JSON file: `--config <file>`, else `$POOLSHARK_CONFIG`, else
 | [Approve each reset](docs/resets.md) | Claim a free reset only after your yes |
 | [Run the tick](docs/tick.md) | Read credit and claim an expiring reset every 15 minutes |
 | [GitHub reads](docs/github-reads.md) | Send GitHub reads to a lent token, not the login's budget |
-| [Anonymous numbers](docs/telemetry.md) | The one daily event Poolshark can send, every field, and how to keep it off |
+| [Anonymous numbers](docs/telemetry.md) | The anonymous usage numbers Poolshark can send, every field, and how to keep it off |
 | [Contract](docs/contract.md) | What each command does, its exit codes and its rules |
 
 ## Security and limits
@@ -137,7 +137,7 @@ This repository holds no private text. The `repo-checks` job runs Spillproof as 
 
 - ❌ proxies requests for other people
 - ❌ signs in to a Console page
-- ❌ sends telemetry unless you say yes: one anonymous daily event, off by default, and `DO_NOT_TRACK` and CI send nothing ([what it holds](docs/telemetry.md))
+- ❌ sends telemetry unless you say yes: anonymous usage numbers at most once an hour, off by default, and `DO_NOT_TRACK` and CI send nothing ([what it holds](docs/telemetry.md))
 - ❌ buys credit
 
 By default, reset claims are on. The usage read and the reset claim both send Claude Code's own User-Agent, because the usage read answers only to it. This can conflict with the provider's terms, and that risk is yours. Only your own accounts are in scope: use poolshark on accounts you own, never on someone else's. Set `claims.mode` to `off` to stop them, or to `ask` to approve each one.

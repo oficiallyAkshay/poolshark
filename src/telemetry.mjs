@@ -1,7 +1,8 @@
 /**
  * src/telemetry.mjs: opt-in anonymous numbers, off until a person says yes.
  *
- * Two events. `daily_report`: once the last one is 20 hours old, sent by any command an install runs (so a running install reports every day, with no tick job needed). `fault`: a cause class and a code place,
+ * Two events. `daily_report`: sent by any command an install runs (so no tick job is needed), tried at most once an hour, when a
+ * value changed or the last one is 20 hours old. Its numbers are levels, not sums, so a repeat counts nothing twice. `fault`: a cause class and a code place,
  * at most once an hour for each class, sent when a tick meets a warning. Nothing is sent when the choice is
  * missing or off, when DO_NOT_TRACK is set, or in CI. EVENTS lists every field and the check its value must pass;
  * `clean` drops anything else, so no job text, account or key name can leave. docs/telemetry.md lists the same
@@ -12,6 +13,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { acquireLock } from "./engine/lock.mjs";
 import { writeState } from "./engine/state-file.mjs";
 
 const ENDPOINT = "https://us.i.posthog.com/i/v0/e/";
@@ -50,6 +52,10 @@ export function clean(name, props) {
 const choicePath = (dir) => path.join(dir, "telemetry.json");
 const idPath = (dir) => path.join(dir, "telemetry-id");
 const dailyPath = (dir) => path.join(dir, "telemetry-daily");
+const sentPath = (dir) => path.join(dir, "telemetry-sent.json");
+const triedPath = (dir) => path.join(dir, "telemetry-tried");
+const lockPath = (dir) => path.join(dir, "telemetry.lock");
+const poolsPath = (dir) => path.join(dir, "pool-count");
 const faultPath = (dir, cls) => path.join(dir, `telemetry-fault-${cls}`);
 
 const readChoice = (dir) => {
@@ -64,17 +70,17 @@ const readChoice = (dir) => {
 /** True only when the person said yes. A missing or unreadable file, or any other value, is off. */
 export const isOn = (dir) => readChoice(dir) === true;
 
-/** Save the choice. Off also deletes the install id and the day marker. */
+/** Save the choice. Off also deletes the install id, the send marker and the numbers last sent. */
 export function setTelemetry(dir, on) {
 	writeState(choicePath(dir), `${JSON.stringify({ metrics: on === true })}\n`);
-	if (!on) for (const f of [idPath(dir), dailyPath(dir), ...CLASSES.map((c) => faultPath(dir, c))]) fs.rmSync(f, { force: true });
+	if (!on) for (const f of [idPath(dir), dailyPath(dir), sentPath(dir), triedPath(dir), ...CLASSES.map((c) => faultPath(dir, c))]) fs.rmSync(f, { force: true });
 }
 
 const set = (v) => typeof v === "string" && v !== "" && !/^(0|false)$/i.test(v);
 /** True when the environment says never send: DO_NOT_TRACK, or CI. */
 const blocked = (env) => set(env.DO_NOT_TRACK) || set(env.CI);
 
-const QUESTION = "Share anonymous usage numbers with the maintainer (a daily count of credit used, pools and keys; never a job, account or key name; see docs/telemetry.md)? [y/N] ";
+const QUESTION = "Share anonymous usage numbers with the maintainer (credit used, pools and keys, sent when they change, at most once an hour; never a job, account or key name; see docs/telemetry.md)? [y/N] ";
 
 /** Ask once, in a terminal: the default is no. Returns the answer, or null when nothing was asked. */
 export async function askOnce({ dir, tty, ask }) {
@@ -84,12 +90,38 @@ export async function askOnce({ dir, tty, ask }) {
 	return on;
 }
 
-/** The daily figures, from the last credit reading (`credit-left.json` orgs) and the pool count when it is known. */
-export function dailyProps({ orgs = [], pools, version, os }) {
-	const list = Array.isArray(orgs) ? orgs : [];
-	const used = list.reduce((t, o) => t + (typeof o?.spend_usd === "number" ? o.spend_usd : 0), 0);
-	const keys = list.reduce((t, o) => t + (Array.isArray(o?.keys) ? o.keys.length : 0), 0);
-	return { version, os, credit_used_usd: Math.round(used * 100) / 100, ...(isCount(pools) ? { pools } : {}), keys };
+/** Keep how many logins the pool holds, each time they are read, for a command that does not read them. Never throws. */
+export function savePools(dir, count) {
+	if (!isCount(count)) return;
+	try {
+		writeState(poolsPath(dir), `${count}\n`);
+	} catch {}
+}
+
+/** The login count last read on this machine, or undefined when none was. */
+export function savedPools(dir) {
+	try {
+		const text = fs.readFileSync(poolsPath(dir), "utf8").trim();
+		if (/^\d+$/.test(text)) return Number(text);
+	} catch {}
+	return undefined;
+}
+
+/**
+ * The report's figures, from the last credit reading (`credit-left.json` orgs) and the pool count. A figure that is not
+ * known is left out, never 0: no credit used unless every organization has a spend reading (a part is not the total), no
+ * keys when there is no reading.
+ */
+export function dailyProps({ orgs, pools, version, os }) {
+	const list = Array.isArray(orgs) && orgs.length ? orgs : null;
+	const spent = (list ?? []).flatMap((o) => (typeof o?.spend_usd === "number" ? [o.spend_usd] : []));
+	return {
+		version,
+		os,
+		...(list && spent.length === list.length ? { credit_used_usd: Math.round(spent.reduce((t, v) => t + v, 0) * 100) / 100 } : {}),
+		...(isCount(pools) ? { pools } : {}),
+		...(list ? { keys: list.reduce((t, o) => t + (Array.isArray(o?.keys) ? o.keys.length : 0), 0) } : {}),
+	};
 }
 
 function installId(dir) {
@@ -103,23 +135,59 @@ function installId(dir) {
 }
 
 const DAILY_GAP_MS = 20 * 3600_000;
+const CHANGE_GAP_MS = 3600_000;
 
-/** Send the daily event, only when on, not blocked and the last one is 20 hours old or more. Never throws; a failed send is dropped. */
+const readNumber = (file) => {
+	try {
+		return Number(fs.readFileSync(file, "utf8").trim());
+	} catch {
+		return NaN;
+	}
+};
+
+const readSent = (dir) => {
+	try {
+		return JSON.parse(fs.readFileSync(sentPath(dir), "utf8")) ?? {};
+	} catch {
+		return {};
+	}
+};
+
+/** True when no send was tried in the last hour, and a value differs from what was last sent or the last send is 20 hours old. */
+function isDue(dir, properties, at) {
+	const tried = at - readNumber(triedPath(dir));
+	if (tried >= 0 && tried < CHANGE_GAP_MS) return false;
+	const age = at - readNumber(dailyPath(dir));
+	if (!(age >= 0 && age < DAILY_GAP_MS)) return true;
+	const sent = readSent(dir);
+	return age >= CHANGE_GAP_MS && Object.entries(properties).some(([field, v]) => sent[field] !== v);
+}
+
+/**
+ * Send the report, only when on and not blocked: when the last one is 20 hours old, or an hour old and a value differs from
+ * what was last sent (a value now left out is no difference). A lock and the time of the try, written before the send, hold
+ * every process of this install to one try an hour, also when the send fails. Never throws; a failed send is dropped.
+ */
 export async function sendDaily({ dir, env = process.env, fetch: doFetch = globalThis.fetch, now = Date.now, props }) {
 	if (!isOn(dir) || blocked(env)) return { sent: false };
-	try {
-		const last = Number(fs.readFileSync(dailyPath(dir), "utf8").trim());
-		if (Number.isFinite(last) && now() - last < DAILY_GAP_MS && now() >= last) return { sent: false };
-	} catch {}
 	const properties = clean("daily_report", props);
+	if (!isDue(dir, properties, now())) return { sent: false };
+	let release = null;
 	try {
+		release = await acquireLock(lockPath(dir), { waitMs: 0 });
+		// Another process holds it and is sending, or has sent since the check above.
+		if (!release || !isDue(dir, properties, now())) return { sent: false };
+		writeState(triedPath(dir), `${now()}\n`);
 		const body = { api_key: KEY, batch: [{ event: "daily_report", distinct_id: installId(dir), timestamp: new Date(now()).toISOString(), properties: { ...properties, ...COMMON } }] };
 		const r = await doFetch(ENDPOINT, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT_MS) });
 		if (!r.ok) return { sent: false };
 		writeState(dailyPath(dir), `${now()}\n`);
+		writeState(sentPath(dir), `${JSON.stringify({ ...readSent(dir), ...properties })}\n`);
 		return { sent: true };
 	} catch {
 		return { sent: false };
+	} finally {
+		await release?.();
 	}
 }
 
