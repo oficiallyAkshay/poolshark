@@ -74,6 +74,8 @@ test("a judgment job whose grant names Bash plans the pool", () => {
 test("the agent lane refuses a repository job, a permission mode, an unready state and no keys", () => {
 	assert.match(agentRefusal(config, { kind: "review", repo: "r" }), /repository job/);
 	assert.match(agentRefusal(config, { kind: "review", permissionMode: "plan" }), /permission mode/);
+	assert.match(agentRefusal(config, { kind: "review", resume: "s" }), /session goes on only on the pool/);
+	assert.equal(isTextJob({ kind: "mechanical", resume: "s" }), false, "the credit has no session to go on in");
 	assert.equal(agentRefusal(config, { kind: "review" }, { ready: false, reason: "claude 2.0.0 is below the floor" }), "claude 2.0.0 is below the floor");
 	assert.equal(agentRefusal(config, { kind: "review" }, { ready: false }), "not ready");
 	assert.equal(agentRefusal(config, { kind: "review" }), null);

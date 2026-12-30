@@ -29,7 +29,7 @@ export function requestedTools(allowedTools) {
 		.map((t) => t.replace(/\(.*$/, ""));
 }
 
-const needsTools = (job) => Boolean(job.cwd || job.permissionMode || job.allowedTools || job.addDir || job.repo);
+const needsTools = (job) => Boolean(job.cwd || job.resume || job.permissionMode || job.allowedTools || job.addDir || job.repo);
 
 /** True for a job the credit can serve as plain text: a mechanical job with no tools, or one marked --text-only. */
 export const isTextJob = (job) => !needsTools(job) && (job.kind === "mechanical" || job.textOnly === true);
@@ -81,6 +81,7 @@ export function agentRefusal(config, job, agentState) {
 	const spec = config.kinds[job.kind];
 	if (!spec || !config.agentReadyKinds.includes(job.kind)) return `kind ${job.kind} is not listed as agent-ready`;
 	if (job.repo) return "a repository job runs only on the pool";
+	if (job.resume) return "a session goes on only on the pool";
 	if (job.permissionMode) return "a permission mode runs only on the pool";
 	const asked = requestedTools(job.allowedTools);
 	const shell = asked.find((t) => SHELL_TOOLS.includes(t));

@@ -10,12 +10,14 @@ import { readFlags } from "./flags.mjs";
 import { JOB_ID_RE } from "./remote.mjs";
 
 export const MAX_BATCH_TIMEOUT_MS = 12 * 60 * 60 * 1000;
-const VALUE_FLAGS = ["kind", "model", "cwd", "permission-mode", "allowed-tools", "add-dir", "system", "max-tokens", "batch-timeout", "timeout", "repo", "branch", "caller", "deny-settings", "disallowed-tools", "env-allow", "batch-jobs", "column", "job-id", "provider"];
+const VALUE_FLAGS = ["kind", "model", "cwd", "resume", "permission-mode", "allowed-tools", "add-dir", "system", "max-tokens", "batch-timeout", "timeout", "repo", "branch", "caller", "deny-settings", "disallowed-tools", "env-allow", "batch-jobs", "column", "job-id", "provider"];
 const BOOL_FLAGS = ["batchable", "credit-only", "text-only", "dry-run", "json", "detach"];
 const PERMISSION_MODE_RE = /^[A-Za-z][A-Za-z-]*$/;
 const REPO_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const BRANCH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/;
 const MODEL_RE = /^[A-Za-z0-9._[\]-]+$/;
+/** A Claude session id: a lower-case UUID. */
+const SESSION_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){4}[0-9a-f]{8}$/;
 const CALLER_RE = /^[A-Za-z0-9._:/-]{1,80}$/;
 const camel = (flag) => flag.slice(2).replace(/-(\w)/g, (_, c) => c.toUpperCase());
 const dashed = (key) => `--${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
@@ -64,6 +66,12 @@ export function parseRunArgs(rest, config) {
 	if (out.creditOnly) {
 		const unfit = out.kind !== "mechanical" && !out.textOnly ? `--kind ${out.kind} without --text-only` : toolFlags.find((k) => out[k] !== undefined);
 		if (unfit) return { error: `--credit-only does not apply to ${unfit.startsWith("--") ? unfit : dashed(unfit)}: the credit can never serve that job` };
+	}
+	if (out.resume !== undefined) {
+		if (!SESSION_RE.test(out.resume)) return { error: "--resume must be a Claude session id" };
+		// The session is a file of the claude program on this machine: only a pool job here can go on in it.
+		const unfit = out.provider ? `--provider ${out.provider}` : out.kind !== "judgment" ? `--kind ${out.kind}` : ["textOnly", "creditOnly", "batchable", "repo", "detach"].find((k) => out[k] !== undefined && out[k] !== false);
+		if (unfit) return { error: `--resume does not go with ${unfit.startsWith("--") ? unfit : dashed(unfit)}: a session goes on only in a judgment job on a Claude login of this machine` };
 	}
 	if (out.permissionMode !== undefined && !PERMISSION_MODE_RE.test(out.permissionMode)) return { error: "--permission-mode must be a mode name such as acceptEdits" };
 	if ((out.repo === undefined) !== (out.branch === undefined)) return { error: "--repo and --branch go together" };
