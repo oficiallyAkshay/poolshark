@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { COMMON, EVENTS, KEY, askOnce, clean, dailyProps, faultClass, isOn, sendDaily, sendFault, setTelemetry } from "../src/telemetry.mjs";
+import { COMMON, EVENTS, KEY, askOnce, clean, dailyProps, faultClass, isOn, savedPools, savePools, sendDaily, sendFault, setTelemetry } from "../src/telemetry.mjs";
 import { tmpDir } from "./support/tmp.mjs";
 
 const NOW = Date.parse("2026-12-20T10:00:00Z");
@@ -68,9 +68,11 @@ test("a field outside the list, or a value of the wrong kind, never leaves", () 
 	for (const bad of ["job_text", "account", "key_name"]) assert.equal(Object.hasOwn(out, bad), false);
 });
 
-test("the daily figures come from the last credit reading: dollars used and keys, with the pool count when known", () => {
+test("the daily figures come from the last credit reading: keys, with the pool count when known, and no part sum as the total", () => {
 	const p = dailyProps({ orgs: [{ spend_usd: 10.25, keys: ["A", "B"] }, { spend_usd: null, keys: ["C"] }], pools: 4, version: "0.1.0", os: "linux" });
-	assert.deepEqual(p, { version: "0.1.0", os: "linux", credit_used_usd: 10.25, pools: 4, keys: 3 });
+	assert.deepEqual(p, { version: "0.1.0", os: "linux", pools: 4, keys: 3 });
+	const all = dailyProps({ orgs: [{ spend_usd: 10.25, keys: [] }, { spend_usd: 2, keys: [] }], pools: 0, version: "0.1.0", os: "linux" });
+	assert.deepEqual(all, { version: "0.1.0", os: "linux", credit_used_usd: 12.25, pools: 0, keys: 0 });
 });
 
 test("the question asks once, defaults to no, and never asks without a terminal", async () => {
@@ -133,4 +135,56 @@ test("the daily event holds only the listed fields and is sent again 21 hours la
 	assert.equal((await sendDaily({ dir, env: {}, fetch: s.fetch, now: () => t0 + 21 * 3600_000, props })).sent, true);
 	const keys = Object.keys(s.calls[0].body.batch[0].properties).filter((k) => !k.startsWith("$")).sort();
 	assert.deepEqual(keys, ["credit_used_usd", "keys", "os", "pools", "product", "schema_version", "version"]);
+});
+
+test("an unknown figure is left out, never sent as 0", () => {
+	const none = dailyProps({ orgs: [{ spend_usd: null, keys: ["A"] }, { spend_usd: null, keys: ["B"] }], version: "0.1.0", os: "linux" });
+	assert.deepEqual(none, { version: "0.1.0", os: "linux", keys: 2 });
+	assert.deepEqual(dailyProps({ version: "0.1.0", os: "linux" }), { version: "0.1.0", os: "linux" });
+	assert.deepEqual(dailyProps({ orgs: [], version: "0.1.0", os: "linux" }), { version: "0.1.0", os: "linux" }, "no organization is no reading");
+	assert.equal(dailyProps({ orgs: [{ spend_usd: 0, keys: [] }], version: "0.1.0", os: "linux" }).credit_used_usd, 0);
+});
+
+test("a changed value is sent after an hour, an unchanged or missing one only after 20 hours", async () => {
+	const dir = tmpDir("tele");
+	setTelemetry(dir, true);
+	const s = spy();
+	const t0 = Date.UTC(2026, 0, 1);
+	const at = async (hours, p) => (await sendDaily({ dir, env: {}, fetch: s.fetch, now: () => t0 + hours * 3600_000, props: p })).sent;
+	const base = { version: "0.1.0", os: "linux", keys: 2 };
+	assert.equal(await at(0, base), true);
+	assert.equal(await at(0.5, { ...base, pools: 3 }), false, "not within the hour");
+	assert.equal(await at(1, { ...base, pools: 3 }), true, "a number became known");
+	assert.equal(await at(3, { ...base, pools: 3 }), false, "nothing changed");
+	assert.equal(await at(3, base), false, "a number left out is not a change");
+	assert.equal(await at(3, { ...base, pools: 3, credit_used_usd: 4 }), true);
+	assert.equal(await at(23, { ...base, pools: 3, credit_used_usd: 4 }), true, "20 hours passed");
+	setTelemetry(dir, false);
+	assert.equal(fs.existsSync(path.join(dir, "telemetry-sent.json")), false);
+});
+
+test("one try an hour, across commands started together and after a failed send", async () => {
+	const dir = tmpDir("tele");
+	setTelemetry(dir, true);
+	let tries = 0;
+	const failing = async () => (tries++, { ok: false });
+	const at = (ms, fetch) => sendDaily({ dir, env: {}, fetch, now: () => ms, props });
+	const together = await Promise.all([1, 2, 3, 4].map(() => at(NOW, failing)));
+	assert.equal(tries, 1);
+	assert.equal(together.some((r) => r.sent), false);
+	await at(NOW + 3599_000, failing);
+	assert.equal(tries, 1, "a failed send is not tried again within the hour");
+	const s = spy();
+	const again = await Promise.all([1, 2, 3, 4].map(() => at(NOW + 3600_000, s.fetch)));
+	assert.equal(s.calls.length, 1);
+	assert.equal(again.filter((r) => r.sent).length, 1);
+	setTelemetry(dir, false);
+	assert.equal(fs.existsSync(path.join(dir, "telemetry-tried")), false);
+});
+
+test("the pool count is kept between commands", () => {
+	const dir = tmpDir("tele");
+	assert.equal(savedPools(dir), undefined);
+	savePools(dir, 4);
+	assert.equal(savedPools(dir), 4);
 });
