@@ -6,7 +6,7 @@ import { creditDeadlineMs, messageParams, messageVerdict, runCredit } from "../.
 import { readRefusals } from "../../src/engine/marks.mjs";
 import { DEFAULT_DISALLOWED_TOOLS } from "../../src/engine/settings.mjs";
 import { codexEnv } from "../../src/runners/codex.mjs";
-import { childEnv, classifyRun, parseClaudeJson, PROBE_RULE, jobInput, pluginsOff, poolArgs, runModel, runPool } from "../../src/runners/pool.mjs";
+import { childEnv, classifyRun, parseClaudeJson, PROBE_RULE, jobInput, pluginsOff, poolArgs, runModel, runPool, sessionLost } from "../../src/runners/pool.mjs";
 import { KEY_A, KEY_B, apiError, fakeFetch, preSocket, sseBody, testConfig, tmpDir } from "../engine/fixtures/helpers.mjs";
 
 const textEvents = (text, stop = "end_turn") => [
@@ -362,4 +362,40 @@ test("a text-only job on the pool gets no tools, no tool servers and no slash co
 	for (const kind of ["mechanical", "judgment"]) assert.deepEqual(poolArgs(poolConfig(), { kind, textOnly: true }).slice(-4), off, kind);
 	assert.ok(!poolArgs(poolConfig(), { kind: "judgment", textOnly: true, autoText: true }).includes("--tools"), "a job the runner marked as text itself keeps its tools");
 	assert.ok(!poolArgs(poolConfig(), { kind: "judgment" }).includes("--tools"));
+});
+
+const SESSION = "11111111-1111-4111-8111-111111111111";
+
+test("a job with --resume goes on in its session: the program gets the id and the prompt alone, and the verdict gives the session", async () => {
+	let seen;
+	const said = JSON.stringify([
+		{ type: "system", subtype: "init", model: "model-main", session_id: SESSION },
+		{ type: "result", result: "done", is_error: false, session_id: SESSION, modelUsage: { "model-main": {} } },
+	]);
+	const exec = async (cmd, args, opts) => ((seen = { args, opts }), { code: 0, stdout: said, stderr: "" });
+	const v = await runPool({ config: poolConfig(), job: { kind: "judgment", prompt: "fix the two faults", cwd: tmpDir("resume"), resume: SESSION }, step: { account: 3, switch: true }, exec, env: {} });
+	assert.equal(seen.args[seen.args.indexOf("--resume") + 1], SESSION);
+	assert.ok(seen.args.indexOf("--resume") > seen.args.indexOf("--"), "the program's own flag, not the account-switch tool's");
+	assert.equal(seen.opts.input, "fix the two faults");
+	assert.deepEqual([v.outcome, v.sessionId, v.sessionLost], ["ok", SESSION, undefined]);
+});
+
+test("a session that cannot go on is told apart from a limit, a lost login, an outage and a stop", async () => {
+	const go = async (r, resume = SESSION) => runPool({ config: poolConfig(), job: { kind: "judgment", prompt: "p", cwd: tmpDir("gone"), resume }, step: { account: 1 }, exec: async () => ({ code: 1, stdout: "", stderr: "", ...r }), env: {} });
+	const result = (over) => JSON.stringify([{ type: "system", subtype: "init", model: "m", session_id: SESSION }, { type: "result", is_error: true, num_turns: 0, ...over }]);
+	const gone = { stderr: `No conversation found with session ID: ${SESSION}` };
+	assert.equal((await go(gone)).sessionLost, true);
+	assert.equal((await go(gone, null)).sessionLost, undefined, "a job that named no session never says it");
+	assert.equal((await go({ stdout: result({ result: "Prompt is too long", api_error_status: 400, num_turns: 4 }) })).sessionLost, true);
+	assert.equal((await go({ stdout: result({ result: "it broke at the start" }) })).sessionLost, true);
+	for (const r of [
+		{ ...gone, timedOut: true },
+		{ ...gone, aborted: true },
+		{ ...gone, code: 143 },
+		{ stdout: result({ result: "You've hit your session limit" }) },
+		{ stdout: result({ result: "overloaded", api_error_status: 529 }) },
+		{ stdout: result({ result: "Not logged in" }) },
+		{ stdout: result({ result: "it broke later", num_turns: 3 }) },
+	]) assert.equal((await go(r)).sessionLost, undefined, JSON.stringify(r));
+	assert.equal(sessionLost({ code: 0 }, { outcome: "ok" }), false);
 });

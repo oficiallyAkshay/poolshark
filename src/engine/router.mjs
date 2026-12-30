@@ -66,7 +66,7 @@ export function resultFailure(config, job, verdict) {
 export function requestHash(job) {
 	const fields = ["kind", "model", "system", "prompt", "maxTokens", "cwd", "allowedTools", "addDir", "permissionMode", "repo", "branch", "textOnly", "batchable"];
 	// A Codex job is another request than the same words as a Claude job; a Claude job's hash is as it always was.
-	return sha256(JSON.stringify([...fields.map((f) => job[f] ?? null), ...(job.provider === "codex" || job.provider === "openai" ? [job.provider] : [])]));
+	return sha256(JSON.stringify([...fields.map((f) => job[f] ?? null), ...(job.provider === "codex" || job.provider === "openai" ? [job.provider] : []), ...(job.resume ? [`resume ${job.resume}`] : [])]));
 }
 
 const settledFile = (config, hash) => path.join(config.stateDir, "settled", `${hash}.json`);
@@ -244,6 +244,8 @@ export function buildRecord({ job, model, final, attempts, startedMs, nowMs, exi
 		stop_reason: v.stopReason ?? null,
 		batchable: Boolean(job.batchable),
 		...(job.autoText ? { auto_text: true } : {}),
+		...(v.sessionId ? { session_id: v.sessionId } : {}),
+		...(v.sessionLost ? { session_lost: true } : {}),
 		batch_id: v.batchId ?? null,
 		intent_id: v.intentId ?? null,
 		cwd_kind: job.repo ? "repo" : job.cwd ? "caller" : "scratch",

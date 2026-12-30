@@ -52,6 +52,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 | `--kind` | kind name | Required. `mechanical`, `judgment`, or a kind in config `kinds`. `decision` is not a kind |
 | `--model` | model id | `[A-Za-z0-9._[\]-]+`. A short name (`sonnet`, `opus`, `haiku`, `fable`) matches any id of its family |
 | `--cwd` | folder | Working folder of a job with tools |
+| `--resume` | Claude session id | The job goes on in that session, with its prompt as the next message (C-RUN-4). Only a `judgment` job on a Claude login of this machine; not with `--repo`, `--detach`, `--text-only`, `--credit-only`, `--batchable` or another provider |
 | `--permission-mode` | mode name | `[A-Za-z][A-Za-z-]*`, for example `acceptEdits` |
 | `--allowed-tools` | list | Tool grant |
 | `--add-dir` | folder | Extra folder |
@@ -267,6 +268,7 @@ File `<stateDir>/runs-<YYYY-MM>.jsonl` (UTC month), one line per job (a dry run 
 
 - C-RUN-1. `lane` is `credit`, `batch`, `agent`, `pool`, `codex`, `openai`, `remote` or `none`. A Codex job's line has `account` set to the login's name (the key's name for a key step, C-OAI-6) and two more fields, `provider: "codex"` and `provider_asked` (`flag` or `column`); the `--json` record does not carry them. An OpenAI job's line has `key_item_id` set to the key's name, `total_cost_usd` as C-OAI-5 says, `provider: "openai"` and `provider_asked`. `cwd_kind` is `repo`, `caller` or `scratch`. The line holds a hash of the prompt, never the prompt. `permission_mode` is `default` when the job names none; the `--json` record does not carry it.
 - C-RUN-2. `--json` prints the line (without `permission_mode`) plus `result` and `reason`. `collect --json` adds `collected: true` and `messages`.
+- C-RUN-4. A pool job's line and `--json` record have one more field, `session_id`: the Claude session it ran in, which a later job may name with `--resume`, from any folder and on any login that shares this machine's history. When a job with `--resume` fails because its session cannot go on (it is not on this machine, no turn began, or it is too long), the run ends with exit 1 and the record has `session_lost: true`: the caller sends the whole job again without `--resume`. A limit, a lost login, an outage or a stop never sets it (`test/runners/lanes.test.mjs`).
 - C-RUN-3. After an ok pool job, one line `{at, pct}` goes to `<stateDir>/pool-use.jsonl`; the mean of the last 50 is the per-job use for `--batch-jobs`.
 
 ### 5.3 The `api` envelope, version 1

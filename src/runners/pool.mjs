@@ -47,7 +47,8 @@ export const PROBE_RULE = "Before the real work, run one probe command: `true`. 
 
 /** The text a pool job sends: the system text, the probe rule for a job that may run tools, then the prompt. */
 export function jobInput(job) {
-	const parts = [job.system, job.textOnly ? undefined : PROBE_RULE, job.prompt].filter(Boolean);
+	// A job that goes on in a session has read the rule there.
+	const parts = [job.system, job.textOnly || job.resume ? undefined : PROBE_RULE, job.prompt].filter(Boolean);
 	return parts.join("\n\n");
 }
 
@@ -78,6 +79,7 @@ function join(a, b) {
  */
 export function poolArgs(config, job, env = {}, fs = nodeFs) {
 	const args = ["-p", "--output-format", "json", "--verbose"];
+	if (job.resume) args.push("--resume", job.resume);
 	if (job.model) args.push("--model", job.model);
 	if (job.permissionMode) args.push("--permission-mode", job.permissionMode);
 	const allowed = jobGrant(config, job);
@@ -204,6 +206,37 @@ function isBlockedStop(e) {
 	return e.type === "user" && /^Stop hook feedback/.test(textOf(e.message?.content));
 }
 
+/** What the claude program says of a session it cannot find. */
+const NO_SESSION_RE = /^No conversation found with session ID\b/im;
+const LOGIN_RE = /\b(?:not logged in|invalid api key|authentication|oauth token|credit balance)\b/i;
+
+/** The session a run was in, from its init event or its result, or null. */
+export function sessionOf(stdout) {
+	let events;
+	try {
+		events = [JSON.parse(stdout)].flat();
+	} catch {
+		return null;
+	}
+	const id = events.find((e) => e?.type === "system" && e.subtype === "init")?.session_id ?? parseClaudeJson(stdout)?.session_id;
+	return typeof id === "string" && id ? id : null;
+}
+
+/**
+ * True when a job that named a session failed because that session cannot go on: the program does not find it, no turn
+ * began, or the model refuses its content for good (400, 413: too long). A limit, a lost login, an outage and a stop say
+ * nothing of the session. The caller then sends the whole job again without --resume.
+ */
+export function sessionLost(r, verdict) {
+	if (verdict.outcome !== "error" || r.timedOut || r.aborted || r.code === 143 || r.code === 137) return false;
+	if (NO_SESSION_RE.test(r.stderr ?? "") || NO_SESSION_RE.test(r.stdout ?? "")) return true;
+	const parsed = parseClaudeJson(r.stdout);
+	if (!parsed?.is_error) return false;
+	const status = parsed.api_error_status;
+	if ([400, 413].includes(status)) return !LOGIN_RE.test(String(parsed.result ?? ""));
+	return !status && parsed.num_turns === 0 && !LOGIN_RE.test(String(parsed.result ?? ""));
+}
+
 /** One finished run as a verdict: ok | usage_limit | error. `now` stamps the exit 143 and 137 lines. */
 export function classifyRun(r, requested, now = Date.now) {
 	const parsed = parseClaudeJson(r.stdout);
@@ -266,5 +299,7 @@ export async function runPool({ config, job, step, exec, env, signal, now }) {
 	}
 	const input = jobInput(job);
 	const r = await exec(cmd, argv, { env: childEnvironment, cwd, input, timeoutMs: job.timeoutMs ?? RUN_TIMEOUT_MS, signal });
-	return { ...classifyRun(r, job.model, now), account: step.account };
+	const verdict = classifyRun(r, job.model, now);
+	const sessionId = sessionOf(r.stdout);
+	return { ...verdict, account: step.account, ...(sessionId ? { sessionId } : {}), ...(job.resume && sessionLost(r, verdict) ? { sessionLost: true } : {}) };
 }

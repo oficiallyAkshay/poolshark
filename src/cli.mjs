@@ -64,6 +64,7 @@ export const HELP = [
 	"           [--column <name>] [--provider claude|codex|openai]",
 	"           [--caller <name>] [--job-id <12 hex>] [--detach] [--dry-run] [--json]",
 	"           [--cwd <dir>] [--add-dir <dir>] [--permission-mode <mode>]",
+	"           [--resume <session-id>]",
 	"           [--allowed-tools <list>] [--disallowed-tools <list>]",
 	"           [--deny-settings <file>] [--env-allow <names>]",
 	"           [--repo <name> --branch <name>] [--system <file>]",
