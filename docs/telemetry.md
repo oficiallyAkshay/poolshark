@@ -41,6 +41,7 @@ commands run. A send that fails is dropped; a command an hour or more later send
 | `credit_used_usd` | dollars of grant credit spent, from the last credit reading, added up over all organizations; left out unless every one of them has a reading, so a part is never sent as the total |
 | `pools` | how many Claude logins the pool holds, as last read on this machine by `tick`, a `resets` command or a job that looked for a reset; left out until they were read once |
 | `keys` | how many credit keys are under management, from the last credit reading; left out when there is no reading |
+| `diag_schema` | `1`: this version can send a `fault` event |
 
 ### `fault`
 

@@ -6,7 +6,7 @@ import { COMMON, EVENTS, KEY, askOnce, clean, dailyProps, faultClass, isOn, save
 import { tmpDir } from "./support/tmp.mjs";
 
 const NOW = Date.parse("2026-12-20T10:00:00Z");
-const props = { version: "0.1.0", os: "darwin", credit_used_usd: 12.5, pools: 2, keys: 3 };
+const props = { version: "0.1.0", os: "darwin", diag_schema: 1, credit_used_usd: 12.5, pools: 2, keys: 3 };
 const spy = () => {
 	const calls = [];
 	return { calls, fetch: async (url, init) => (calls.push({ url, body: JSON.parse(init.body) }), { ok: true }) };
@@ -63,16 +63,16 @@ test("off deletes the install id", async () => {
 
 test("a field outside the list, or a value of the wrong kind, never leaves", () => {
 	const out = clean("daily_report", { ...props, job_text: "secret words", account: "me", key_name: "K", pools: -1, os: "plan9" });
-	assert.deepEqual(Object.keys(out).sort(), ["credit_used_usd", "keys", "version"]);
+	assert.deepEqual(Object.keys(out).sort(), ["credit_used_usd", "diag_schema", "keys", "version"]);
 	assert.equal(clean("other_event", props), null);
 	for (const bad of ["job_text", "account", "key_name"]) assert.equal(Object.hasOwn(out, bad), false);
 });
 
 test("the daily figures come from the last credit reading: keys, with the pool count when known, and no part sum as the total", () => {
 	const p = dailyProps({ orgs: [{ spend_usd: 10.25, keys: ["A", "B"] }, { spend_usd: null, keys: ["C"] }], pools: 4, version: "0.1.0", os: "linux" });
-	assert.deepEqual(p, { version: "0.1.0", os: "linux", pools: 4, keys: 3 });
+	assert.deepEqual(p, { version: "0.1.0", os: "linux", diag_schema: 1, pools: 4, keys: 3 });
 	const all = dailyProps({ orgs: [{ spend_usd: 10.25, keys: [] }, { spend_usd: 2, keys: [] }], pools: 0, version: "0.1.0", os: "linux" });
-	assert.deepEqual(all, { version: "0.1.0", os: "linux", credit_used_usd: 12.25, pools: 0, keys: 0 });
+	assert.deepEqual(all, { version: "0.1.0", os: "linux", diag_schema: 1, credit_used_usd: 12.25, pools: 0, keys: 0 });
 });
 
 test("the question asks once, defaults to no, and never asks without a terminal", async () => {
@@ -130,18 +130,18 @@ test("the daily event holds only the listed fields and is sent again 21 hours la
 	on(dir);
 	const s = spy();
 	const t0 = Date.parse("2026-12-20T01:00:00Z");
-	assert.equal((await sendDaily({ dir, env: {}, fetch: s.fetch, now: () => t0, props: { ...props, job_text: "x", diag_schema: 1 } })).sent, true);
+	assert.equal((await sendDaily({ dir, env: {}, fetch: s.fetch, now: () => t0, props: { ...props, job_text: "x", diag_schema: 1, account: "me" } })).sent, true);
 	assert.equal((await sendDaily({ dir, env: {}, fetch: s.fetch, now: () => t0 + 19 * 3600_000, props })).sent, false);
 	assert.equal((await sendDaily({ dir, env: {}, fetch: s.fetch, now: () => t0 + 21 * 3600_000, props })).sent, true);
 	const keys = Object.keys(s.calls[0].body.batch[0].properties).filter((k) => !k.startsWith("$")).sort();
-	assert.deepEqual(keys, ["credit_used_usd", "keys", "os", "pools", "product", "schema_version", "version"]);
+	assert.deepEqual(keys, ["credit_used_usd", "diag_schema", "keys", "os", "pools", "product", "schema_version", "version"]);
 });
 
 test("an unknown figure is left out, never sent as 0", () => {
 	const none = dailyProps({ orgs: [{ spend_usd: null, keys: ["A"] }, { spend_usd: null, keys: ["B"] }], version: "0.1.0", os: "linux" });
-	assert.deepEqual(none, { version: "0.1.0", os: "linux", keys: 2 });
-	assert.deepEqual(dailyProps({ version: "0.1.0", os: "linux" }), { version: "0.1.0", os: "linux" });
-	assert.deepEqual(dailyProps({ orgs: [], version: "0.1.0", os: "linux" }), { version: "0.1.0", os: "linux" }, "no organization is no reading");
+	assert.deepEqual(none, { version: "0.1.0", os: "linux", diag_schema: 1, keys: 2 });
+	assert.deepEqual(dailyProps({ version: "0.1.0", os: "linux" }), { version: "0.1.0", os: "linux", diag_schema: 1 });
+	assert.deepEqual(dailyProps({ orgs: [], version: "0.1.0", os: "linux" }), { version: "0.1.0", os: "linux", diag_schema: 1 }, "no organization is no reading");
 	assert.equal(dailyProps({ orgs: [{ spend_usd: 0, keys: [] }], version: "0.1.0", os: "linux" }).credit_used_usd, 0);
 });
 
@@ -180,6 +180,17 @@ test("one try an hour, across commands started together and after a failed send"
 	assert.equal(again.filter((r) => r.sent).length, 1);
 	setTelemetry(dir, false);
 	assert.equal(fs.existsSync(path.join(dir, "telemetry-tried")), false);
+});
+
+test("diag_schema is only the number 1, and as a constant it asks for no send after the first", async () => {
+	for (const bad of [2, 0, "1", true]) assert.equal(Object.hasOwn(clean("daily_report", { diag_schema: bad }), "diag_schema"), false, String(bad));
+	const dir = tmpDir("tele");
+	setTelemetry(dir, true);
+	const s = spy();
+	const p = dailyProps({ version: "0.1.0", os: "linux" });
+	for (const hours of [0, 1, 2]) await sendDaily({ dir, env: {}, fetch: s.fetch, now: () => NOW + hours * 3600_000, props: p });
+	assert.equal(s.calls.length, 1);
+	assert.equal(s.calls[0].body.batch[0].properties.diag_schema, 1);
 });
 
 test("the pool count is kept between commands", () => {
