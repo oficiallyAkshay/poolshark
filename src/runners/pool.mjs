@@ -211,7 +211,7 @@ const NO_SESSION_RE = /^No conversation found with session ID\b/im;
 const LOGIN_RE = /\b(?:not logged in|invalid api key|authentication|oauth token|credit balance)\b/i;
 
 /** The session a run was in, from its init event or its result, or null. */
-export function sessionOf(stdout) {
+function sessionOf(stdout) {
 	let events;
 	try {
 		events = [JSON.parse(stdout)].flat();
