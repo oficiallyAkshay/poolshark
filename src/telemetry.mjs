@@ -36,6 +36,7 @@ export const EVENTS = {
 		credit_used_usd: (v) => typeof v === "number" && Number.isFinite(v) && v >= 0,
 		pools: isCount,
 		keys: isCount,
+		diag_schema: (v) => v === 1,
 	},
 	fault: {
 		class: (v) => CLASSES.includes(v),
@@ -118,6 +119,8 @@ export function dailyProps({ orgs, pools, version, os }) {
 	return {
 		version,
 		os,
+		// This build can send a `fault` event.
+		diag_schema: 1,
 		...(list && spent.length === list.length ? { credit_used_usd: Math.round(spent.reduce((t, v) => t + v, 0) * 100) / 100 } : {}),
 		...(isCount(pools) ? { pools } : {}),
 		...(list ? { keys: list.reduce((t, o) => t + (Array.isArray(o?.keys) ? o.keys.length : 0), 0) } : {}),
