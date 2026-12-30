@@ -75,6 +75,12 @@ test('the Pages deploy fills the hero counts before it uploads the site', () => 
   assert.ok(fill < pages.indexOf('actions/upload-pages-artifact@'), 'fill comes before the upload');
 });
 
+test('the Pages deploy runs by hand and on a push to main that changes site/**', () => {
+  const pages = workflows.find((w) => w.f === 'pages.yml').yml;
+  assert.match(pages, /^on:\n  workflow_dispatch:\n  push:\n    branches: \[main\]\n    paths: \['site\/\*\*'\]/m);
+  assert.doesNotMatch(pages, /Pages stays off/);
+});
+
 test('a merge to main starts the release, runs one at a time, and checks before it publishes', () => {
   assert.match(yml, /^on:\n  push:\n    branches: \[main\]/m);
   assert.match(yml, /concurrency:\n  group: release\n  cancel-in-progress: false/);
