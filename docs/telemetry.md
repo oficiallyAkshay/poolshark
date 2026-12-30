@@ -1,7 +1,7 @@
 # Anonymous numbers
 
-Poolshark can send one anonymous event a day. It is off until you say yes, and while it is off nothing is
-sent. The code is `src/telemetry.mjs`; a test compares it with the field lists on this page.
+Poolshark can send anonymous usage numbers: how much credit is used, how many logins and keys are in use. It is
+off until you say yes, and while it is off nothing is sent. The code is `src/telemetry.mjs`; a test compares it with the field lists on this page.
 
 ## Turn it on or off
 
@@ -19,7 +19,9 @@ that cannot be read or any other value means off. `DO_NOT_TRACK` set to anything
 
 One JSON `POST` over HTTPS to PostHog Cloud (US), `https://us.i.posthog.com/i/v0/e/`:
 `{api_key, batch}`, with one entry `{event, distinct_id, timestamp, properties}`. Any `poolshark` command
-you run, and `poolshark tick`, sends it when the last one is 20 hours old or more, with a timeout of 3 seconds. A send that fails is dropped and never tried again.
+you run, and `poolshark tick`, sends it when a value differs from the one last sent and that send is an hour old, or
+the last send is 20 hours old or more, with a timeout of 3 seconds. An install tries at most once an hour, however many
+commands run. A send that fails is dropped; a command an hour or more later sends the numbers as they are then. Each number is a level, not an amount since the last send, so a repeat counts nothing twice.
 
 ### Properties on every event
 
@@ -36,9 +38,9 @@ you run, and `poolshark tick`, sends it when the last one is 20 hours old or mor
 |---|---|
 | `version` | the Poolshark version |
 | `os` | `darwin`, `linux` or `win32` |
-| `credit_used_usd` | dollars of grant credit spent, from the last credit reading, added up over all organizations |
-| `pools` | how many Claude logins the pool holds, when the tick could read them |
-| `keys` | how many credit keys are under management |
+| `credit_used_usd` | dollars of grant credit spent, from the last credit reading, added up over all organizations; left out unless every one of them has a reading, so a part is never sent as the total |
+| `pools` | how many Claude logins the pool holds, as last read on this machine by `tick`, a `resets` command or a job that looked for a reset; left out until they were read once |
+| `keys` | how many credit keys are under management, from the last credit reading; left out when there is no reading |
 
 ### `fault`
 

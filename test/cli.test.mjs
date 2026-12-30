@@ -899,5 +899,5 @@ test("a command that is not tick sends the daily report once when the numbers ar
 	for (const t of [NOW, NOW + HOUR]) assert.equal(await run(fakeProc(["status", "--json"], env), { env, fetch, now: () => t }), 0);
 	assert.equal(posts.length, 1);
 	assert.equal(posts[0].batch[0].event, "daily_report");
-	assert.deepEqual(Object.keys(posts[0].batch[0].properties).filter((k) => !k.startsWith("$")).sort(), ["credit_used_usd", "keys", "os", "product", "schema_version", "version"]);
+	assert.deepEqual(Object.keys(posts[0].batch[0].properties).filter((k) => !k.startsWith("$")).sort(), ["os", "product", "schema_version", "version"], "no credit reading and no login read, so no figure");
 });

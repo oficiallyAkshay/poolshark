@@ -55,7 +55,7 @@ import { parseDuration } from "./engine/args.mjs";
 import { checkLentRead, readCalls as readGhCalls, summarize as summarizeGhCalls, summaryText as ghCallsText } from "./gh-calls.mjs";
 import { findGh, firstOnPath, install as installGhWrapper, isWrapper, loginProfile, remove as removeGhWrapper, repair as repairGhWrapper, shellFirstGh, wrapperChecks, wrapperRow } from "./gh-wrapper.mjs";
 import { SETTINGS_FILE, hookRunner, loadPlugin, pluginFiles, setupDir } from "./setup/index.mjs";
-import { askOnce, dailyProps, faultClass, isOn, sendDaily, sendFault, setTelemetry } from "./telemetry.mjs";
+import { askOnce, dailyProps, faultClass, isOn, savedPools, savePools, sendDaily, sendFault, setTelemetry } from "./telemetry.mjs";
 import { forwardTarget, noticeText, runUpdate, updatesFault, versionsHome } from "./update/index.mjs";
 
 export const HELP = [
@@ -88,7 +88,7 @@ export const HELP = [
 	"       poolshark credit [--json]",
 	"           (credit left per organization, as the last tick read it)",
 	"       poolshark telemetry [on | off]",
-	"           (anonymous daily numbers, off until you say yes; docs/telemetry.md)",
+	"           (anonymous usage numbers, off until you say yes; docs/telemetry.md)",
 	"       poolshark resets list [--json] | resets claim <account> [--grant <id>]",
 	"           [--json]",
 	"       poolshark resets requests [--json] | resets approve <id> [--json]",
@@ -387,17 +387,22 @@ export async function run(proc = process, deps = {}) {
 		appendEvent(raw.eventsDir, { type: "warning", kind: "secret-not-read", detail }, now());
 	};
 	const secrets = makeSecrets(setup.adapter, env, { onePassword: setup.onePassword, fetch: fetchFn, exec: deps.opExec, now, onFault, first: ownSecrets });
-	const accountsOf = async () => loadAccounts(accountsSource, deps.exec, await plugin("accounts", true));
+	// Every read of the logins keeps their count, for the report a command sends without reading them.
+	const accountsOf = async () => {
+		const list = await loadAccounts(accountsSource, deps.exec, await plugin("accounts", true));
+		savePools(stateDir, list.length);
+		return list;
+	};
 	const ctx = hasResets(accountsSource, Boolean(plugins.accounts)) ? makeContext({ beta: accountsSource.beta, claudeVersion: accountsSource.claudeVersion, stateDir, eventsDir: raw.eventsDir, fetch: fetchFn, now, mode: claimsMode, ...(accountsSource.api ? { api: accountsSource.api } : {}) }) : null;
 
-	// The daily anonymous numbers go out from any command an install runs, not only `tick`, so an install in use reports every
-	// day whether or not a tick job is set up. A tick sends its own, with fresher figures. Only when the person said yes.
+	// The anonymous numbers go out from any command an install runs, not only `tick`, so an install in use reports whether or
+	// not a tick job is set up. A tick sends its own, with fresher figures. Only when the person said yes.
 	if (!helpOnly && argv[0] !== "tick" && argv[0] !== "telemetry") {
-		let orgs = [];
+		let orgs;
 		try {
 			orgs = JSON.parse(fs.readFileSync(path.join(stateDir, "credit-left.json"), "utf8")).orgs;
 		} catch {}
-		await sendDaily({ dir: stateDir, env, fetch: fetchFn, now, props: dailyProps({ orgs, version: OWN_VERSION, os: process.platform }) }).catch(() => {});
+		await sendDaily({ dir: stateDir, env, fetch: fetchFn, now, props: dailyProps({ orgs, pools: savedPools(stateDir), version: OWN_VERSION, os: process.platform }) }).catch(() => {});
 	}
 
 	// Help works on every command (contract section 2): it is checked before this file's own commands run anything.
@@ -536,8 +541,8 @@ export async function run(proc = process, deps = {}) {
 					result.warnings.push(...r.warnings);
 				}
 			}
-			// The daily anonymous numbers: only when the person said yes (src/telemetry.mjs). A fault never fails a tick.
-			if (!dryRun) await sendDaily({ dir: stateDir, env, fetch: fetchFn, now, props: dailyProps({ orgs: result.readings, pools, version: OWN_VERSION, os: process.platform }) }).catch(() => {});
+			// The anonymous numbers: only when the person said yes (src/telemetry.mjs). A fault never fails a tick.
+			if (!dryRun) await sendDaily({ dir: stateDir, env, fetch: fetchFn, now, props: dailyProps({ orgs: result.readings, pools: pools ?? savedPools(stateDir), version: OWN_VERSION, os: process.platform }) }).catch(() => {});
 			// The same check as `update`; a dry run only says what it would do. A fault is a warning, never a failed tick.
 			const u = await runUpdate({ home: versionsHome(env, deps.home), root: deps.root ?? ROOT, own: OWN_VERSION, setting: setup.updates, mode: dryRun ? "check" : "install", env, ...(deps.updateExec ? { exec: deps.updateExec } : {}) }).catch((e) => ({ ok: false, action: "none", reason: String(e?.message ?? e) }));
 			if (u.action !== "none" || !u.ok) result.update = { action: u.action, ...(u.version ? { version: u.version } : {}), reason: u.reason };
