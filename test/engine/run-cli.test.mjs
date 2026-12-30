@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { remoteBlockReason } from "../../src/engine/remote.mjs";
+import { requestHash } from "../../src/engine/router.mjs";
 import { parseDuration, parseRunArgs } from "../../src/engine/args.mjs";
 import { denySettingsError, main, readPoolList } from "../../src/engine/cli.mjs";
 import { EXIT } from "../../src/engine/settings.mjs";
@@ -494,4 +496,16 @@ test("keys and status refuse an unknown or repeated flag through the flag reader
 		assert.equal(await run(argv), EXIT.USAGE, argv.join(" "));
 		assert.match(out.stderr, /unknown argument|takes no value/, argv.join(" "));
 	}
+});
+
+test("--resume takes a session id, for a judgment job on a Claude login of this machine only", () => {
+	const id = "11111111-1111-4111-8111-111111111111";
+	const go = (words, kind = "judgment") => parseRunArgs(["--kind", kind, "--resume", ...words, "--", "p"], testConfig());
+	assert.equal(go([id, "--cwd", "/work", "--permission-mode", "acceptEdits"]).resume, id);
+	for (const bad of ["last", "--model", `${id}x`]) assert.match(go([bad]).error, /--resume must be a Claude session id/);
+	assert.match(go([id], "mechanical").error, /--resume does not go with --kind mechanical/);
+	for (const words of [["--text-only"], ["--batchable"], ["--repo", "r", "--branch", "b"]]) assert.match(go([id, ...words]).error, new RegExp(`--resume does not go with ${words[0]}`));
+	assert.match(remoteBlockReason({ kind: "judgment", resume: id }), /session on this machine/);
+	const job = { kind: "judgment", prompt: "p" };
+	assert.notEqual(requestHash({ ...job, resume: id }), requestHash(job), "the same words in a session are another request");
 });

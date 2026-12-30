@@ -41,6 +41,7 @@ const OUTDATED = "the job service does not serve this client's protocol version;
 /** Why a job cannot go to the job service, or null. */
 export function remoteBlockReason(job) {
 	if (!BUILT_IN_KINDS.includes(job.kind)) return `the job service takes only ${BUILT_IN_KINDS.join(", ")} jobs`;
+	if (job.resume) return "--resume names a session on this machine";
 	if (job.noTools) return "the job service cannot switch tools off";
 	if (job.denySettings || job.disallowedTools || job.envAllow) return "the job service cannot take --deny-settings, --disallowed-tools or --env-allow";
 	if (job.cwd && !job.repo) return "--cwd names a folder on this machine; use --repo and --branch for a repository job";
