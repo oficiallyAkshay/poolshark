@@ -22,7 +22,7 @@ import path from "node:path";
 import { appendEvent } from "../engine/events.mjs";
 import { ownerAlive, releaseIfDead } from "../engine/lock.mjs";
 import { roomOf } from "../engine/room.mjs";
-import { serviceHealth } from "../engine/remote.mjs";
+import { JOB_ID_PART, serviceHealth } from "../engine/remote.mjs";
 import { noteRemote, readHold } from "../engine/remote-hold.mjs";
 import { pidAlive } from "../engine/running.mjs";
 import { stateFolder, writeState } from "../engine/state-file.mjs";
@@ -36,6 +36,8 @@ const DISK_MIN_FREE_RATIO = 0.1;
 const DISK_MIN_FREE_BYTES = 2 * 1024 ** 3;
 const ORPHAN_AGE_MS = 10 * 60 * 1000;
 const LOCK_DEPTH = 3;
+const JOB_RECORD_RE = new RegExp(`^(${JOB_ID_PART})\\.json$`);
+const JOB_CLONE_RE = new RegExp(`^clone-(${JOB_ID_PART})-`);
 
 const budgetFile = (stateDir) => path.join(stateDir, "repairs.json");
 
@@ -286,7 +288,7 @@ async function clearJobFolders(d) {
 	let kept = 0;
 	const records = new Map();
 	for (const n of names) {
-		const m = /^([0-9a-f]{12})\.json$/.exec(n);
+		const m = JOB_RECORD_RE.exec(n);
 		if (!m) continue;
 		try {
 			records.set(m[1], JSON.parse(fs.readFileSync(path.join(jobs, n), "utf8")));
@@ -295,7 +297,7 @@ async function clearJobFolders(d) {
 		}
 	}
 	for (const n of names) {
-		const m = /^clone-([0-9a-f]{12})-/.exec(n);
+		const m = JOB_CLONE_RE.exec(n);
 		if (!m) continue;
 		const dir = path.join(jobs, n);
 		const rec = records.get(m[1]);
