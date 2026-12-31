@@ -22,6 +22,7 @@ Your AI subscription gives you API credit, weekly usage and free resets. poolsha
 - 🧩 **Columns you set.** Credit keys, then logins, then free resets is the default order, and each column is configurable.
 - ⏰ **Warned before it is lost.** Credit or a reset that will expire with value left is reported, with the dollars at stake.
 - 🗝️ **One pool for any key.** Several keys or apps for one service, such as Linear, take turns in a group.
+- 🩹 **Repairs itself.** The tick repairs a stale lock, a broken settings file, an expired login, an old reading, a lost job service, a version that will not start and a full disk, at most 3 times an hour for one fault. `poolshark doctor --fix` repairs now.
 - 🧾 **Data out.** Status and events come as JSON that any page or script can read.
 
 ## Fit
@@ -124,7 +125,7 @@ poolshark reads one JSON file: `--config <file>`, else `$POOLSHARK_CONFIG`, else
 | [A private setup](docs/private-setup.md) | Keep your accounts, hosts, guard and rules in a folder of your own |
 | [Several machines](docs/job-service.md) | Run jobs on a second machine: the receiver's guide is `docs/guides/cell.md` in the public outcome-factory repository |
 | [Approve each reset](docs/resets.md) | Claim a free reset only after your yes |
-| [Run the tick](docs/tick.md) | Read credit and claim an expiring reset every 15 minutes |
+| [Run the tick](docs/tick.md) | Read credit, claim an expiring reset and repair common faults every 15 minutes |
 | [GitHub reads](docs/github-reads.md) | Send GitHub reads to a lent token, not the login's budget |
 | [Anonymous numbers](docs/telemetry.md) | The anonymous usage numbers Poolshark can send, every field, and how to keep it off |
 | [Contract](docs/contract.md) | What each command does, its exit codes and its rules |

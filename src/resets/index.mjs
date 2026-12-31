@@ -53,7 +53,7 @@ const endOf = (g) => (Number.isFinite(Date.parse(g.ends_at ?? "")) ? Date.parse(
 const isUsable = (g) => g.usable_now === true && g.paused !== true && Number(g.resets_left) > 0;
 /** "weekly" when the reset refills the weekly limit (or names nothing it clears); "five-hour" when it clears only the shorter window. */
 const kindOf = (g) => ((g.clears ?? []).length && !g.clears.includes("seven_day") ? "five-hour" : "weekly");
-const expired = (a, now) => a.expired === true || !a.accessToken || (typeof a.expiresAt === "number" && a.expiresAt <= now);
+export const expired = (a, now) => a.expired === true || !a.accessToken || (typeof a.expiresAt === "number" && a.expiresAt <= now);
 
 /**
  * One account's answer from its weekly use and its resets. `weekly` is {pct, resetsAt}; `grants` are the usage endpoint's

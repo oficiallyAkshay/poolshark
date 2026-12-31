@@ -274,6 +274,18 @@ export async function runUpdate({ home, root, own, setting = "auto", mode = "ins
 	return { ok: true, action: "installed", version: v, from: running, cleanup: clean.line, reason: `${running} -> ${v}; ${clean.line}` };
 }
 
+/**
+ * The version in service does not start: the one before comes back and the broken one is not tried again. Returns the
+ * version now in service (null: the installed command itself), or false when there is nothing to go back to.
+ */
+export function rollbackBroken(home) {
+	const state = readState(home);
+	if (!state.current) return false;
+	const back = state.previous && fs.existsSync(cliOf(home, state.previous)) ? state.previous : null;
+	saveState(home, { ...state, current: back, previous: null, failed: [...new Set([...state.failed, state.current])] });
+	return back;
+}
+
 /** The status line about a major version that waits, or null. */
 export function noticeText(home) {
 	const { waiting } = readState(home);

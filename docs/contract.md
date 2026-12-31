@@ -22,7 +22,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 | `run` | Routes one job through its column and runs it | the answer; with `--json`, one pretty JSON run record plus `result` and `reason` |
 | `api` | One versioned envelope on stdin to the fixed origin (section 5) | one JSON header line, then the reply body unchanged |
 | `status` | Reads state; never claims, never spends, never deletes | text, or the status JSON with `--json` (section 4) |
-| `tick [--json] [--dry-run]` | Evaluates reset rule 2, the grant readings and the expiry warnings, and deletes each batch intent file last written over 24 hours ago that is done, failed or does not parse; run every 15 minutes. `--dry-run` claims nothing, deletes nothing and writes no event, also when claims are off | one JSON line `{at, claimed:[...], warnings:[...], readings:[...]}` with `--json`, plus `planned:[{account, grant, rule}]` (the resets it would claim) with `--dry-run`, and in ask mode `requested:[<id>]` (the requests this tick made) and `request` on each planned entry; else text |
+| `tick [--json] [--dry-run]` | Evaluates reset rule 2, the grant readings and the expiry warnings, repairs the faults of section 13 (`--dry-run` only lists them), and deletes each batch intent file last written over 24 hours ago that is done, failed or does not parse; run every 15 minutes. `--dry-run` claims nothing, deletes nothing and writes no event, also when claims are off | one JSON line `{at, claimed:[...], warnings:[...], readings:[...]}` with `--json`, plus `planned:[{account, grant, rule}]` (the resets it would claim) with `--dry-run`, `repairs:[{fault, state, detail, action?}]` when a fault was found, and in ask mode `requested:[<id>]` (the requests this tick made) and `request` on each planned entry; else text |
 | `lend <group> [--repo ...] [--permissions ...] [--caller ...]` | Lend-a-key: returns one lease (section 6) | one JSON line |
 | `report <lease>` | Sends the budget a caller read (section 6) | none; exit code only |
 | `gh install [--bin <path of gh>] [--group <name>]`, `gh remove [--bin <path of gh>]` | Writes the gh wrapper in its own folder, `<stateDir>/bin`, and the login profile line that puts that folder first on `PATH`, or deletes both (C-LND-9). Each is safe to run twice | one line that says what is in place |
@@ -36,7 +36,7 @@ Name: `poolshark`. A shim named by the user keeps old callers working (C-PAR-10)
 | `wait <job-id>` | Waits on a detached job; `--batch-timeout <d>` (default 30m), `--json` | one line, or `{job_id, state, detail}` |
 | `cancel <job-id>` | Stops a detached job, or a repository job running on this machine (C-JOB-1); `--json` | one line, or the service's JSON |
 | `self-test` | Checks code and environment; `--json`, `--agent`, `--role production\|dev` | rows, or one last-line JSON with `code` and `environment` lists |
-| `doctor` | Why a run would find no lane, without a job: the job service answers, its token is present, its repository list (`--repo <name>`: that one is on it), free accounts; `--json`. Read only: GET requests and one secret read, nothing written | four lines `ok   <check>: ...` or `FAIL <check>: <what failed>. Next: <one step>`; with `--json`, `{ok, checks: [{name, ok, code, detail}]}` |
+| `doctor` | Why a run would find no lane, without a job: the job service answers, its token is present, its repository list (`--repo <name>`: that one is on it), free accounts; `--json`. Read only: GET requests and one secret read, nothing written. Then one row for each fault a machine repairs by itself (section 13): one row `ok repairs: no fault found in 8 checks` on a healthy machine. `--fix` repairs the faults it lists now | four lines `ok   <check>: ...` or `FAIL <check>: <what failed>. Next: <one step>`; with `--json`, `{ok, checks: [{name, ok, code, detail}]}`; repair rows never change the exit code |
 
 - C-CMD-1. `wait`, `cancel` and detached `collect` talk to a job service. They refuse with exit 2 when no service is configured, except `cancel` of a repository job this machine runs (C-JOB-1). The client ships in this package (section 2.4); the service does not. Every request the client sends ends at once on a stop signal, or after its 30-second timeout.
 - C-CMD-2. There is no `decide`, `message`, `seed` or `credit-running` command, and no `decision` kind: `docs/duties.md` gives each reason. A one-word answer is a plain `run` that asks for one word.
@@ -153,7 +153,7 @@ One JSON file. Path: `--config <file>` (any command), else the environment value
 
 ### 3.1 Room, per tier kind
 
-- C-ROOM-1. Pool account: more than 5% headroom on both the 5-hour and the weekly window.
+- C-ROOM-1. Pool account: more than 5% headroom on both the 5-hour and the weekly window. The reading must be young: a `stale` reading read over 15 minutes ago, a failed one and an expired login are unread and never have room.
 - C-ROOM-2. A pool job runs on the active login while it has room. When it is full, the job runs on the account the switch tool's consume-first order gives: among the accounts with room, the one whose weekly window refills soonest (an account with no reset time last; then the most headroom, then the lower number). The switch tool still runs the job (test: `test/engine/planner.test.mjs`).
 - C-ROOM-2. Credit key: the key has not refused this job for a spent balance or a spend limit. Credit-left figures never pick or skip a key; the grant expiry date only orders keys, soonest first. Keys with the same or no known expiry take turns (one counter per machine).
 - C-ROOM-3. Lend app: the next lend goes to the app with the most budget left; an app that reported zero has no room until its reset time. Unknown budgets keep config order.
@@ -259,6 +259,7 @@ File `<eventsDir>/<YYYY-MM-DD>.jsonl` (UTC day), one JSON line per credit, batch
 - C-EVT-5. `key_source` names where the key's value came from: `env` (handed in the environment), a secret adapter's name (`keychain`, `1password`), `vault` (a provider that names no adapter) or null (a `collect` poll, or not known). It is never a value.
 - C-EVT-4. Three event types are added by tick and claims and use the same file: `type:"claim"` `{at, account, grant, rule, outcome, request_id}`, `type:"warning"` `{at, kind, detail}` and `type:"reset-request"` `{at, id, account, grant, rule, reason, weekly_pct, weekly_resets_at, reset_ends_at, expires_at}`, written once when a request is made (C-ASK-1), so a watcher of the file can tell the owner.
 
+- C-EVT-6. A repair is one event, `type:"repair"` `{at, fault, action, result, detail}`, where `result` is `repaired` or `failed`. A fault that is repaired too often gives one `type:"alarm"` `{at, fault, reason}` (C-REP-3). Neither holds a path, an address, an account email or a token.
 - C-EVT-5. A job that asked for Codex writes one more line when it ends: `{at, type:"provider", caller, provider:"codex", asked, lane, login, outcome, exit_code}`. `asked` is `flag` (`--provider`) or `column` (`--column`); `lane` is `codex`, `remote` or `none`; `login` is the login's name or null; `outcome` is `ok`, `no-lane` or `job-failed`. A job that asked for OpenAI writes the same line with `provider:"openai"`, `lane` `openai` or `none`, `login` null and one more field, `key`: the name of the key that ran it, or null. A Codex job that ran on a key (C-OAI-6) has `login` null and `key` set. A Claude job writes none.
 
 ### 5.2 Run line
@@ -366,6 +367,7 @@ Every test file in the table passes on poolshark.
 | 18 | Keys from 1Password, by service account and by Connect | C-ADP-7, C-CFG-8, C-EVT-5 | `test/secret-adapters/onepassword.test.mjs` |
 | 16 | Linear app pools | C-LND-1 to C-LND-5, C-ROOM-3 | `test/sources/linear-groups.test.mjs` |
 | 18 | The gh wrapper: `gh install`, `gh remove`, its routing rules, the `gh` line of `doctor` | C-LND-9, section 2.1 row `gh install` | `test/gh-wrapper.test.mjs` |
+| 20 | Repairs: the eight faults, the limit of 3 an hour, `doctor --fix`, the held job service | section 13 (C-REP-1 to C-REP-5), C-EVT-6 | `test/repair/repair.test.mjs` |
 | 19 | A private setup in its own folder: settings, plug-ins for secrets, logins, caller guard and hooks; a fault is named; no plug-in runs from a place others can write to | C-SET-1 to C-SET-5 | `test/private-setup.test.mjs` |
 
 Callers that must keep working unchanged:
@@ -385,6 +387,27 @@ Callers that must keep working unchanged:
 ## 11. What this contract does not cover
 
 A page or dashboard, a proxy for other people or for a chat app or IDE, buying credit, the 5-hour reset in version one, and how a person places machines and roles. They stay out of the public surface.
+
+## 13. Repairs
+
+A machine that nobody watches repairs its common faults. The tick finds and repairs them; `doctor` lists each with its state and `doctor --fix` repairs now. Module: `src/repair/index.mjs`.
+
+| Fault | Check | Repair |
+| -- | -- | -- |
+| `service-stopped` | `remote.restart` is set (a program and its arguments, run with no shell) and a job service does not answer | The command runs once. A job the service had taken is reported lost once (C-EXIT-4: a lost lane) and never run twice: a repair never sends a job again |
+| `version-broken` | The version in service has no files, or `--version` of it does not exit 0 | The version before it is in service again, and the broken one is in `failed`, so it is not tried again (C-UPD-5) |
+| `service-unreachable` | No job service answers | Jobs run on this machine. `<stateDir>/remote-hold.json` holds a wait of 1, 2, 4 ... minutes (at most 60) in which the service is not asked. The first answer removes the file |
+| `login-expired` | A login is expired (`expired`, no token or `expiresAt` past) | The pool skips the login (reason `login expired`) and the others serve. One `warning` event of kind `login-expired` is given for each expiry. A new sign-in has a new expiry, so it is used again |
+| `stale-lock` | A `*.lock` or `*.lock.take` file under the state folder whose owner (process, start time, boot time) is gone | It is released after that check; a live owner's lock is never touched |
+| `settings-broken` | The settings file is not readable JSON or fails the load check | The last good settings (`config.last-good.json`, saved by a tick after a clean load) stay in use and the fault is named. A missing named file still stops the command |
+| `reading-old` | A pool account is `stale` and read over 15 minutes ago, or its reading failed | It is `unread`, never `has room` (C-ROOM-1: only a young reading counts); the account list is read again |
+| `disk-low` | Under 10% of the disk, or under 2 GiB, is free | Finished job folders under `<stateDir>/jobs` are removed. A clone with uncommitted changes, commits no remote branch holds, a running process or an unreadable state is never touched |
+
+- C-REP-1. `doctor` and `tick --dry-run` change nothing. `doctor --fix` and a tick repair each fault they find, one after another, and give the state of each: `ok`, `found`, `repaired`, `failed`, `held` (a wait runs) or `stopped`.
+- C-REP-2. A repair is checked after it runs: it counts as `repaired` when the fault is gone, or when it is a fault that is held and not cured (the wait, the last good settings, a skipped login).
+- C-REP-3. One fault is repaired at most 3 times in an hour (`<stateDir>/repairs.json`). The next time it is `stopped`, no repair runs, and one alarm event and one `warning` hook call (kind `repair-stopped`) give the reason. It is repaired again when an hour has passed with fewer than 3 repairs.
+- C-REP-4. A repair never claims a reset, spends on a paid key, signs in, loosens a limit or removes work that is not pushed.
+- C-REP-5. The settings of `remote` may hold `restart`: a list of text (the program, then its arguments).
 
 ## 12. Updates
 

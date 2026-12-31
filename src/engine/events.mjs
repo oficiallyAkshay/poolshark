@@ -87,12 +87,24 @@ function makeRequestEvent({ id, account, grant, rule, reason, weeklyPct, weeklyR
 	return { at: new Date(nowMs).toISOString(), type: "reset-request", id, account: ident(account), grant: text(grant, 80), rule: ident(rule), reason: text(reason, 200), weekly_pct: num(weeklyPct), weekly_resets_at: text(weeklyResetsAt, 40), reset_ends_at: text(resetEndsAt, 40), expires_at: text(expiresAt, 40) };
 }
 
-const MAKERS = { claim: makeClaimEvent, warning: makeWarningEvent, "reset-request": makeRequestEvent, provider: makeProviderEvent };
+/** One repair: `{ at, type: "repair", fault, action, result, detail }`. `result` is repaired, failed or held. */
+function makeRepairEvent({ fault, action, result, detail }, nowMs) {
+	if (typeof fault !== "string" || !/^[a-z0-9-]{1,60}$/.test(fault)) throw new TypeError("repair fault must be a short lowercase word");
+	return { at: new Date(nowMs).toISOString(), type: "repair", fault, action: text(action, 80), result: text(result, 40), detail: text(detail, 200) };
+}
+
+/** The one alarm of a fault whose repairs stopped: `{ at, type: "alarm", fault, reason }`. */
+function makeAlarmEvent({ fault, reason }, nowMs) {
+	if (typeof fault !== "string" || !/^[a-z0-9-]{1,60}$/.test(fault)) throw new TypeError("alarm fault must be a short lowercase word");
+	return { at: new Date(nowMs).toISOString(), type: "alarm", fault, reason: text(reason, 200) };
+}
+
+const MAKERS = { claim: makeClaimEvent, warning: makeWarningEvent, "reset-request": makeRequestEvent, provider: makeProviderEvent, repair: makeRepairEvent, alarm: makeAlarmEvent };
 
 export const eventFile = (dir, nowMs) => path.join(dir, `${new Date(nowMs).toISOString().slice(0, 10)}.jsonl`);
 
 /**
- * The one writer of the daily event file. `fields.type` picks the checked maker (claim, warning, reset-request, provider);
+ * The one writer of the daily event file. `fields.type` picks the checked maker (claim, warning, reset-request, provider, repair, alarm);
  * fields with no type are a credit event. Never throws: a log failure must not lose the answer. Returns true when written.
  */
 export async function appendEvent(dir, fields, nowMs = Date.now()) {

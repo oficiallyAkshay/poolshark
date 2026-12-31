@@ -2,21 +2,25 @@
  * src/engine/room.mjs: the room rule for the login pool, pure. Input is the account list the
  * account-switch tool prints as JSON (`list --json`).
  *
- * An account has room when it is not disabled, it has a usage reading (a stale one still counts if it is under 15
- * minutes old), and 100 - max(5-hour, 7-day) is above POOL_MIN_HEADROOM_PCT. A null 5-hour window means no use in
+ * An account has room when it is not disabled, its login has not expired, it has a usage reading (a stale one older than 15
+ * minutes is unread, never room), and 100 - max(5-hour, 7-day) is above POOL_MIN_HEADROOM_PCT. A null 5-hour window means no use in
  * five hours (0% used), not an unread account.
  */
 const POOL_MIN_HEADROOM_PCT = 5;
 const USAGE_MAX_AGE_MS = 15 * 60 * 1000;
 
-const isStale = (a) => a.usageStatus === "stale" || (a.usageStatus === "ok" && a.usageAgeSeconds * 1000 > USAGE_MAX_AGE_MS);
+const isOld = (a) => a.usageAgeSeconds * 1000 > USAGE_MAX_AGE_MS;
+// The account-switch tool's own word "ok" counts. Its word "stale" counts only while the reading is under 15 minutes old: an
+// older stale reading is "unread", never "has room".
+const isFresh = (a) => a.usageStatus === "ok" || (a.usageStatus === "stale" && !isOld(a));
 
 /** Room on one account, ignoring whether it is the active login: `{ eligible, reason }`. */
 export function roomOf(a) {
 	const seven = a?.usage?.sevenDay?.pct;
 	const five = a?.usage?.fiveHour?.pct ?? (typeof seven === "number" ? 0 : undefined);
 	if (a?.disabled) return { eligible: false, reason: "disabled" };
-	if (a?.usageStatus !== "ok" && !isStale(a ?? {})) return { eligible: false, reason: `usage ${a?.usageStatus ?? "unknown"}` };
+	if (a?.expired === true) return { eligible: false, reason: "login expired" };
+	if (!isFresh(a ?? {})) return { eligible: false, reason: a?.usageStatus === "stale" ? "usage stale, read over 15 minutes ago" : `usage ${a?.usageStatus ?? "unknown"}` };
 	if (typeof five !== "number" || typeof seven !== "number") return { eligible: false, reason: "no usage reading" };
 	if (!(100 - Math.max(five, seven) > POOL_MIN_HEADROOM_PCT)) return { eligible: false, reason: "no headroom" };
 	return { eligible: true, reason: null };

@@ -142,13 +142,15 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 	if (command === "run") return runCommand(rest, ctx);
 	if (command === "wait" || command === "cancel") return jobCommand(command, rest, ctx);
 	if (command === "doctor") {
-		const read = readFlags(rest, { values: ["repo"], bools: ["json"] });
+		const read = readFlags(rest, { values: ["repo"], bools: ["json", "fix"] });
 		if (read.error) return usage(read.error);
 		const repo = read.flags.repo;
 		if (repo !== undefined && (!repo || repo.startsWith("-"))) return usage("--repo needs a repository name");
 		const r = await doctor(routerDeps(ctx), { repo });
 		// Rows a plug-in adds (the gh wrapper's state): told, never a cause of "no lane", so they do not change the exit code.
 		r.checks.push(...(await deps.doctorRows?.() ?? []));
+		// The faults a machine repairs by itself: listed with their state; `--fix` repairs them now (src/repair/index.mjs).
+		r.checks.push(...(await deps.repairRows?.(read.flags.fix === true) ?? []));
 		await io.stdout(read.flags.json ? `${JSON.stringify(r)}\n` : `${doctorLines(r)}\n`);
 		return r.ok ? EXIT.OK : EXIT.NO_LANE;
 	}

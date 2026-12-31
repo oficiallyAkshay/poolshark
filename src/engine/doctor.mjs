@@ -103,6 +103,9 @@ const NEXT_STEP = {
 	draining: "wait a minute for the job service to finish restarting, then run doctor again",
 	"no-logins": "add the account switcher path (cswapPath) to the config file; docs/job-runner.md shows the setting",
 	"accounts-unreadable": "run the account list command by hand to see its error, or check that the job service is up, then run doctor again",
+	"repair-found": "run doctor --fix to repair it now; the tick repairs it by itself within 15 minutes",
+	"repair-failed": "read the detail, then repair it by hand and run doctor again",
+	"repair-stopped": "it came back 3 times in an hour and is not repaired again by itself; find why it comes back",
 	"accounts-full": "wait until an account has room, or add a login or key to the pool",
 };
 
