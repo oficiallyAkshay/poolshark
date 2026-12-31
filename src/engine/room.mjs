@@ -30,16 +30,21 @@ export function activeAccount(list) {
 }
 
 /**
- * Where a pool job runs: the active login when it has room; otherwise the account with room and the most headroom
- * (the account option); null when none has room. `{ account, switch }`, switch true when it is not the active login.
+ * Where a pool job runs: the active login when it has room; otherwise, in the account-switch tool's consume-first order,
+ * the account with room whose weekly window refills soonest (an unread reset time last, then the most headroom, then the
+ * lower number); null when none has room. `{ account, switch }`, switch true when it is not the active login.
  */
 export function pickPoolAccount(list) {
 	const active = activeAccount(list);
 	if (active && roomOf(active).eligible) return { account: active.number, switch: false };
 	const headroom = (a) => 100 - Math.max(a.usage?.fiveHour?.pct ?? 0, a.usage?.sevenDay?.pct ?? 100);
+	const refill = (a) => {
+		const t = Date.parse(a.usage?.sevenDay?.resetsAt);
+		return Number.isFinite(t) ? t : Infinity;
+	};
 	const other = accounts(list)
 		.filter((a) => a !== active && roomOf(a).eligible)
-		.sort((a, b) => headroom(b) - headroom(a) || a.number - b.number)[0];
+		.sort((a, b) => (refill(a) === refill(b) ? 0 : refill(a) < refill(b) ? -1 : 1) || headroom(b) - headroom(a) || a.number - b.number)[0];
 	return other ? { account: other.number, switch: true } : null;
 }
 

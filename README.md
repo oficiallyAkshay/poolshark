@@ -15,7 +15,7 @@ Your AI subscription gives you API credit, weekly usage and free resets. poolsha
 ## Features
 
 - 💳 **Credit first.** Monthly API credit is spent soonest expiry first, so it does not lapse unused.
-- 🔑 **Logins next.** Your Claude logins take turns, and the one with the most room serves the job.
+- 🔑 **Logins next.** Your Claude logins take turns, and when the active one is full, the one whose week refills soonest serves the job.
 - 🔄 **Free resets last.** A reset is claimed when every other unit is dry, or before it expires.
 - 🤝 **Codex on request.** A job runs on your Codex logins only when it asks, and a Claude job never goes there.
 - 🔑 **OpenAI keys on request.** A text job runs on your OpenAI API keys only when it asks. A call that may have been billed is never sent again.

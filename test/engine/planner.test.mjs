@@ -112,6 +112,12 @@ test("a full active login runs the job on another account with room", () => {
 	assert.equal(plan({ kind: "judgment" }, { poolList: null }).skipped.at(-1), "pool: no logins are set up: the config names no cswapPath", "a clean machine says nothing is set up, not that a limit is reached");
 });
 
+test("a full active login picks the account whose week refills soonest, not the emptiest", () => {
+	const at = (n, five, seven, resetsAt) => ({ number: n, usageStatus: "ok", usage: { fiveHour: { pct: five, resetsAt: "2030-01-01T00:00:00Z" }, sevenDay: { pct: seven, resetsAt } } });
+	const list = pool(1, at(1, 99, 99, "2030-01-02T00:00:00Z"), at(2, 0, 0, "2030-01-06T00:00:00Z"), at(3, 10, 60, "2030-01-03T00:00:00Z"), at(4, 5, 30, "2030-01-05T00:00:00Z"));
+	assert.deepEqual(pickPoolAccount(list), { account: 3, switch: true });
+});
+
 test("the room rule", () => {
 	assert.deepEqual(roomOf(acct(1, null, 20)), { eligible: true, reason: null });
 	assert.equal(roomOf({ ...acct(1, 1, 1), disabled: true }).reason, "disabled");
