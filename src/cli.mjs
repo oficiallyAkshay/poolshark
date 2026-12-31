@@ -57,6 +57,9 @@ import { findGh, firstOnPath, install as installGhWrapper, isWrapper, loginProfi
 import { SETTINGS_FILE, hookRunner, loadPlugin, pluginFiles, setupDir } from "./setup/index.mjs";
 import { askOnce, dailyProps, faultClass, isOn, savedPools, savePools, sendDaily, sendFault, setTelemetry } from "./telemetry.mjs";
 import { forwardTarget, noticeText, runUpdate, updatesFault, versionsHome } from "./update/index.mjs";
+import { readPoolList } from "./engine/cli.mjs";
+import { exec as runChild } from "./engine/exec.mjs";
+import { repairRows, runRepairs } from "./repair/index.mjs";
 
 export const HELP = [
 	"usage: poolshark [--config <file>] run --kind <kind> [--model <id>]",
@@ -79,9 +82,11 @@ export const HELP = [
 	"       poolshark api            (one versioned envelope on stdin)",
 	"       poolshark collect <job-id> | wait <job-id> | cancel <job-id>",
 	"       poolshark self-test [--json]",
-	"       poolshark doctor [--json] [--repo <name>]",
+	"       poolshark doctor [--json] [--repo <name>] [--fix]",
 	"           (why a run would find no lane: the job service, its token,",
-	"           its repositories and free accounts; changes nothing)",
+	"           its repositories and free accounts; then each fault a machine",
+	"           repairs by itself, with its state. Changes nothing; --fix",
+	"           repairs the faults it lists now)",
 	"       poolshark tick [--json] [--dry-run]",
 	"           (reads credit, warns before it expires, claims a free reset",
 	"           before it ends; run it every 15 minutes)",
@@ -163,18 +168,56 @@ export function takeConfigFlag(argv, flag = "--config") {
 }
 
 /** The raw engine config and the extra settings, from the environment and the settings file. Throws an Error with a plain message. */
-export function loadSetup(env, { home = os.homedir(), configFile = null, setup = null } = {}) {
+export function loadSetup(env, opts = {}) {
+	try {
+		return loadSetupFrom(env, opts);
+	} catch (e) {
+		// A broken settings file (not a missing one): the last good settings, saved by a tick, stay in use, with the fault named.
+		const good = /does not exist$/.test(String(e?.message)) ? null : readLastGood(env, opts.home);
+		if (!good) throw e;
+		try {
+			return { ...loadSetupFrom(env, opts, good), settingsFault: e.message };
+		} catch {
+			throw e;
+		}
+	}
+}
+
+const lastGoodFile = (env, home = os.homedir()) => path.join(env.POOLSHARK_STATE_DIR || path.join(home, ".poolshark"), "config.last-good.json");
+
+function readLastGood(env, home) {
+	try {
+		const good = JSON.parse(fs.readFileSync(lastGoodFile(env, home), "utf8"));
+		return good && typeof good === "object" && !Array.isArray(good) ? good : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Keep the settings that just loaded cleanly as the last good ones (only when they changed). A fault never fails the caller. */
+function saveLastGood(env, home, user) {
+	try {
+		const text = `${JSON.stringify(user)}\n`;
+		const file = lastGoodFile(env, home);
+		if (fs.existsSync(file) && fs.readFileSync(file, "utf8") === text) return;
+		writeState(file, text);
+	} catch {}
+}
+
+function loadSetupFrom(env, { home = os.homedir(), configFile = null, setup = null } = {}, userOverride = null) {
 	const stateDir = env.POOLSHARK_STATE_DIR || path.join(home, ".poolshark");
 	// A named settings file wins; else the setup folder's own; else the state folder's.
 	const named = configFile || env.POOLSHARK_CONFIG || (setup ? path.join(setup, SETTINGS_FILE) : null);
 	const file = named || path.join(stateDir, "config.json");
 	let user = {};
-	try {
-		user = JSON.parse(fs.readFileSync(file, "utf8"));
-	} catch (e) {
-		if (e?.code === "ENOENT" && named) throw new Error(`config file ${file} does not exist`);
-		if (e?.code !== "ENOENT") throw new Error(`config file ${file} is not readable JSON`);
-	}
+	if (userOverride) user = userOverride;
+	else
+		try {
+			user = JSON.parse(fs.readFileSync(file, "utf8"));
+		} catch (e) {
+			if (e?.code === "ENOENT" && named) throw new Error(`config file ${file} does not exist`);
+			if (e?.code !== "ENOENT") throw new Error(`config file ${file} is not readable JSON`);
+		}
 	if (user === null || typeof user !== "object" || Array.isArray(user)) throw new Error("config (root): must be an object");
 	const dir = user.stateDir ?? stateDir;
 	const raw = {
@@ -216,7 +259,7 @@ export function loadSetup(env, { home = os.homedir(), configFile = null, setup =
 	const ofType = (type) => Object.values(sources).find((s) => s?.type === type) ?? null;
 	const api = ofType("claude-accounts")?.api;
 	if (api !== undefined && !(typeof api === "string" && API_RE.test(api))) throw new Error("config sources claude-accounts api: must be an https address with no path, or http on 127.0.0.1 or localhost");
-	return { raw, stateDir: raw.stateDir, updates: extra.updates ?? "auto", plugins, adapter, onePassword, claimsMode, claimsEnabled: claimsMode !== "off", accountsSource: ofType("claude-accounts"), creditSource: ofType("console-credit"), groupsSource: ofType("app-group") };
+	return { raw, stateDir: raw.stateDir, updates: extra.updates ?? "auto", plugins, adapter, onePassword, claimsMode, claimsEnabled: claimsMode !== "off", accountsSource: ofType("claude-accounts"), creditSource: ofType("console-credit"), groupsSource: ofType("app-group"), user };
 }
 
 /**
@@ -393,6 +436,28 @@ export async function run(proc = process, deps = {}) {
 		savePools(stateDir, list.length);
 		return list;
 	};
+	// What the repairs read and change (src/repair/index.mjs): the same edges the commands use, so a test can stand in for each.
+	const repairDeps = () => {
+		const config = loadConfig(raw);
+		const run = deps.repairRun ?? ((file, args, o = {}) => runChild(file, args, { env: o.env ?? env, timeoutMs: o.timeoutMs ?? 20_000 }));
+		return {
+			stateDir,
+			eventsDir: raw.eventsDir,
+			now,
+			config,
+			env,
+			fetch: fetchFn,
+			run,
+			readPoolList: deps.readPoolList ?? (() => readPoolList({ config, exec: run, env })),
+			readLogins: accountsSource?.accountsCommand || plugins.accounts ? accountsOf : null,
+			settingsFault: setup.settingsFault,
+			versionsHome: versionsHome(env, deps.home),
+			disk: deps.disk ?? ((dir) => {
+				const f = fs.statfsSync(dir);
+				return { freeBytes: f.bavail * f.bsize, totalBytes: f.blocks * f.bsize };
+			}),
+		};
+	};
 	const ctx = hasResets(accountsSource, Boolean(plugins.accounts)) ? makeContext({ beta: accountsSource.beta, claudeVersion: accountsSource.claudeVersion, stateDir, eventsDir: raw.eventsDir, fetch: fetchFn, now, mode: claimsMode, ...(accountsSource.api ? { api: accountsSource.api } : {}) }) : null;
 
 	// The anonymous numbers go out from any command an install runs, not only `tick`, so an install in use reports whether or
@@ -409,7 +474,7 @@ export async function run(proc = process, deps = {}) {
 	if (!OWN.has(argv[0]) || wantsHelp(argv)) {
 		const readResets = ctx ? async () => resetsRows(await readRows(ctx, await accountsOf())) : undefined;
 		const updateNotice = () => noticeText(versionsHome(env, deps.home));
-		const providers = { updateNotice, vault: makeVault(secrets, raw.keyPattern, env, ownSecrets?.list ? () => ownSecrets.list() : null, vaultId(setup, ownSecrets)), secrets, env, now, readResets, doctorRows: async () => [wrapperRow({ PATH: shellPATH, dir: ghDir }), ...wrapperChecks({ dir: ghDir, calls: readGhCalls(path.join(stateDir, "gh-calls")), shellGh: () => shellFirstGh(env.SHELL, env) }), ...(await appRows({ groups: createLinearGroups({ file: groupsSource?.file ?? path.join(stateDir, "linear-pools.json") }), secrets, fetch: fetchFn, now }))], hook, ...(ownGuard ? { callerGuard: ownGuard } : {}), ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
+		const providers = { updateNotice, vault: makeVault(secrets, raw.keyPattern, env, ownSecrets?.list ? () => ownSecrets.list() : null, vaultId(setup, ownSecrets)), secrets, env, now, readResets, repairRows: async (fix) => repairRows(await runRepairs(repairDeps(), { fix })), doctorRows: async () => [wrapperRow({ PATH: shellPATH, dir: ghDir }), ...wrapperChecks({ dir: ghDir, calls: readGhCalls(path.join(stateDir, "gh-calls")), shellGh: () => shellFirstGh(env.SHELL, env) }), ...(await appRows({ groups: createLinearGroups({ file: groupsSource?.file ?? path.join(stateDir, "linear-pools.json") }), secrets, fetch: fetchFn, now }))], hook, ...(ownGuard ? { callerGuard: ownGuard } : {}), ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
 		proc.argv = [...proc.argv.slice(0, 2), ...argv];
 		return entry(raw, providers, proc);
 	}
@@ -552,6 +617,12 @@ export async function run(proc = process, deps = {}) {
 				if (g.gh) result.gh = g.gh;
 				if (g.ghFault) result.warnings.push({ kind: "gh-wrapper-not-repaired", detail: g.ghFault });
 			}
+			// The faults a machine repairs by itself (src/repair/index.mjs); a dry run only lists them. The settings that load cleanly
+			// are kept as the last good ones. A repair is its own event; an alarm also goes to the hook.
+			if (!dryRun && !setup.settingsFault) saveLastGood(env, deps.home, setup.user);
+			const repairs = (await runRepairs(repairDeps(), { fix: !dryRun }).catch(() => [])).filter((r) => r.state !== "ok");
+			if (repairs.length > 0) result.repairs = repairs.map(({ fault, state, detail, action }) => ({ fault, state, detail, ...(action ? { action } : {}) }));
+			if (!dryRun) for (const r of repairs) if (r.alarm) await hook("warning", { at: result.at, kind: "repair-stopped", detail: `${r.fault}: ${r.alarm}`.slice(0, 200) });
 			// A dry run deletes nothing: old batch intents go on the next real tick.
 			if (!dryRun) await pruneIntents(raw, now());
 			// A fault goes out as a class and a place only (src/telemetry.mjs); a send fault never fails a tick.
@@ -560,7 +631,7 @@ export async function run(proc = process, deps = {}) {
 			if (!dryRun) for (const w of result.warnings) appendEvent(raw.eventsDir, { type: "warning", kind: w.kind, detail: w.detail }, Date.parse(result.at));
 		if (!dryRun) for (const w of result.warnings) await hook("warning", { at: result.at, kind: w.kind, detail: w.detail });
 			writeState(path.join(stateDir, "last-tick.json"), `${JSON.stringify({ at: result.at })}\n`);
-			await out(json ? `${JSON.stringify(result)}\n` : `${[`tick at ${result.at}: ${result.claimed.length} reset claimed, ${result.readings.length} org readings`, ...result.warnings.map((w) => `warning: ${w.detail}`)].join("\n")}\n`);
+			await out(json ? `${JSON.stringify(result)}\n` : `${[`tick at ${result.at}: ${result.claimed.length} reset claimed, ${result.readings.length} org readings`, ...result.warnings.map((w) => `warning: ${w.detail}`), ...(result.repairs ?? []).map((r) => `repair ${r.fault}: ${r.state}, ${r.detail}`)].join("\n")}\n`);
 			return (proc.exitCode = EXIT.OK);
 		}
 		// resets: the requests and their answers are files of this machine, so they need no login.
