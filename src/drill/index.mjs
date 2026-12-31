@@ -10,9 +10,9 @@
  * The drill holds no host, path or program of its own: each step is a command from the settings (`drill` block, docs/drills.md).
  */
 import crypto from "node:crypto";
-import fs from "node:fs";
 import path from "node:path";
 import { exec as runChild } from "../engine/exec.mjs";
+import { appendState } from "../engine/state-file.mjs";
 import { JOB_ID_RE } from "../engine/remote.mjs";
 
 export const DRILL_NAME = "other-mac-cut";
@@ -94,7 +94,6 @@ export async function runDrill({ steps, file, now = Date.now, newJob = () => cry
 		}
 	}
 	const line = { drill: DRILL_NAME, ok: ranHere && !twice, job, made: new Date(now()).toISOString(), ...(reason ? { reason } : {}) };
-	fs.mkdirSync(path.dirname(file), { recursive: true });
-	fs.appendFileSync(file, `${JSON.stringify(line)}\n`);
+	appendState(file, `${JSON.stringify(line)}\n`);
 	return line;
 }
