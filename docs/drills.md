@@ -38,3 +38,15 @@ The drill holds no host or path of its own. Name each step in the settings file 
 ```
 
 `findJob` exits 0 when the other Mac holds the job, 1 when it does not; any other exit means it could not be asked. `file` is optional and defaults to `drills.jsonl` in the state folder.
+
+## A stand-in limit (test only)
+
+A drill that needs one account to look full never fills a real one. A mark does it:
+
+```
+poolshark standin full <account> [--for 15m]
+poolshark standin clear <account>
+poolshark standin names
+```
+
+`full` makes the router see that account's limit as reached, so a run picks another account (and ends with no lane when every account is marked). The account and its credit are never changed. The mark clears by itself after `--for` (default 15 minutes, at most 1 hour), so a drill that dies does not leave an account blocked. `clear` removes it at once. `names` prints the account names as a JSON list; an account's name is its `name` when the account list has one, else its number.
