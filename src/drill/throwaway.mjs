@@ -17,6 +17,14 @@ const folder = (home, v) => path.join(home, "versions", v);
 /** The fault in a throwaway version number, in words, or null. */
 const throwawayFault = (v) => (THROWAWAY.test(String(v ?? "")) ? null : `${JSON.stringify(v ?? null)} is not a throwaway version: it must look like 9999.0.1, so a public release is never touched`);
 
+/** Copies a folder of files through the state-file helper. */
+function copyTree(from, to) {
+	for (const e of fs.readdirSync(from, { withFileTypes: true })) {
+		if (e.isDirectory()) copyTree(path.join(from, e.name), path.join(to, e.name));
+		else if (e.isFile()) writeState(path.join(to, e.name), fs.readFileSync(path.join(from, e.name)));
+	}
+}
+
 const save = (home, s) => writeState(STATE(home), `${JSON.stringify(s)}\n`);
 
 /**
@@ -34,7 +42,7 @@ export function putThrowaway({ home, root, version, broken = false }) {
 	const own = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 	writeState(path.join(pkgDir, "package.json"), `${JSON.stringify({ ...own, version })}\n`);
 	if (broken) writeState(path.join(pkgDir, "src", "cli.mjs"), "process.stderr.write('[poolshark] throwaway broken version\\n');\nprocess.exit(1);\n");
-	else fs.cpSync(path.join(root, "src"), path.join(pkgDir, "src"), { recursive: true });
+	else copyTree(path.join(root, "src"), path.join(pkgDir, "src"));
 	const state = readState(home);
 	const inService = state.current && state.current !== version ? state.current : state.previous;
 	save(home, { ...state, current: version, previous: inService ?? null });
