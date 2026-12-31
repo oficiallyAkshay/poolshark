@@ -154,6 +154,7 @@ One JSON file. Path: `--config <file>` (any command), else the environment value
 ### 3.1 Room, per tier kind
 
 - C-ROOM-1. Pool account: more than 5% headroom on both the 5-hour and the weekly window.
+- C-ROOM-2. A pool job runs on the active login while it has room. When it is full, the job runs on the account the switch tool's consume-first order gives: among the accounts with room, the one whose weekly window refills soonest (an account with no reset time last; then the most headroom, then the lower number). The switch tool still runs the job (test: `test/engine/planner.test.mjs`).
 - C-ROOM-2. Credit key: the key has not refused this job for a spent balance or a spend limit. Credit-left figures never pick or skip a key; the grant expiry date only orders keys, soonest first. Keys with the same or no known expiry take turns (one counter per machine).
 - C-ROOM-3. Lend app: the next lend goes to the app with the most budget left; an app that reported zero has no room until its reset time. Unknown budgets keep config order.
 - C-ROOM-4. Batch is a way to run on the credit tier, not its own tier.
