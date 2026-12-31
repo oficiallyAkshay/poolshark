@@ -15,7 +15,7 @@ const STATE = (home) => path.join(home, "versions", "current.json");
 const folder = (home, v) => path.join(home, "versions", v);
 
 /** The fault in a throwaway version number, in words, or null. */
-export const throwawayFault = (v) => (THROWAWAY.test(String(v ?? "")) ? null : `${JSON.stringify(v ?? null)} is not a throwaway version: it must look like 9999.0.1, so a public release is never touched`);
+const throwawayFault = (v) => (THROWAWAY.test(String(v ?? "")) ? null : `${JSON.stringify(v ?? null)} is not a throwaway version: it must look like 9999.0.1, so a public release is never touched`);
 
 const save = (home, s) => writeState(STATE(home), `${JSON.stringify(s)}\n`);
 
