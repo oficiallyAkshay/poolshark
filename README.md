@@ -126,6 +126,7 @@ poolshark reads one JSON file: `--config <file>`, else `$POOLSHARK_CONFIG`, else
 | [Several machines](docs/job-service.md) | Run jobs on a second machine: the receiver's guide is `docs/guides/cell.md` in the public outcome-factory repository |
 | [Approve each reset](docs/resets.md) | Claim a free reset only after your yes |
 | [Run the tick](docs/tick.md) | Read credit, claim an expiring reset and repair common faults every 15 minutes |
+| [Run a drill](docs/drills.md) | Cut the route to the other Mac and prove a job runs here alone, never twice |
 | [GitHub reads](docs/github-reads.md) | Send GitHub reads to a lent token, not the login's budget |
 | [Anonymous numbers](docs/telemetry.md) | The anonymous usage numbers Poolshark can send, every field, and how to keep it off |
 | [Contract](docs/contract.md) | What each command does, its exit codes and its rules |

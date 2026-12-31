@@ -60,6 +60,7 @@ import { forwardTarget, noticeText, runUpdate, updatesFault, versionsHome } from
 import { readPoolList } from "./engine/cli.mjs";
 import { exec as runChild } from "./engine/exec.mjs";
 import { repairRows, runRepairs } from "./repair/index.mjs";
+import { DRILL_NAME, commandSteps, drillFault, runDrill } from "./drill/index.mjs";
 
 export const HELP = [
 	"usage: poolshark [--config <file>] run --kind <kind> [--model <id>]",
@@ -90,6 +91,10 @@ export const HELP = [
 	"       poolshark tick [--json] [--dry-run]",
 	"           (reads credit, warns before it expires, claims a free reset",
 	"           before it ends; run it every 15 minutes)",
+	"       poolshark drill other-mac-cut [--json]",
+	"           (cuts the route to the other Mac, runs one job here and checks",
+	"           that it ran here alone; appends one line to the drills file;",
+	"           the route is always put back; docs/drills.md)",
 	"       poolshark credit [--json]",
 	"           (credit left per organization, as the last tick read it)",
 	"       poolshark telemetry [on | off]",
@@ -125,10 +130,10 @@ export const HELP = [
 	"           5 settled (may be billed; do not re-run), 10 refused (not billed)",
 ].join("\n");
 
-const OWN = new Set(["lend", "report", "credit", "tick", "resets", "gh", "update", "telemetry"]);
+const OWN = new Set(["lend", "report", "credit", "tick", "resets", "gh", "update", "telemetry", "drill"]);
 const TWO_WORD = { resets: "list, claim, requests, approve or reject", gh: "install, remove, calls or check" };
 const TWO_WORD_SUBS = { resets: ["list", "claim", "requests", "approve", "reject"] };
-const SETTING_ONLY = ["sources", "secrets", "claims", "updates"];
+const SETTING_ONLY = ["sources", "secrets", "claims", "updates", "drill"];
 export const CLAIM_MODES = ["auto", "ask", "off"];
 // The address of the usage read and the claim: https, or plain http on this machine only (a stand-in for a test).
 const API_RE = /^(?:https:\/\/[^\s/]+|http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)$/;
@@ -253,6 +258,7 @@ function loadSetupFrom(env, { home = os.homedir(), configFile = null, setup = nu
 		if (claims.enabled !== undefined && typeof claims.enabled !== "boolean") throw new Error("config claims.enabled: must be true or false");
 	}
 	if (updatesFault(extra.updates)) throw new Error(`config updates: ${updatesFault(extra.updates)}`);
+	if (drillFault(extra.drill)) throw new Error(`config drill: ${drillFault(extra.drill)}`);
 	// `mode` wins when both are set; the older `enabled` reads as auto or off.
 	const claimsMode = claims?.mode ?? (claims?.enabled === false ? "off" : "auto");
 	const sources = extra.sources ?? {};
@@ -342,6 +348,7 @@ const OWN_ARGS = {
 	"gh check": { bools: ["json"], plain: 3 },
 	update: { bools: ["json", "check", "back"] },
 	telemetry: { plain: 1 },
+	drill: { bools: ["json"], plain: 1 },
 };
 
 /** An own command's arguments, read: `{ flags, positionals }`, or `{ error }` in words. A fault stops the command before it runs anything (C-CMD-3). */
@@ -503,6 +510,15 @@ export async function run(proc = process, deps = {}) {
 			if (mode === "install") Object.assign(r, ghRepair());
 			await out(json ? `${JSON.stringify(r)}\n` : `${[`${r.action}: ${r.reason}`, ...(r.gh ? [`gh: ${r.gh}`] : []), ...(r.ghFault ? [`warning: ${r.ghFault}`] : [])].join("\n")}\n`);
 			return (proc.exitCode = r.ok ? EXIT.OK : EXIT.FAILED);
+		}
+		if (command === "drill") {
+			if (positionals[0] !== DRILL_NAME) return fail(`drill: the only drill is ${DRILL_NAME}\n${usageLine(raw, command)}`, EXIT.USAGE);
+			const block = setup.user.drill;
+			if (!block) return fail(`drill: name the steps in the settings file, under "drill" (docs/drills.md)`, EXIT.USAGE);
+			const steps = deps.drillSteps ?? commandSteps(block, { env });
+			const line = await runDrill({ steps, file: block.file ?? path.join(stateDir, "drills.jsonl"), now });
+			await out(json ? `${JSON.stringify(line)}\n` : `${DRILL_NAME}: ${line.ok ? "ok" : `not ok: ${line.reason ?? "unknown"}`} (job ${line.job})\n`);
+			return (proc.exitCode = line.ok ? EXIT.OK : EXIT.FAILED);
 		}
 		if (command === "gh") {
 			// The wrapper has a folder of its own, put ahead of the real gh's on PATH, so it takes no path a package manager owns.
