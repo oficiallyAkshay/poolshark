@@ -12,7 +12,7 @@ import { writeState } from "./state-file.mjs";
 const MINUTE_MS = 60_000;
 const MAX_WAIT_MINUTES = 60;
 
-export const holdFile = (stateDir) => path.join(stateDir, "remote-hold.json");
+const holdFile = (stateDir) => path.join(stateDir, "remote-hold.json");
 
 /** The hold: `{ failures, since, retryAt }` (times in ms), or null. */
 export function readHold(stateDir) {
