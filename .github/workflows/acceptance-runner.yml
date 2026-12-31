@@ -56,6 +56,6 @@ jobs:
           POOLSHARK_CMD: poolshark
         run: |
           set -euo pipefail
-          files=$(ls tests/remote-*.test.mjs tests/*slot*.test.mjs | sort -u)
-          echo "$files"
-          "$(command -v node)" --test $files 2>&1 | tee ../acceptance-runner.log
+          mapfile -t files < <(printf '%s\n' tests/remote-*.test.mjs tests/*slot*.test.mjs | sort -u)
+          printf '%s\n' "${files[@]}"
+          "$(command -v node)" --test "${files[@]}" 2>&1 | tee ../acceptance-runner.log
