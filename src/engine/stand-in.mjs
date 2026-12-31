@@ -14,7 +14,7 @@ export const DEFAULT_FOR_MS = 15 * 60_000;
 export const MAX_FOR_MS = 60 * 60_000;
 
 /** The account's name in a drill: its own name, else its number as text. */
-export const accountName = (a) => String(a?.name ?? a?.number);
+const accountName = (a) => String(a?.name ?? a?.number);
 
 /** {name: expiryMs} of the marks still running at `nowMs`; {} when none or the file is unreadable. */
 export function readMarks(stateDir, nowMs) {
@@ -59,4 +59,4 @@ export function applyMarks(list, stateDir, nowMs) {
 }
 
 /** The account names of a list, as a plain array of text. */
-export const accountNames = (list) => (Array.isArray(list?.accounts) ? list.accounts.map(accountName) : []);
+const accountNames = (list) => (Array.isArray(list?.accounts) ? list.accounts.map(accountName) : []);
