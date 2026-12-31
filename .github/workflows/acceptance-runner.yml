@@ -48,7 +48,7 @@ jobs:
           printf '#!/bin/sh\nexec node "%s/src/cli.mjs" "$@"\n' "$PWD" > "$RUNNER_TEMP/bin/poolshark"
           chmod +x "$RUNNER_TEMP/bin/poolshark"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          poolshark --version
+          "$RUNNER_TEMP/bin/poolshark" --version
       - name: Run the remote-slot tests of the engine
         shell: bash
         working-directory: engine
