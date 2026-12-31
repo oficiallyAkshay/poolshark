@@ -145,6 +145,8 @@ export function createOnePasswordSecrets({ settings, env = process.env, fetch: f
 		name: ONE_PASSWORD,
 		/** The names the settings hold a reference for. */
 		names: () => Object.keys(refs),
+		/** Drop the kept value, so the next read goes to 1Password. */
+		forget: (name) => void cache.delete(name),
 		async get(name) {
 			if (!Object.hasOwn(refs, name)) return null;
 			const kept = cache.get(name);

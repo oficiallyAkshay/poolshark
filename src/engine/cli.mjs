@@ -24,6 +24,7 @@ import { appendRun, buildRecord, DEFAULT_MODE, gatherPlan, isRunCaller, jobModel
 import { cancelRepoJob, prepareRepoJob, pushRepoJob } from "./repo-job.mjs";
 import { checkRepoBranch, JOB_ID_RE, jobAction, locateJob, otherBranchPushRefusal, pollJob, REMOTE_MAX_TIMEOUT_MINUTES, remoteFor, remoteRepoRefusal } from "./remote.mjs";
 import { EXIT, helpText, loadConfig, NO_LANE_REASONS } from "./settings.mjs";
+import { jobRefusal } from "./job-rules.mjs";
 import { selfTest, selfTestLine } from "./selftest.mjs";
 import { collectStatus, renderStatus } from "./status.mjs";
 
@@ -298,6 +299,13 @@ async function runCommand(rest, { config, deps, io, env, keyWalk, fetch, usage }
 		const nowMs = (deps.now ?? Date.now)();
 		if (!args.dryRun) await appendRun(config, { ...buildRecord({ job, model: job.model ?? null, final: null, attempts: [], startedMs: nowMs, nowMs, exitCode: EXIT.REFUSED }), permission_mode: job.permissionMode ?? DEFAULT_MODE }, nowMs);
 		io.stderr(`[${config.name}] refused: ${wider}\n`);
+		return EXIT.REFUSED;
+	}
+	const unfit = await jobRefusal(job, config, readFile);
+	if (unfit) {
+		const nowMs = (deps.now ?? Date.now)();
+		if (!args.dryRun) await appendRun(config, { ...buildRecord({ job, model: job.model ?? null, final: null, attempts: [], startedMs: nowMs, nowMs, exitCode: EXIT.REFUSED }), permission_mode: job.permissionMode ?? DEFAULT_MODE }, nowMs);
+		io.stderr(`[${config.name}] refused: ${unfit}\n`);
 		return EXIT.REFUSED;
 	}
 	// A board session's judgment job with nothing to read runs as a text job, so the credit serves it first.

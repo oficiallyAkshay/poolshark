@@ -1,0 +1,61 @@
+# The remote-slot tests of the newest public Outcome Factory, run with Pool Shark as the command of its remote slots.
+# The engine's own tests name a job runner by its command; here that command is this repository's packed Pool Shark, put first
+# on PATH as `poolshark`. Every merge to main and nightly, so a change on either side shows within a day.
+name: acceptance-runner
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/acceptance-runner.yml
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: acceptance-runner-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  acceptance-runner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: poolshark
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/outcome-factory
+          ref: main
+          persist-credentials: false
+          path: engine
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Put the packed Pool Shark first on PATH
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd poolshark
+          npm ci --ignore-scripts
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '#!/bin/sh\nexec node "%s/src/cli.mjs" "$@"\n' "$PWD" > "$RUNNER_TEMP/bin/poolshark"
+          chmod +x "$RUNNER_TEMP/bin/poolshark"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          poolshark --version
+      - name: Run the remote-slot tests of the engine
+        shell: bash
+        working-directory: engine
+        env:
+          POOLSHARK_CMD: poolshark
+        run: |
+          set -euo pipefail
+          files=$(ls tests/remote-*.test.mjs tests/*slot*.test.mjs | sort -u)
+          echo "$files"
+          "$(command -v node)" --test $files 2>&1 | tee ../acceptance-runner.log
