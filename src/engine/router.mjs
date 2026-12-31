@@ -19,6 +19,7 @@
  * - A credit, batch or agent step is published to credit-running.json (running.mjs) when it starts and when it ends. The step's
  *   key turn is taken here, once, so the published key is the one the step starts on.
  */
+import { applyMarks } from "./stand-in.mjs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { appendEvent, appendProviderEvent, EVENT_LANES } from "./events.mjs";
@@ -114,7 +115,7 @@ export async function gatherPlan(job, d, { dropSpent = false } = {}) {
 	const agentKeys = agentPossible ? await d.keyWalk.creditKeys({ lane: "agent" }) : undefined;
 	const agentReady = agentPossible ? await (d.agentState ? d.agentState() : agentState({ config: d.config, exec: d.exec })) : undefined;
 	const remote = Boolean(d.config.remote);
-	const poolList = poolPossible(job) ? await d.readPoolList() : null;
+	const poolList = poolPossible(job) ? applyMarks(await d.readPoolList(), d.config.stateDir, (d.now ?? Date.now)()) : null;
 	let remoteBlock = remote ? remoteBlockReason(job) : null;
 	if (remote && !remoteBlock && localOnly(d.config, job.caller)) remoteBlock = `caller ${job.caller} runs only on this machine`;
 	// Ready, not only reachable: a draining service takes no job. A service out of reach is held: jobs run here, and it is asked

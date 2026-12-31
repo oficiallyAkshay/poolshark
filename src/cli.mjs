@@ -60,6 +60,7 @@ import { forwardTarget, noticeText, runUpdate, updatesFault, versionsHome } from
 import { readPoolList } from "./engine/cli.mjs";
 import { exec as runChild } from "./engine/exec.mjs";
 import { repairRows, runRepairs } from "./repair/index.mjs";
+import { DEFAULT_FOR_MS, MAX_FOR_MS, accountNames, dropMark, markFull } from "./engine/stand-in.mjs";
 import { DRILL_NAME, commandSteps, drillFault, runDrill } from "./drill/index.mjs";
 
 export const HELP = [
@@ -95,6 +96,12 @@ export const HELP = [
 	"           (cuts the route to the other Mac, runs one job here and checks",
 	"           that it ran here alone; appends one line to the drills file;",
 	"           the route is always put back; docs/drills.md)",
+	"       poolshark standin full <account> [--for <30s, 15m or 1h>]",
+	"           | standin clear <account> | standin names",
+	"           (test only, for drills: marks one account full by a stand-in",
+	"           limit, so a run picks another; the account and its credit are",
+	"           never changed; the mark clears by itself after --for, default",
+	"           15m, at most 1h; names prints the account names as JSON)",
 	"       poolshark credit [--json]",
 	"           (credit left per organization, as the last tick read it)",
 	"       poolshark telemetry [on | off]",
@@ -130,9 +137,9 @@ export const HELP = [
 	"           5 settled (may be billed; do not re-run), 10 refused (not billed)",
 ].join("\n");
 
-const OWN = new Set(["lend", "report", "credit", "tick", "resets", "gh", "update", "telemetry", "drill"]);
-const TWO_WORD = { resets: "list, claim, requests, approve or reject", gh: "install, remove, calls or check" };
-const TWO_WORD_SUBS = { resets: ["list", "claim", "requests", "approve", "reject"] };
+const OWN = new Set(["lend", "report", "credit", "tick", "resets", "gh", "update", "telemetry", "drill", "standin"]);
+const TWO_WORD = { standin: "full, clear or names", resets: "list, claim, requests, approve or reject", gh: "install, remove, calls or check" };
+const TWO_WORD_SUBS = { standin: ["full", "clear", "names"], resets: ["list", "claim", "requests", "approve", "reject"] };
 const SETTING_ONLY = ["sources", "secrets", "claims", "updates", "drill"];
 export const CLAIM_MODES = ["auto", "ask", "off"];
 // The address of the usage read and the claim: https, or plain http on this machine only (a stand-in for a test).
@@ -350,6 +357,9 @@ const OWN_ARGS = {
 	update: { bools: ["json", "check", "back"] },
 	telemetry: { plain: 1 },
 	drill: { bools: ["json"], plain: 1 },
+	"standin full": { values: ["for"], plain: 2 },
+	"standin clear": { plain: 2 },
+	"standin names": { plain: 1 },
 };
 
 /** An own command's arguments, read: `{ flags, positionals }`, or `{ error }` in words. A fault stops the command before it runs anything (C-CMD-3). */
@@ -520,6 +530,26 @@ export async function run(proc = process, deps = {}) {
 			const line = await runDrill({ steps, file: block.file ?? path.join(stateDir, "drills.jsonl"), now });
 			await out(json ? `${JSON.stringify(line)}\n` : `${DRILL_NAME}: ${line.ok ? "ok" : `not ok: ${line.reason ?? "unknown"}`} (job ${line.job})\n`);
 			return (proc.exitCode = line.ok ? EXIT.OK : EXIT.FAILED);
+		}
+		if (command === "standin") {
+			const config = loadConfig(raw);
+			if (rest[0] === "names") {
+				const list = await (deps.readPoolList ?? (() => readPoolList({ config, exec: runChild, env })))();
+				await out(`${JSON.stringify(accountNames(list))}\n`);
+				return (proc.exitCode = EXIT.OK);
+			}
+			const name = positionals[1];
+			if (!name) return fail(`standin ${rest[0]}: name the account\n${usageLine(raw, `standin ${rest[0]}`)}`, EXIT.USAGE);
+			if (rest[0] === "clear") {
+				const had = dropMark(stateDir, name, now());
+				await out(`${name}: ${had ? "stand-in limit cleared" : "no stand-in limit was set"}\n`);
+				return (proc.exitCode = EXIT.OK);
+			}
+			const forMs = flags.for === undefined ? DEFAULT_FOR_MS : parseDuration(flags.for);
+			if (!forMs || forMs > MAX_FOR_MS) return fail(`standin full: --for is a time such as 30s, 15m or 1h, at most 1h, not ${JSON.stringify(flags.for)}\n${usageLine(raw, "standin full")}`, EXIT.USAGE);
+			const until = markFull(stateDir, name, forMs, now());
+			await out(`${name}: marked full by a stand-in limit until ${new Date(until).toISOString()}\n`);
+			return (proc.exitCode = EXIT.OK);
 		}
 		if (command === "gh") {
 			// The wrapper has a folder of its own, put ahead of the real gh's on PATH, so it takes no path a package manager owns.
