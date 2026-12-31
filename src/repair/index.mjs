@@ -32,8 +32,8 @@ import { expired } from "../resets/index.mjs";
 export const MAX_REPAIRS_PER_HOUR = 3;
 const HOUR_MS = 60 * 60 * 1000;
 /** The disk is nearly full below this share of free space or this many bytes. */
-export const DISK_MIN_FREE_RATIO = 0.1;
-export const DISK_MIN_FREE_BYTES = 2 * 1024 ** 3;
+const DISK_MIN_FREE_RATIO = 0.1;
+const DISK_MIN_FREE_BYTES = 2 * 1024 ** 3;
 const ORPHAN_AGE_MS = 10 * 60 * 1000;
 const LOCK_DEPTH = 3;
 
