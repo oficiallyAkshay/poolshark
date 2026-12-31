@@ -30,6 +30,7 @@ import { AGENT_TIMEOUT_MS, agentState, runAgent } from "../runners/agent.mjs";
 import { DEFAULT_BATCH_TIMEOUT_MS, runBatch } from "../runners/batch.mjs";
 import { creditDeadlineMs, runCredit } from "../runners/credit.mjs";
 import { createPublisher } from "./running.mjs";
+import { noteRemote, remoteHeldUntil } from "./remote-hold.mjs";
 import { appendState, writeState } from "./state-file.mjs";
 import { jobGrant, REFUSED, runPool } from "../runners/pool.mjs";
 import { probeKey } from "./probe.mjs";
@@ -116,9 +117,14 @@ export async function gatherPlan(job, d, { dropSpent = false } = {}) {
 	const poolList = poolPossible(job) ? await d.readPoolList() : null;
 	let remoteBlock = remote ? remoteBlockReason(job) : null;
 	if (remote && !remoteBlock && localOnly(d.config, job.caller)) remoteBlock = `caller ${job.caller} runs only on this machine`;
-	// Ready, not only reachable: a draining service takes no job.
+	// Ready, not only reachable: a draining service takes no job. A service out of reach is held: jobs run here, and it is asked
+	// again only when its growing wait ends (src/engine/remote-hold.mjs).
 	let remoteCode = null;
-	if (remote && !remoteBlock && !job.creditOnly && (await allDraining(d.config.remote.urls ?? [d.config.remote.url], d))) {
+	const heldUntil = remote && !remoteBlock && !job.creditOnly ? remoteHeldUntil(d.config.stateDir, (d.now ?? Date.now)()) : null;
+	if (heldUntil) {
+		remoteBlock = `the job service cannot be reached; it is asked again at ${new Date(heldUntil).toISOString()}`;
+		remoteCode = "unreachable";
+	} else if (remote && !remoteBlock && !job.creditOnly && (await allDraining(d.config.remote.urls ?? [d.config.remote.url], d))) {
 		remoteBlock = "the job service is restarting";
 		remoteCode = "draining";
 	}
@@ -170,6 +176,7 @@ async function gatherCodexPlan(job, d) {
 /** True when every service machine listed is up and draining: then no machine takes a job. One that is down or ready keeps the remote step. */
 async function allDraining(urls, d) {
 	const all = await Promise.all(urls.map((u) => serviceHealth(u, d.fetch, d.signal)));
+	noteRemote(d.config.stateDir, all.some((h) => h.reachable), (d.now ?? Date.now)());
 	return all.every((h) => h.draining);
 }
 

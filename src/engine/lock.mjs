@@ -135,6 +135,23 @@ async function takeOver(file, deadRaw, ops, { me, identifyFn, kill }) {
 	}
 }
 
+/**
+ * Release a lock file whose owner is gone, after checking that the process is gone: "released", "alive" (a live owner holds
+ * it) or "gone" (no file). A `.take` guard file is a taker's record and goes the same way. Never throws.
+ */
+export async function releaseIfDead(file, { identifyFn = identify, kill } = {}) {
+	const seen = await readOwner(file);
+	if (seen === null) return "gone";
+	if (seen.owner !== null && (await ownerAlive(seen.owner, { identifyFn, kill }))) return "alive";
+	if (file.endsWith(".take")) {
+		if ((await readOwner(file))?.raw === seen.raw) await fs.unlink(file).catch(() => {});
+		return "released";
+	}
+	const me = await identifyFn(process.pid);
+	await takeOver(file, seen.raw, fs, { me, identifyFn, kill });
+	return (await readOwner(file)) === null ? "released" : "alive";
+}
+
 /** Remove the lock only while it still holds this holder's record. */
 export async function releaseLock(file, record) {
 	try {

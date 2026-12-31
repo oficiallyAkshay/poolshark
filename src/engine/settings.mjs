@@ -251,7 +251,9 @@ function checkRemote(raw) {
 	if (remote.urls === undefined && !serviceUrl(remote.url)) throw new ConfigError("remote", "needs url and tokenField");
 	if (remote.urls !== undefined && remote.url !== undefined) throw new ConfigError("remote", "takes url or urls, not both");
 	const urls = [...new Set((remote.urls ?? [remote.url]).map((u) => u.replace(/\/+$/, "")))];
-	return Object.freeze({ url: urls[0], urls: Object.freeze(urls), tokenField: remote.tokenField });
+	// `restart`: the program and arguments that start the job service again on this machine (no shell reads them).
+	if (remote.restart !== undefined && !(Array.isArray(remote.restart) && remote.restart.length > 0 && remote.restart.every((p) => typeof p === "string" && p.length > 0))) throw new ConfigError("remote.restart", "must be a program and its arguments, as a list of text");
+	return Object.freeze({ url: urls[0], urls: Object.freeze(urls), tokenField: remote.tokenField, ...(remote.restart ? { restart: Object.freeze([...remote.restart]) } : {}) });
 }
 
 /** True when this caller never sends a job to the job service: its name, or its name before a `:`, is on `localOnlyCallers`. */
