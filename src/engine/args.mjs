@@ -11,7 +11,7 @@ import { JOB_ID_RE } from "./remote.mjs";
 
 export const MAX_BATCH_TIMEOUT_MS = 12 * 60 * 60 * 1000;
 const VALUE_FLAGS = ["kind", "model", "cwd", "resume", "permission-mode", "allowed-tools", "add-dir", "system", "max-tokens", "batch-timeout", "timeout", "repo", "branch", "caller", "deny-settings", "disallowed-tools", "env-allow", "batch-jobs", "column", "job-id", "provider"];
-const BOOL_FLAGS = ["batchable", "credit-only", "text-only", "dry-run", "json", "detach"];
+const BOOL_FLAGS = ["batchable", "credit-only", "text-only", "dry-run", "json", "detach", "steps"];
 const PERMISSION_MODE_RE = /^[A-Za-z][A-Za-z-]*$/;
 const REPO_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const BRANCH_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/;

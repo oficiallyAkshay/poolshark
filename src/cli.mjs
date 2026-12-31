@@ -293,6 +293,7 @@ export function makeVault(secrets, keyPattern, env, listed = null, id = null) {
 		id,
 		list: async () => [...new Set([...Object.keys(env), ...(secrets.names?.() ?? []), ...(listed ? await listed() : [])])].filter((n) => typeof n === "string" && re.test(n)).sort(),
 		read: (name) => secrets.get(name),
+		forget: (name) => secrets.forget?.(name),
 		source: (name) => secrets.sourceOf?.(name) ?? null,
 	};
 }

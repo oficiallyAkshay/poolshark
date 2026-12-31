@@ -386,6 +386,14 @@ async function submitTo({ job, d, remote, jobId: ownId, patient }) {
 		return verdict;
 	};
 	let { early, res, json, refused } = await post();
+	// A refused token is read a second time, past any kept copy: a token that was rotated since the first read works then. Once only.
+	if (res?.status === 401 && d.keyWalk.reread) {
+		const fresh = await d.keyWalk.reread(d.config.remote.tokenField);
+		if (fresh && fresh !== remote.token) {
+			remote = { ...remote, token: fresh };
+			({ early, res, json, refused } = await post());
+		}
+	}
 	for (let retry = 1; patient && refused && retry <= RESTART_RETRIES; retry++) {
 		await sleep(RESTART_RETRY_S * 1000);
 		if (d.signal?.aborted) return notSent;

@@ -175,7 +175,14 @@ export function createKeyWalk({ config, vault, env = process.env, now = Date.now
 		return note(handed(name) ?? (await vaultValue(name)));
 	}
 
-	return { creditKeys, nextTurn, listedNames, vaultValue: async (name) => note(await vaultValue(name)), named, handed, seenValues: () => [...seen], sourceOf: (name) => sources.get(name) ?? null };
+	/** One named secret read again from its vault, past any kept copy: a rotated token shows here. Null when the vault gives none. */
+	async function reread(name) {
+		if (!name || handed(name)) return null;
+		vault?.forget?.(name);
+		return note(await vaultValue(name));
+	}
+
+	return { creditKeys, nextTurn, reread, listedNames, vaultValue: async (name) => note(await vaultValue(name)), named, handed, seenValues: () => [...seen], sourceOf: (name) => sources.get(name) ?? null };
 }
 
 /**

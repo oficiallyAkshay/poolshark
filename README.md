@@ -22,6 +22,7 @@ Your AI subscription gives you API credit, weekly usage and free resets. poolsha
 - 🧩 **Columns you set.** Credit keys, then logins, then free resets is the default order, and each column is configurable.
 - ⏰ **Warned before it is lost.** Credit or a reset that will expire with value left is reported, with the dollars at stake.
 - 🗝️ **One pool for any key.** Several keys or apps for one service, such as Linear, take turns in a group.
+- **Refuses a job before it starts.** Set `requireModel` to refuse a job with no model, and `privateWordsFile` to a file of patterns (one a line) to refuse a job whose text matches one. A refused job exits 10 and names a line number, never the word. A refused job service token is read a second time before the job gives up.
 - 🩹 **Repairs itself.** The tick repairs a stale lock, a broken settings file, an expired login, an old reading, a lost job service, a version that will not start and a full disk, at most 3 times an hour for one fault. `poolshark doctor --fix` repairs now.
 - 🧾 **Data out.** Status and events come as JSON that any page or script can read.
 
