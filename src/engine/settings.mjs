@@ -325,6 +325,10 @@ export function loadConfig(raw) {
 		// The OpenAI keys of the `openai-keys` source (null when the config has none): key names only, never a value.
 		openai,
 		// The pool is this machine's own Claude login (a machine with one login and no account-switch tool, such as a container).
+		// A job that names no model, and gets none from the settings, is refused when this is true.
+		requireModel: optional(raw, "requireModel", (v) => typeof v === "boolean", "must be true or false", false),
+		// A file of patterns, one regular expression a line, kept outside the package: a job whose text matches one is refused.
+		privateWordsFile: optional(raw, "privateWordsFile", absolute, "must be an absolute path", null),
 		ownLogin: optional(raw, "ownLogin", (v) => typeof v === "boolean", "must be true or false", false),
 		claudeVersionFloor: optional(raw, "claudeVersionFloor", (v) => typeof v === "string" && VERSION_RE.test(v), "must look like 2.1.0", null),
 		sdkPath: optional(raw, "sdkPath", absolute, "must be an absolute path", null),

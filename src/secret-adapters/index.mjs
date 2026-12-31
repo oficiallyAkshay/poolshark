@@ -12,6 +12,7 @@ export function chainSecrets(adapters, { onFault } = {}) {
 		name: adapters.map((a) => a.name).join("+"),
 		names: () => [...new Set(adapters.flatMap((a) => a.names?.() ?? []))],
 		sourceOf: (name) => gave.get(name) ?? null,
+		forget: (name) => adapters.forEach((a) => a.forget?.(name)),
 		async get(name) {
 			for (const a of adapters) {
 				try {

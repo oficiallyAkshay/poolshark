@@ -1,6 +1,6 @@
 # Duties a caller needs, one by one
 
-poolshark takes the place of an earlier private router. This list names every duty its callers used, and says for each one whether poolshark **has it**, it was **added here**, or it was **dropped, because** of the reason given. The contract (`docs/contract.md`) holds the exact rules.
+poolshark takes the place of an earlier private router. It was compared again on 2026-12-31, by what each did, with the last version of that router that ran and with what the pass-on command did itself. This list names every duty its callers used, and says for each one whether poolshark **has it**, it was **added here**, or it was **dropped, because** of the reason given. The contract (`docs/contract.md`) holds the exact rules.
 
 ## Commands and flags
 
@@ -21,6 +21,18 @@ poolshark takes the place of an earlier private router. This list names every du
 | `decide`, and `run --kind decision`, with `--type`, `--question`, `--option`, `--level`, `--state`, `--min-confidence` and a third-party decision provider | Dropped, because a caller asks for one word with a plain run: `poolshark run --kind mechanical --max-tokens 16 -- "Answer only yes or no: <question>"`, and checks the word it gets back. A run takes the same credit-first lanes, so the quick pick needs no command of its own. |
 | `message <job-id> "<text>"`: text a running job reads before its next tool call | Dropped, because no script or program sends one, and it needs a hook inside every pool job. To change a running job, cancel it and send a new one. |
 | `seed`: the first push of a new, empty repository through the job service | Dropped, because it is a person's one-time step that `git push` does; no program calls it. |
+
+## What the earlier router gained after the first list
+
+| Duty | State |
+|---|---|
+| Live steps: each step a job on the service takes is one stderr line, told once | Has it (`[<name>] job <id>: <step>`). `run --steps`, which the engine's remote slots send, is accepted and changes nothing, so no call is repeated without it. |
+| The real reason when no lane takes a job, in place of "no lane" | Has it (C-EXIT-6): the `lane=none` line names one reason code and the service's own words. |
+| A second read of the job service token, past any kept copy, when the service refuses the first | Added here (C-SVC-11): once per send, and only when the second read differs from the first. |
+| A job that names no model is refused | Added here (C-FLG-4), as the setting `requireModel`, off by default: a settings file turns it on. |
+| A check of a job's text against private words | Added here (C-FLG-5), as the setting `privateWordsFile`: the user's own file of patterns, kept outside the package. The public package holds no word. |
+| `status <id>` and `sheet`, which the engine's remote slots may ask | Dropped, because the engine composes a sheet itself when a command does not know the word, and reads a job with `wait` and `collect`. |
+| The batch call and the quick pick of the pass-on command | Has it: `run --batchable` and `--batch-jobs`; the quick pick is a plain `run` (see `decide` above). |
 
 ## The job service
 
