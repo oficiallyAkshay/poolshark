@@ -50,3 +50,16 @@ poolshark standin names
 ```
 
 `full` makes the router see that account's limit as reached, so a run picks another account (and ends with no lane when every account is marked). The account and its credit are never changed. The mark clears by itself after `--for` (default 15 minutes, at most 1 hour), so a drill that dies does not leave an account blocked. `clear` removes it at once. `names` prints the account names as a JSON list; an account's name is its `name` when the account list has one, else its number.
+
+`poolshark standin claim <account>` is a stand-in reset claim, for the all-accounts-full drill. It works only for an account that holds a running stand-in limit: it clears that limit, calls no reset service and changes no account. An account with no stand-in limit is a real account and is refused (exit 2).
+
+## A throwaway version (test only)
+
+The new-version and broken-version drills put a throwaway version in service, on this machine alone:
+
+```
+poolshark throwaway put 9999.0.1 [--broken]
+poolshark throwaway take 9999.0.1
+```
+
+`put` installs a copy of the running code (or, with `--broken`, a version that does not start) as that version and puts it in service. `take` removes it and puts the version before it back. Both reach no other machine and npm, and make no public release. A version number must look like `9999.x.y`, which no public release has; any other number, and any version folder that `put` did not make, is refused (exit 2). `throwaway` commands are never forwarded to the version in service, so `take` works when a broken one is in service. A broken one is rolled back by `POOLSHARK_NO_FORWARD=1 poolshark doctor --fix` (the repair that returns to the version before).

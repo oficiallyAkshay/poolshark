@@ -60,8 +60,9 @@ import { forwardTarget, noticeText, runUpdate, updatesFault, versionsHome } from
 import { readPoolList } from "./engine/cli.mjs";
 import { exec as runChild } from "./engine/exec.mjs";
 import { repairRows, runRepairs } from "./repair/index.mjs";
-import { DEFAULT_FOR_MS, MAX_FOR_MS, accountNames, dropMark, markFull } from "./engine/stand-in.mjs";
+import { DEFAULT_FOR_MS, MAX_FOR_MS, accountNames, claimStandIn, dropMark, markFull } from "./engine/stand-in.mjs";
 import { DRILL_NAME, commandSteps, drillFault, runDrill } from "./drill/index.mjs";
+import { putThrowaway, takeThrowaway } from "./drill/throwaway.mjs";
 
 export const HELP = [
 	"usage: poolshark [--config <file>] run --kind <kind> [--model <id>]",
@@ -102,6 +103,16 @@ export const HELP = [
 	"           limit, so a run picks another; the account and its credit are",
 	"           never changed; the mark clears by itself after --for, default",
 	"           15m, at most 1h; names prints the account names as JSON)",
+	"       poolshark standin claim <account>",
+	"           (test only: a stand-in reset claim, for an account that holds a",
+	"           stand-in limit; it clears the limit, never calls the reset service,",
+	"           and refuses a real account)",
+	"       poolshark throwaway put <9999.x.y> [--broken] | throwaway take <9999.x.y>",
+	"           (test only, for drills: puts a throwaway version, good or broken, in",
+	"           service on this machine alone, or takes it away; reaches no other",
+	"           machine and npm, and refuses any number that is not 9999.x.y, so a",
+	"           public release is never touched; a broken one is rolled back by",
+	"           POOLSHARK_NO_FORWARD=1 poolshark doctor --fix)",
 	"       poolshark credit [--json]",
 	"           (credit left per organization, as the last tick read it)",
 	"       poolshark telemetry [on | off]",
@@ -137,9 +148,9 @@ export const HELP = [
 	"           5 settled (may be billed; do not re-run), 10 refused (not billed)",
 ].join("\n");
 
-const OWN = new Set(["lend", "report", "credit", "tick", "resets", "gh", "update", "telemetry", "drill", "standin"]);
-const TWO_WORD = { standin: "full, clear or names", resets: "list, claim, requests, approve or reject", gh: "install, remove, calls or check" };
-const TWO_WORD_SUBS = { standin: ["full", "clear", "names"], resets: ["list", "claim", "requests", "approve", "reject"] };
+const OWN = new Set(["lend", "report", "credit", "tick", "resets", "gh", "update", "telemetry", "drill", "standin", "throwaway"]);
+const TWO_WORD = { standin: "full, clear, claim or names", throwaway: "put or take", resets: "list, claim, requests, approve or reject", gh: "install, remove, calls or check" };
+const TWO_WORD_SUBS = { standin: ["full", "clear", "claim", "names"], throwaway: ["put", "take"], resets: ["list", "claim", "requests", "approve", "reject"] };
 const SETTING_ONLY = ["sources", "secrets", "claims", "updates", "drill"];
 export const CLAIM_MODES = ["auto", "ask", "off"];
 // The address of the usage read and the claim: https, or plain http on this machine only (a stand-in for a test).
@@ -359,7 +370,10 @@ const OWN_ARGS = {
 	drill: { bools: ["json"], plain: 1 },
 	"standin full": { values: ["for"], plain: 2 },
 	"standin clear": { plain: 2 },
+	"standin claim": { plain: 2 },
 	"standin names": { plain: 1 },
+	"throwaway put": { bools: ["broken"], plain: 2 },
+	"throwaway take": { plain: 2 },
 };
 
 /** An own command's arguments, read: `{ flags, positionals }`, or `{ error }` in words. A fault stops the command before it runs anything (C-CMD-3). */
@@ -392,7 +406,7 @@ export async function run(proc = process, deps = {}) {
 		return code;
 	};
 	// A newer version installed by `update` runs in place of this copy (the same arguments, its exit code).
-	const target = env.POOLSHARK_NO_FORWARD ? null : forwardTarget(versionsHome(env, deps.home), ROOT, OWN_VERSION);
+	const target = env.POOLSHARK_NO_FORWARD || proc.argv[2] === "throwaway" ? null : forwardTarget(versionsHome(env, deps.home), ROOT, OWN_VERSION);
 	if (target) return (proc.exitCode = await forward(target, proc.argv.slice(2), env, proc));
 	// The version needs no config: a broken config file must not hide it.
 	const first = proc.argv[2];
@@ -531,6 +545,15 @@ export async function run(proc = process, deps = {}) {
 			await out(json ? `${JSON.stringify(line)}\n` : `${DRILL_NAME}: ${line.ok ? "ok" : `not ok: ${line.reason ?? "unknown"}`} (job ${line.job})\n`);
 			return (proc.exitCode = line.ok ? EXIT.OK : EXIT.FAILED);
 		}
+		if (command === "throwaway") {
+			const v = positionals[1];
+			if (!v) return fail(`throwaway ${rest[0]}: name the version\n${usageLine(raw, `throwaway ${rest[0]}`)}`, EXIT.USAGE);
+			const home = versionsHome(env, deps.home);
+			const r = rest[0] === "put" ? putThrowaway({ home, root: deps.root ?? ROOT, version: v, broken: flags.broken === true }) : takeThrowaway({ home, version: v });
+			if (!r.ok) return fail(`throwaway ${rest[0]}: ${r.reason}`, EXIT.USAGE);
+			await out(`${r.reason}\n`);
+			return (proc.exitCode = EXIT.OK);
+		}
 		if (command === "standin") {
 			const config = loadConfig(raw);
 			if (rest[0] === "names") {
@@ -539,6 +562,12 @@ export async function run(proc = process, deps = {}) {
 				return (proc.exitCode = EXIT.OK);
 			}
 			const name = positionals[1];
+			if (rest[0] === "claim" && name) {
+				const c = claimStandIn(stateDir, name, now());
+				if (!c.ok) return fail(`standin claim: ${c.reason}`, EXIT.USAGE);
+				await out(`${c.reason}\n`);
+				return (proc.exitCode = EXIT.OK);
+			}
 			if (!name) return fail(`standin ${rest[0]}: name the account\n${usageLine(raw, `standin ${rest[0]}`)}`, EXIT.USAGE);
 			if (rest[0] === "clear") {
 				const had = dropMark(stateDir, name, now());
