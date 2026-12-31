@@ -59,4 +59,4 @@ export function applyMarks(list, stateDir, nowMs) {
 }
 
 /** The account names of a list, as a plain array of text. */
-const accountNames = (list) => (Array.isArray(list?.accounts) ? list.accounts.map(accountName) : []);
+export const accountNames = (list) => (Array.isArray(list?.accounts) ? list.accounts.map(accountName) : []);
