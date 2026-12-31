@@ -60,3 +60,14 @@ export function applyMarks(list, stateDir, nowMs) {
 
 /** The account names of a list, as a plain array of text. */
 export const accountNames = (list) => (Array.isArray(list?.accounts) ? list.accounts.map(accountName) : []);
+
+/**
+ * A stand-in reset claim: only for an account that holds a running stand-in mark. It never calls the reset service and never
+ * touches the account; it clears the mark (the stand-in reset gave the room back) and returns { ok, reason }. An account with
+ * no mark is a real account here and is refused.
+ */
+export function claimStandIn(stateDir, name, nowMs) {
+	if (!(name in readMarks(stateDir, nowMs))) return { ok: false, reason: `${name} holds no stand-in limit, so it is a real account: nothing was claimed` };
+	dropMark(stateDir, name, nowMs);
+	return { ok: true, reason: `${name}: stand-in reset claimed, the stand-in limit is cleared` };
+}
