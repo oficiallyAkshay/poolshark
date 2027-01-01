@@ -7,8 +7,8 @@
  * command forwards to the version in service when that one is newer than itself (forwardTarget).
  *
  * The setting `updates`: "auto" (default) takes fixes and features, "off" takes nothing, a version ("1.4.2") is a pin
- * that is never moved. A major version is never installed by itself. A copy run from a git checkout or a read-only folder
- * is never changed.
+ * that is never moved. A major version is never installed by itself. A copy run from a git checkout is never changed, and nothing
+ * is installed when the folder for versions is read-only; a copy in a read-only install folder (owned by root) still forwards.
  *
  * Before the switch: npm's integrity value must match the installed copy, the version must carry provenance and pass
  * `npm audit signatures`, and its `self-test` must find no code fault. After the switch the new version must start
@@ -156,13 +156,21 @@ export async function cleanupVersions({ home, keep = [], exec = defaultExec, use
 	return { deleted, kept, line: `cleanup: ${parts.join("; ")}` };
 }
 
-/** Why the copy in `root` is never changed, or null: a git checkout, or a folder this user cannot write. */
-export function frozenReason(root) {
+/**
+ * Why updates never run here, or null: the copy is a git checkout, or the folder the versions go in (`home`) cannot be
+ * written. A copy in a read-only folder (an install owned by root) is no reason: a new version is installed beside it in
+ * `home`, never over it, and the installed command forwards to it.
+ */
+export function frozenReason(root, home) {
 	if (fs.existsSync(path.join(root, ".git"))) return "it runs from a git checkout";
-	try {
-		fs.accessSync(root, fs.constants.W_OK);
-	} catch {
-		return "it runs from a read-only folder";
+	if (home) {
+		let dir = home;
+		while (!fs.existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir);
+		try {
+			fs.accessSync(dir, fs.constants.W_OK);
+		} catch {
+			return "the folder for new versions is read-only";
+		}
 	}
 	return null;
 }
@@ -170,7 +178,7 @@ export function frozenReason(root) {
 /** The cli file of the version in service when it is newer than the running copy (`own`), else null. */
 export function forwardTarget(home, root, own) {
 	const { current } = readState(home);
-	if (!current || !SEMVER.test(current) || !SEMVER.test(own) || compareVersions(current, own) <= 0 || frozenReason(root)) return null;
+	if (!current || !SEMVER.test(current) || !SEMVER.test(own) || compareVersions(current, own) <= 0 || frozenReason(root, home)) return null;
 	const cli = cliOf(home, current);
 	return fs.existsSync(cli) ? cli : null;
 }
@@ -203,7 +211,7 @@ const defaultExec = (file, args, opts = {}) =>
  * o: { home, root (the running copy's folder), own (its version), setting, mode: "install" | "check" | "back", env, exec }.
  */
 export async function runUpdate({ home, root, own, setting = "auto", mode = "install", env = process.env, exec = defaultExec, userHome = os.homedir() }) {
-	const frozen = frozenReason(root);
+	const frozen = frozenReason(root, home);
 	if (frozen) return { ok: true, action: "none", reason: `this copy is never changed: ${frozen}` };
 	const state = readState(home);
 	const running = state.current && SEMVER.test(state.current) && compareVersions(state.current, own) > 0 ? state.current : own;
