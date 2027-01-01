@@ -1,7 +1,7 @@
 /**
  * src/runners/pool.mjs: a job as one `claude -p` run on the login pool.
  *
- * On the active login when it has room; when it is full, on another account with room through the account-switch
+ * On the account with room whose week refills soonest. When that is not the active login, through the account-switch
  * tool: `<cswap> run --require-session --share-history <account> -- <claude args>`, with the claude program's folder
  * first on PATH (the tool starts the first `claude` there). The child's environment never holds a key: every credit
  * key name, the browser key, the service token, the names config lists as handed, the remote token, API keys and the
