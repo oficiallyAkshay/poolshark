@@ -118,6 +118,12 @@ test("a full active login picks the account whose week refills soonest, not the 
 	assert.deepEqual(pickPoolAccount(list), { account: 3, switch: true });
 });
 
+test("a login that refills sooner takes the job even while the active one has room", () => {
+	const at = (n, seven, resetsAt) => ({ number: n, usageStatus: "ok", usage: { fiveHour: { pct: 0, resetsAt: "2030-01-01T00:00:00Z" }, sevenDay: { pct: seven, resetsAt } } });
+	assert.deepEqual(pickPoolAccount(pool(1, at(1, 10, "2030-01-07T00:00:00Z"), at(2, 90, "2030-01-03T00:00:00Z"))), { account: 2, switch: true });
+	assert.deepEqual(pickPoolAccount(pool(2, at(1, 0, "2030-01-03T00:00:00Z"), at(2, 50, "2030-01-03T00:00:00Z"))), { account: 2, switch: false }, "a tie stays on the active login");
+});
+
 test("the room rule", () => {
 	assert.deepEqual(roomOf(acct(1, null, 20)), { eligible: true, reason: null });
 	assert.equal(roomOf({ ...acct(1, 1, 1), disabled: true }).reason, "disabled");
