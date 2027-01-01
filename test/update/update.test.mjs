@@ -159,18 +159,47 @@ test("C-UPD-6 a copy run from a git checkout is never changed", async () => {
 	const r = await s.go();
 	assert.match(r.reason, /git checkout/);
 	assert.equal(s.calls.length, 0);
-	assert.equal(frozenReason(s.root), "it runs from a git checkout");
+	assert.equal(frozenReason(s.root, s.home), "it runs from a git checkout");
 });
 
-test("C-UPD-6 a copy run from a read-only folder is never changed", { skip: process.getuid?.() === 0 && "root writes every folder" }, async () => {
+test("C-UPD-6 a copy in a read-only install folder still takes a new version and forwards to it", { skip: process.getuid?.() === 0 && "root writes every folder" }, async () => {
 	const s = setup(["1.2.0", "1.2.1"]);
 	fs.chmodSync(s.root, 0o555);
 	try {
+		assert.equal(frozenReason(s.root, s.home), null);
 		const r = await s.go();
-		assert.match(r.reason, /read-only folder/);
-		assert.equal(s.calls.length, 0);
+		assert.equal(r.action, "installed");
+		assert.equal(forwardTarget(s.home, s.root, "1.2.0"), cliOf(s.home, "1.2.1"));
 	} finally {
 		fs.chmodSync(s.root, 0o755);
+	}
+});
+
+test("C-UPD-5 the last good version goes back on a machine whose install folder is read-only", { skip: process.getuid?.() === 0 && "root writes every folder" }, async () => {
+	const s = setup(["1.2.0", "1.2.1"]);
+	fs.chmodSync(s.root, 0o555);
+	try {
+		assert.equal((await s.go()).action, "installed");
+		const offline = async () => ({ code: 1, stdout: "", stderr: "offline" });
+		const r = await s.go({ mode: "back", exec: offline });
+		assert.equal(r.action, "back");
+		assert.equal(readState(s.home).current, null, "the installed command runs itself again");
+		assert.deepEqual(readState(s.home).failed, ["1.2.1"]);
+	} finally {
+		fs.chmodSync(s.root, 0o755);
+	}
+});
+
+test("C-UPD-6 nothing is installed when the folder for versions is read-only", { skip: process.getuid?.() === 0 && "root writes every folder" }, async () => {
+	const s = setup(["1.2.0", "1.2.1"]);
+	fs.chmodSync(s.home, 0o555);
+	try {
+		assert.match(frozenReason(s.root, s.home), /read-only/);
+		const r = await s.go();
+		assert.match(r.reason, /read-only/);
+		assert.equal(s.calls.length, 0);
+	} finally {
+		fs.chmodSync(s.home, 0o755);
 	}
 });
 
