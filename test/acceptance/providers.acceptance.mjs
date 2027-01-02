@@ -13,6 +13,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { tmpDir } from "../support/tmp.mjs";
+import { startConnect } from "../secret-adapters/fixtures/stand-in-1password.mjs";
 
 const CLI = fileURLToPath(new URL("../../src/cli.mjs", import.meta.url));
 const root = tmpDir("providers-acceptance");
@@ -64,14 +65,14 @@ say({ type: "turn.completed", usage: { input_tokens: 1, cached_input_tokens: 0, 
 		return { name: n, home };
 	});
 	const config = path.join(dir, "config.json");
-	fs.writeFileSync(config, JSON.stringify({ stateDir: path.join(dir, "state"), secrets: { adapter: "env" }, claudePath: path.join(bin, "claude"), cswapPath: path.join(bin, "cswap"), codexPath: path.join(bin, "codex"), sources: { codex: { type: "codex-logins", logins } }, ...extra }));
+	fs.writeFileSync(config, JSON.stringify({ stateDir: path.join(dir, "state"), secrets: { adapter: "1password", onePassword: { connectUrl: "http://127.0.0.1:9", refs: {} } }, claudePath: path.join(bin, "claude"), cswapPath: path.join(bin, "cswap"), codexPath: path.join(bin, "codex"), sources: { codex: { type: "codex-logins", logins } }, ...extra }));
 	const claudeRoom = (pct) => fs.writeFileSync(path.join(dir, "accounts.json"), JSON.stringify(account(pct)));
 	claudeRoom(1);
 	const full = (login, on = true) => (on ? fs.writeFileSync(path.join(logins.find((l) => l.name === login).home, "full"), "") : fs.rmSync(path.join(logins.find((l) => l.name === login).home, "full"), { force: true }));
 	return { dir, config, started, claudeRoom, full };
 }
 
-const env = { PATH: process.env.PATH, HOME: root, POOLSHARK_SERVICE_TOKEN: "made-up-token" };
+const env = { PATH: process.env.PATH, HOME: root, POOLSHARK_SERVICE_TOKEN: "made-up-token", OP_CONNECT_TOKEN: "made-up-connect-token" };
 
 /** Run the real command; resolves with its exit code and output. */
 function poolshark(m, words, { input = "", more = {} } = {}) {
@@ -160,8 +161,11 @@ test("on this machine: only a job that asks reaches an OpenAI key; a refused key
 	await new Promise((resolve) => api.listen(0, "127.0.0.1", resolve));
 	after(() => api.close());
 	const names = ["ACCEPTANCE_OPENAI_KEY_FIRST", "ACCEPTANCE_OPENAI_KEY_SECOND"];
-	const more = { [names[0]]: "stand-in-value-first", [names[1]]: "stand-in-value-second" };
-	const m = machine("openai-side", { sources: { paid: { type: "openai-keys", keys: names, model: "gpt-stand-in", price: { input: 1, output: 3 }, api: `http://127.0.0.1:${api.address().port}` } } });
+	// The keys come from a stand-in for 1Password Connect: a key in the environment is never used.
+	const connect = await startConnect({ token: "made-up-connect-token", vaults: { Tools: { "Model keys": { [names[0]]: "stand-in-value-first", [names[1]]: "stand-in-value-second" } } } });
+	after(() => connect.close());
+	const more = {};
+	const m = machine("openai-side", { secrets: { adapter: "1password", onePassword: { connectUrl: connect.url, refs: Object.fromEntries(names.map((n) => [n, { vault: "Tools", item: "Model keys", field: n }])) } }, sources: { paid: { type: "openai-keys", keys: names, model: "gpt-stand-in", price: { input: 1, output: 3 }, api: `http://127.0.0.1:${api.address().port}` } } });
 	const text = (...words) => poolshark(m, ["run", "--kind", "mechanical", ...words], { more });
 	// A job that did not ask: with every Claude account full it ends with no lane, and no request reaches the stand-in.
 	m.claudeRoom(100);
