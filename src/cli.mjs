@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
  * src/cli.mjs: the `poolshark` command. It joins the parts: the engine (run, api, keys, status, collect, ...), the secret
- * adapters (env, the macOS keychain, 1Password), the credit reader, the reset rules and the lend-a-key source.
+ * adapter (1Password Connect), the credit reader, the reset rules and the lend-a-key source.
  *
  * The settings come from one JSON file: `--config <file>` (before any command), else $POOLSHARK_CONFIG, else
  * <state dir>/config.json (the state dir is $POOLSHARK_STATE_DIR, else ~/.poolshark). A missing default file means all
  * defaults. Besides the engine's own settings the file may hold (docs/contract.md, section 3):
- *   secrets: { adapter: "env+keychain" }                         adapter names joined by +, tried in order: env, keychain, 1password
+ *   secrets: { adapter: "1password", onePassword: {...} }        1Password Connect, the only place a key is read from
  *            onePassword: { mode, tokenEnv, connectUrl, opPath, cacheSeconds, refs: { "<NAME>": { vault, item, field } } }
  *            needed when the list names 1password; it holds references, never a value (docs/1password.md)
  *   updates: "auto" | "off" | "<version>"                        default auto: fixes and features install by themselves; off takes

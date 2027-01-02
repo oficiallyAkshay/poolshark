@@ -74,10 +74,10 @@ test("the tick writes proof-tokens.json on the machine with an .outcome-factory 
 test("lend records a pool lend, a fallback with no room, and a fallback while a pool had room", async () => {
 	const { lend } = await import("../src/sources/lend.mjs");
 	const { createLinearGroups } = await import("../src/sources/linear-groups.mjs");
-	const { createEnvSecrets } = await import("../src/secret-adapters/env.mjs");
+	const { standInSecrets } = await import("./support/env-secrets.mjs");
 	const dir = tmpDir("lend");
 	const records = [];
-	const base = { groups: createLinearGroups({ file: "", fallback: { groups: { pages: ["APPONE"] }, default: "pages" } }), secrets: createEnvSecrets({ env: {} }), stateFile: path.join(dir, "s.json"), now: () => T0, record: (r) => records.push(r) };
+	const base = { groups: createLinearGroups({ file: "", fallback: { groups: { pages: ["APPONE"] }, default: "pages" } }), secrets: standInSecrets({}), stateFile: path.join(dir, "s.json"), now: () => T0, record: (r) => records.push(r) };
 	await lend(undefined, { ...base, mint: async () => ({ token: "t", expiresInMs: 1000 }) });
 	await assert.rejects(lend(undefined, { ...base, mint: async () => { throw new Error("refused"); } }));
 	assert.deepEqual(records.map((r) => [r.event, r.room]), [["lend", undefined], ["fallback", true]]);
