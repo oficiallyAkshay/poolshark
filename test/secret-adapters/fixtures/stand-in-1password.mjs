@@ -5,7 +5,10 @@ import http from "node:http";
 import path from "node:path";
 
 /** A Connect server with the three routes the adapter asks. Resolves { url, requests, close }. */
-export function startConnect({ token, vaults }) {
+export function startConnect({ token, vaults, realIds = false }) {
+	// With realIds the ids have the shape of 1Password's own (26 lowercase letters and digits): v0 becomes v0aaaa...
+	const idOf = (prefix, i) => (realIds ? `${prefix}${i}`.padEnd(26, "a") : `${prefix}${i}`);
+	const indexOf = (id) => Number(id.slice(1).replace(/a+$/, ""));
 	const requests = [];
 	const vaultIds = Object.keys(vaults);
 	const eq = (url, key) => new RegExp(`^${key} eq "(.*)"$`).exec(url.searchParams.get("filter") ?? "")?.[1];
@@ -16,12 +19,13 @@ export function startConnect({ token, vaults }) {
 		if (req.headers.authorization !== `Bearer ${token}`) return send(401, { status: 401, message: "Invalid bearer token" });
 		const parts = url.pathname.split("/").filter(Boolean); // v1, vaults, <v>, items, <i>
 		if (parts[0] !== "v1" || parts[1] !== "vaults") return send(404, { status: 404, message: "no such route" });
-		if (parts.length === 2) return send(200, vaultIds.map((name, i) => ({ id: `v${i}`, name })).filter((v) => v.name === eq(url, "name")));
-		const vault = vaults[vaultIds[Number(parts[2].slice(1))]];
+		if (parts.length === 2) return send(200, vaultIds.map((name, i) => ({ id: idOf("v", i), name })).filter((v) => v.name === eq(url, "name")));
+		const vault = vaults[vaultIds[indexOf(parts[2])]];
+		if (parts.length === 3) return vault ? send(200, { id: parts[2], name: vaultIds[indexOf(parts[2])] }) : send(404, { status: 404, message: "vault not found" });
 		if (!vault || parts[3] !== "items") return send(404, { status: 404, message: "vault not found" });
 		const titles = Object.keys(vault);
-		if (parts.length === 4) return send(200, titles.map((title, i) => ({ id: `i${i}`, title })).filter((it) => it.title === eq(url, "title")));
-		const title = titles[Number(parts[4].slice(1))];
+		if (parts.length === 4) return send(200, titles.map((title, i) => ({ id: idOf("i", i), title })).filter((it) => it.title === eq(url, "title")));
+		const title = titles[indexOf(parts[4])];
 		if (!title) return send(404, { status: 404, message: "item not found" });
 		return send(200, { id: parts[4], title, fields: Object.entries(vault[title]).map(([label, value], i) => ({ id: `f${i}`, label, value })) });
 	});

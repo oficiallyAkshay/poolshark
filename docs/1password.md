@@ -53,7 +53,7 @@ By Connect:
 
 - `secrets.adapter` lists the adapters in the order they are tried, joined by `+`: `env`, `keychain`, `1password`. With `env+1password`, a value in the environment wins and 1Password gives the rest.
 - `refs` maps a secret name to its place in 1Password. A name that matches the key pattern (`ANTHROPIC_API_KEY_<NAME>`) is a credit key with no environment value needed. Any other secret name of the settings (an `adminKey`, a service token, an app's client secret) can have a reference too.
-- `vault`, `item` and `field` are the names you see in 1Password, with no slash. In Connect mode `field` is the field's label or its id.
+- `vault`, `item` and `field` are the names you see in 1Password, with no slash. A `vault` or an `item` may also be its id (26 lowercase letters and digits), in both modes, as the `op` program takes it. In Connect mode `field` is the field's label or its id.
 - `tokenEnv` is the environment name that holds the token. The default is `OP_SERVICE_ACCOUNT_TOKEN` or `OP_CONNECT_TOKEN`. The token itself is never in the settings file.
 - `opPath` is the absolute path of `op`. Without it, `op` is found on `PATH`.
 - `cacheSeconds` is how long a value that was read stays in memory: 60 by default, 900 at most, 0 for never. Nothing is written to a file.
@@ -63,6 +63,38 @@ Give the token to one command like this:
 ```sh
 OP_CONNECT_TOKEN="$(cat /run/secrets/connect-token)" poolshark run --kind judgment --text-only -- "Say ok"
 ```
+
+## A whole example for Anthropic credit keys
+
+Two credit keys and an admin key for the credit reading, read through Connect, the vault and the item each given once by name and once by id. Every name and id is made up.
+
+```json
+{
+  "secrets": {
+    "adapter": "env+1password",
+    "onePassword": {
+      "mode": "connect",
+      "connectUrl": "https://connect.example.com",
+      "refs": {
+        "ANTHROPIC_API_KEY_TEAM_A": { "vault": "Tools", "item": "Model keys", "field": "team-a" },
+        "ANTHROPIC_API_KEY_TEAM_B": { "vault": "abcdefghijklmnopqrstuvwxyz", "item": "zyxwvutsrqponmlkjihgfedcba", "field": "team-b" },
+        "ANTHROPIC_ADMIN_KEY_TEAM": { "vault": "Tools", "item": "Model keys", "field": "admin" }
+      }
+    }
+  },
+  "keyPattern": "^ANTHROPIC_API_KEY_[A-Z0-9_]+$"
+}
+```
+
+Run it with the token in the environment, then ask what was read:
+
+```sh
+OP_CONNECT_TOKEN="$(cat /run/secrets/connect-token)" poolshark keys
+```
+
+- `ANTHROPIC_API_KEY_TEAM_A` and `ANTHROPIC_API_KEY_TEAM_B` match the pattern, so both count as credit keys.
+- `ANTHROPIC_ADMIN_KEY_TEAM` does not match, so it is not a credit key. `keys` names it: `1Password reference ANTHROPIC_ADMIN_KEY_TEAM is not counted as a credit key: its name does not match ...`. Name it as an org's `adminKey` in the credit source to read spend with it.
+- A key that could not be read is named with its cause, for example `key ANTHROPIC_API_KEY_TEAM_A was not read: 1password: ANTHROPIC_API_KEY_TEAM_A (Tools/Model keys/team-a) not read: the vault was not found`. `poolshark credit`, `tick` and `doctor` show the same cause. It is the fixed words of the table below, never a key or a token.
 
 ## What you see
 

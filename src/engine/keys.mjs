@@ -118,6 +118,8 @@ export function createKeyWalk({ config, vault, env = process.env, now = Date.now
 	};
 	// Where each key's value last came from: "env" for a handed value, else the vault's own word for it (a secret adapter's name).
 	const sources = new Map();
+	// The listed names whose value was not read on the last creditKeys call: name -> why (the adapter's fixed words), or null when it gave none.
+	const unread = new Map();
 	const from = (name, isHanded) => sources.set(name, isHanded ? "env" : (vault?.source?.(name) ?? "vault"));
 	const handed = (name) => plainValue(env[name]);
 	const disabled = () => Boolean(config.disableEnv && env[config.disableEnv]);
@@ -139,11 +141,13 @@ export function createKeyWalk({ config, vault, env = process.env, now = Date.now
 			return { source: "handed", reason: listed.reason, keys: names.map((id) => ({ id, value: note(handed(id)), handed: true })) };
 		}
 		const keys = [];
+		unread.clear();
 		for (const id of listed.names.filter(keep)) {
 			const h = handed(id);
 			const value = note(h ?? (await vaultValue(id)));
 			if (value) from(id, Boolean(h));
 			if (value) keys.push({ id, value, handed: Boolean(h) });
+			else unread.set(id, vault?.problem?.(id) ?? null);
 		}
 		return { source: "vault", keys };
 	}
@@ -182,7 +186,10 @@ export function createKeyWalk({ config, vault, env = process.env, now = Date.now
 		return note(await vaultValue(name));
 	}
 
-	return { creditKeys, nextTurn, reread, listedNames, vaultValue: async (name) => note(await vaultValue(name)), named, handed, seenValues: () => [...seen], sourceOf: (name) => sources.get(name) ?? null };
+	/** `[{ name, why }]` for each listed key that was not read, and the 1Password references the key pattern leaves out. Hold no value. */
+	const problems = () => [...unread].map(([name, why]) => ({ name, why: why ?? "no key source holds a value for it" }));
+	const skipped = () => vault?.skipped?.() ?? [];
+	return { problems, skipped, creditKeys, nextTurn, reread, listedNames, vaultValue: async (name) => note(await vaultValue(name)), named, handed, seenValues: () => [...seen], sourceOf: (name) => sources.get(name) ?? null };
 }
 
 /**
