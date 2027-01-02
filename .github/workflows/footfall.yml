@@ -21,7 +21,7 @@ jobs:
     steps:
       # TRAFFIC_TOKEN: a fine-grained personal access token scoped to this
       # repository only, with "Administration" read and "Contents" write.
-      - uses: oficiallyAkshay/clonometer@b1cc1b48ac9a6a38ae505cf060a0a1de82682413 # v1.2.0
+      - uses: oficiallyAkshay/clonometer@a7bdf4f5f750bbe3f22c2d340d88e27900efbc70 # v1.2.0
         with:
           token: ${{ secrets.TRAFFIC_TOKEN }}
           runs-per-day: 1
@@ -36,6 +36,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: oficiallyAkshay/footfall@66091f63dd517c08cd92f80a88c10e6eccc44054 # v1.0.0
+      - uses: oficiallyAkshay/footfall@82baff587d6ce77f05e111b239a541a368003d77 # v1.0.0
         env:
           TRAFFIC_TOKEN: ${{ secrets.TRAFFIC_TOKEN }}
