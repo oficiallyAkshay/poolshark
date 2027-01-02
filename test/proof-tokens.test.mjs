@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { run } from "../src/cli.mjs";
 import { judgeAsks, parseAsk, proofBody, writeProofTokens } from "../src/proof-tokens.mjs";
@@ -85,4 +86,37 @@ test("lend records a pool lend, a fallback with no room, and a fallback while a 
 	await assert.rejects(lend(undefined, { ...base, mint: async () => ({ token: "t" }) }));
 	assert.equal(records[2].event, "fallback");
 	assert.equal(records[2].room, false);
+});
+
+test("every proof writer called without home throws and writes nothing", async () => {
+	const { writeProofBulk } = await import("../src/proof-bulk.mjs");
+	const { writeProofCredit } = await import("../src/proof-credit.mjs");
+	const { writeProofKeys } = await import("../src/proof-keys.mjs");
+	const { writeProofTokens, writeProofFile } = await import("../src/proof-tokens.mjs");
+	const secrets = { names: () => [], get: async () => null };
+	assert.throws(() => writeProofTokens({ stateDir: "/x" }), /needs `home`/);
+	assert.throws(() => writeProofBulk({ stateDir: "/x" }), /needs `home`/);
+	assert.throws(() => writeProofCredit({ stateDir: "/x" }), /needs `home`/);
+	assert.throws(() => writeProofFile(undefined, "f.json", {}), /needs `home`/);
+	await assert.rejects(() => writeProofKeys({ secrets }), /needs `home`/);
+});
+
+test("a whole tick with a temporary home leaves the real home's .outcome-factory/poolshark folder as it was", async () => {
+	const real = path.join(os.homedir(), ".outcome-factory", "poolshark");
+	const look = () => {
+		try {
+			return fs.readdirSync(real).sort().map((n) => { const st = fs.statSync(path.join(real, n)); return [n, st.mtimeMs, st.size]; });
+		} catch {
+			return null;
+		}
+	};
+	const before = look();
+	const home = tmpDir("home");
+	fs.mkdirSync(path.join(home, ".outcome-factory"));
+	const state = tmpDir("state");
+	const env = { POOLSHARK_STATE_DIR: state };
+	const proc = { argv: ["node", "poolshark", "tick", "--json"], env, stdout: { write: (t, cb) => cb?.() }, stderr: { write() {} }, exitCode: undefined };
+	await run(proc, { env, home, updateExec: async () => ({ code: 0, stdout: "[]", stderr: "" }) });
+	assert.ok(fs.existsSync(path.join(home, ".outcome-factory", "poolshark", "proof-tokens.json")), "the tick wrote into the temporary home");
+	assert.deepEqual(look(), before, "nothing under the real home changed");
 });
