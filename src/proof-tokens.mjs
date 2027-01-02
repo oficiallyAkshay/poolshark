@@ -67,7 +67,7 @@ export function readPlaces(places, isFile, parse) {
 }
 
 /** A place written with a leading ~/ (or a bare ~) is that folder under `home`; any other path stays as written. */
-export const expandHome = (d, home) => (d === "~" ? home : d.startsWith("~/") ? path.join(home, d.slice(2)) : d);
+const expandHome = (d, home) => (d === "~" ? home : d.startsWith("~/") ? path.join(home, d.slice(2)) : d);
 
 /** The places of a proof: the state folder, then each folder of `extra`. An extra place is named as the setting writes it. */
 export const proofPlaces = (stateDir, extra = [], home = os.homedir()) => [{ name: "this machine", dir: stateDir }, ...extra.filter((d) => typeof d === "string" && d).map((d) => ({ name: d, dir: expandHome(d, home) }))];
