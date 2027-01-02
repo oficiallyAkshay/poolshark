@@ -4,7 +4,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { HELP, loadAccounts, loadSetup, makeSecrets, makeVault, resetLane, run, takeConfigFlag } from "../src/cli.mjs";
+import { HELP, loadAccounts, loadSetup, makeSecrets, makeVault, resetLane, takeConfigFlag } from "../src/cli.mjs";
+import { runWithKeys as run } from "./support/env-secrets.mjs";
 import { tmpDir } from "./support/tmp.mjs";
 
 function setup(config) {
@@ -39,7 +40,7 @@ function resetFetch(pct, posts = []) {
 }
 
 test("loadSetup fills the defaults and sets the source, claims and adapter settings apart from the engine config", () => {
-	const dir = setup({ sources: { a: accountsSource, c: { type: "console-credit", orgs: [] }, g: { type: "app-group", file: "/x/g.json" } }, claims: { enabled: false }, secrets: { adapter: "env" }, defaultModel: "m-1" });
+	const dir = setup({ sources: { a: accountsSource, c: { type: "console-credit", orgs: [] }, g: { type: "app-group", file: "/x/g.json" } }, claims: { enabled: false }, secrets: { adapter: "1password" }, defaultModel: "m-1" });
 	const s = loadSetup({ POOLSHARK_STATE_DIR: dir }, { home: "/nobody" });
 	assert.equal(s.raw.name, "poolshark");
 	assert.equal(s.raw.defaultModel, "m-1");
@@ -47,7 +48,7 @@ test("loadSetup fills the defaults and sets the source, claims and adapter setti
 	assert.equal(s.raw.eventsDir, path.join(dir, "events"));
 	assert.deepEqual(Object.keys(s.raw.sources), ["a", "c", "g"], "the engine's load check sees the sources");
 	assert.equal(s.claimsEnabled, false);
-	assert.equal(s.adapter, "env");
+	assert.equal(s.adapter, "1password");
 	assert.equal(s.accountsSource.beta, "beta-1");
 	assert.deepEqual(s.creditSource.orgs, []);
 	assert.equal(s.groupsSource.file, "/x/g.json");
@@ -65,10 +66,10 @@ test("the example config in the README passes the load check and turns resets on
 	assert.deepEqual(Object.keys(JSON.parse(sample)[0]), ["number", "email", "organizationUuid", "accessToken", "expiresAt"]);
 });
 
-test("loadSetup: claims are on and the adapters are env then keychain by default; a bad value is refused", () => {
+test("loadSetup: claims are on and the adapter is 1password by default; a bad value is refused", () => {
 	const s = loadSetup({ POOLSHARK_STATE_DIR: setup() });
 	assert.equal(s.claimsEnabled, true);
-	assert.equal(s.adapter, "env+keychain");
+	assert.equal(s.adapter, "1password");
 	assert.throws(() => loadSetup({ POOLSHARK_STATE_DIR: setup({ secrets: { adapter: "vault9" } }) }), /secrets\.adapter/);
 	assert.throws(() => loadSetup({ POOLSHARK_STATE_DIR: setup({ claims: { enabled: "yes" } }) }), /claims\.enabled/);
 });
@@ -116,12 +117,12 @@ test("--config is taken out of the arguments before the command, in both spellin
 	assert.throws(() => takeConfigFlag(["status", "--config"]), /needs a file/);
 });
 
-test("the vault lists the environment names that match the key pattern and reads them through the secrets; makeSecrets chains the named adapters", async () => {
-	const v = makeVault({ get: async (n) => `v-${n}` }, "^ANTHROPIC_API_KEY_[A-Z0-9_]+$", { ANTHROPIC_API_KEY_B: "1", ANTHROPIC_API_KEY_A: "2", HOME: "/h" });
+test("the vault lists the names the secrets list that match the key pattern, never the environment's, and reads them through the secrets", async () => {
+	const v = makeVault({ names: () => ["ANTHROPIC_API_KEY_B", "ANTHROPIC_API_KEY_A", "OTHER"], get: async (n) => `v-${n}` }, "^ANTHROPIC_API_KEY_[A-Z0-9_]+$", { ANTHROPIC_API_KEY_C: "1", HOME: "/h" });
 	assert.deepEqual(await v.list(), ["ANTHROPIC_API_KEY_A", "ANTHROPIC_API_KEY_B"]);
 	assert.equal(await v.read("ANTHROPIC_API_KEY_A"), "v-ANTHROPIC_API_KEY_A");
-	assert.equal(await makeSecrets("env", { X_KEY: "1" }).get("X_KEY"), "1");
-	assert.equal(makeSecrets("env+keychain", {}).name, "env+keychain");
+	assert.equal(await makeSecrets("1password", { X_KEY: "1" }).get("X_KEY"), null, "a key in the environment is not read");
+	assert.equal(makeSecrets("1password", {}).name, "1password");
 });
 
 test("an engine command goes to the engine: help prints the poolshark help and exits 0, --config included", async () => {

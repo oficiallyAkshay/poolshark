@@ -31,7 +31,7 @@ poolshark's settings (`~/.poolshark/config.json`) need only the agent and the po
 
 ```json
 {
-  "secrets": { "adapter": "env+keychain" },
+  "secrets": { "adapter": "1password", "onePassword": { "connectUrl": "https://connect.example.invalid", "refs": {} } },
   "cswapPath": "/usr/local/bin/cswap",
   "sources": { "claude-accounts": { "type": "claude-accounts", "beta": "oauth-2025-04-20", "claudeVersion": "2.1.0", "accountsCommand": "/usr/local/bin/list-logins" } },
   "columns": { "claude-text": { "tiers": [{ "kind": "pool", "source": "claude-accounts" }] } },

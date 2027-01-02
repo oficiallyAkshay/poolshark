@@ -56,36 +56,35 @@ test("a key added to the vault after the caller started is used", async () => {
 	assert.deepEqual((await w.creditKeys()).keys.map((k) => k.id), [KEY_A, KEY_B]);
 });
 
-test("a key removed from the vault is not used even when handed", async () => {
+test("a key set only in the environment is not used, listed or not: the value comes from the vault", async () => {
 	const config = testConfig();
 	const vault = fakeVault({ names: [KEY_A], values: { [KEY_A]: "value-a" } });
 	const w = walk(config, vault, { [KEY_A]: "handed-a", [KEY_B]: "handed-b" });
 	const { keys } = await w.creditKeys();
 	assert.deepEqual(
 		keys.map((k) => [k.id, k.value, k.handed]),
-		[[KEY_A, "handed-a", true]],
+		[[KEY_A, "value-a", false]],
 	);
-	assert.deepEqual(vault.calls.read, [], "a handed value for a listed name needs no vault read");
+	assert.deepEqual(vault.calls.read, [KEY_A]);
 });
 
-test("a ciphertext handed key never reaches the API", async () => {
+test("a ciphertext key never reaches the API", async () => {
 	const config = testConfig();
-	const listed = walk(config, fakeVault({ names: [KEY_A], values: { [KEY_A]: "vault-a" } }), { [KEY_A]: "encrypted:abc" });
-	assert.deepEqual((await listed.creditKeys()).keys.map((k) => k.value), ["vault-a"]);
-	const down = walk(testConfig(), fakeVault({ fail: true }), { [KEY_A]: "encrypted:abc", [KEY_B]: "plain-b" });
-	assert.deepEqual((await down.creditKeys()).keys.map((k) => k.value), ["plain-b"]);
+	const listed = walk(config, fakeVault({ names: [KEY_A], values: { [KEY_A]: "encrypted:abc" } }), { [KEY_A]: "env-a" });
+	assert.deepEqual((await listed.creditKeys()).keys.map((k) => k.value), []);
 	assert.equal(plainValue("  encrypted:x"), null);
 	assert.equal(plainValue(""), null);
 	assert.equal(plainValue(3), null);
 	assert.equal(plainValue(" v "), "v");
 });
 
-test("a vault read failure with handed keys still spends the credit", async () => {
+test("with the vault down the job ends with the cause and runs on no stored copy, even with keys in the environment", async () => {
 	const w = walk(testConfig(), fakeVault({ fail: true }), { [KEY_B]: "handed-b", [KEY_A]: "handed-a", UNRELATED: "x" });
 	const r = await w.creditKeys();
-	assert.equal(r.source, "handed");
+	assert.equal(r.source, "vault");
 	assert.match(r.reason, /unreachable/);
-	assert.deepEqual(r.keys.map((k) => k.id), [KEY_A, KEY_B]);
+	assert.deepEqual(r.keys, []);
+	assert.deepEqual(w.seenValues(), [], "no value was read");
 });
 
 test("a Connect outage spends no service-account read per call", async () => {
@@ -107,7 +106,7 @@ test("a Connect outage spends no service-account read per call", async () => {
 test("the vault listing has a 3-second limit", async () => {
 	const w = walk(testConfig(), fakeVault({ hang: true }), { [KEY_A]: "h" });
 	const r = await w.creditKeys();
-	assert.equal(r.source, "handed");
+	assert.deepEqual(r.keys, []);
 	assert.match(r.reason, /did not answer/);
 });
 
@@ -126,7 +125,7 @@ test("the agent and batch lanes use only the key names config lists for them", a
 	assert.deepEqual((await w.creditKeys({ lane: "batch" })).keys, []);
 	assert.deepEqual((await w.creditKeys()).keys.map((k) => k.id), [KEY_A, KEY_B]);
 	const down = walk(testConfig({ laneKeys: { agent: [KEY_B] } }), fakeVault({ fail: true }), { [KEY_A]: "a", [KEY_B]: "b" });
-	assert.deepEqual((await down.creditKeys({ lane: "agent" })).keys.map((k) => k.id), [KEY_B]);
+	assert.deepEqual((await down.creditKeys({ lane: "agent" })).keys, []);
 });
 
 test("the off switch plans no credit", async () => {
@@ -139,13 +138,13 @@ test("a listed name the vault cannot read is left out", async () => {
 	assert.deepEqual((await w.creditKeys()).keys.map((k) => k.id), [KEY_B]);
 });
 
-test("named secrets come handed first, else from one vault read", async () => {
+test("named secrets come from one vault read, never from the environment", async () => {
 	const vault = fakeVault({ values: { TEST_BROWSER_KEY: "from-vault" } });
 	const w = walk(testConfig(), vault, { TEST_DECIDE_KEY: "handed" });
-	assert.equal(await w.named("TEST_DECIDE_KEY"), "handed");
+	assert.equal(await w.named("TEST_DECIDE_KEY"), null);
 	assert.equal(await w.named("TEST_BROWSER_KEY"), "from-vault");
 	assert.equal(await w.named(null), null);
-	assert.deepEqual(vault.calls.read, ["TEST_BROWSER_KEY"]);
+	assert.deepEqual(vault.calls.read, ["TEST_DECIDE_KEY", "TEST_BROWSER_KEY"]);
 	const broken = walk(testConfig(), fakeVault({ fail: true }));
 	assert.equal(await broken.named("TEST_BROWSER_KEY"), null);
 });
@@ -162,13 +161,13 @@ test("a corrupt, future-dated or malformed names file is read again", async () =
 	assert.equal(vault.calls.list, 3);
 });
 
-test("a names lock held by a live process falls back to the handed keys", async () => {
+test("a names lock held by a live process gives no keys and the cause", async () => {
 	const config = testConfig();
 	fs.mkdirSync(config.stateDir, { recursive: true });
 	fs.writeFileSync(path.join(config.stateDir, "key-names.lock"), JSON.stringify({ pid: process.pid, start: "s1", boot: "b1" }));
 	const w = createKeyWalk({ config, vault: fakeVault({ names: [KEY_A] }), env: { [KEY_B]: "h" }, lockOpts: { ...lockOpts, waitMs: 10 } });
 	const r = await w.creditKeys();
-	assert.equal(r.source, "handed");
+	assert.deepEqual(r.keys, []);
 	assert.match(r.reason, /held by a live process/);
 });
 
@@ -191,9 +190,9 @@ test("key names keep the localeCompare order", async () => {
 	const ids = (await walk(testConfig(), vault).creditKeys()).keys.map((k) => k.id);
 	assert.deepEqual(ids, [...ids].sort((a, b) => a.localeCompare(b)));
 	const down = walk(testConfig(), fakeVault({ fail: true }), { TEST_CREDIT_KEY_B: "b", TEST_CREDIT_KEY_A: "a" });
-	assert.deepEqual((await down.creditKeys()).keys.map((k) => k.id), ["TEST_CREDIT_KEY_A", "TEST_CREDIT_KEY_B"]);
+	assert.deepEqual((await down.creditKeys()).keys, []);
 	assert.deepEqual((await down.vaultValue("TEST_CREDIT_KEY_A")), null);
-	assert.deepEqual(down.seenValues().sort(), ["a", "b"]);
+	assert.deepEqual(down.seenValues(), []);
 });
 
 test("credit use spreads evenly over every key: the keys take turns as each job's first key, then fail over in name order", async () => {

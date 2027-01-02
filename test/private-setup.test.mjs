@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { run } from "../src/cli.mjs";
+import { runWithKeys as run } from "./support/env-secrets.mjs";
 import { HOOK_EVENTS, POINTS, hookRunner, loadPlugin, ownerOnly } from "../src/setup/index.mjs";
 import { tmpDir } from "./support/tmp.mjs";
 
@@ -24,7 +24,7 @@ async function madeUpSetup({ settings = {}, files = {}, plugins = PLUGINS } = {}
 	const config = {
 		stateDir: path.join(dir, "state"),
 		defaultModel: "model-made-up",
-		secrets: { adapter: "env" },
+		secrets: { adapter: "1password" },
 		sources: { logins: { type: "claude-accounts", beta: "beta-1", claudeVersion: "2.1.0" } },
 		columns: { "pool-first": { tiers: [{ kind: "pool", source: "logins" }, { kind: "credit-keys" }] } },
 		plugins,
