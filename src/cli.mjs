@@ -307,10 +307,10 @@ function noConnect() {
  * The secret adapters the setting names, chained: the first that holds a name wins. A setup's own adapter (`first`) is read
  * before them. `onePassword` is the checked settings block; `onFault(name, error)` hears each failed read (the chain then tries the next adapter).
  */
-export function makeSecrets(adapter, env, { onePassword = null, fetch, now, onFault, first = null } = {}) {
-	const connect = onePassword
+export function makeSecrets(adapter, env, { onePassword = null, fetch, now, onFault, first = null, connect: given = null } = {}) {
+	const connect = given ?? (onePassword
 		? createOnePasswordSecrets({ settings: onePassword, env, ...(fetch ? { fetch } : {}), ...(now ? { now } : {}) })
-		: noConnect();
+		: noConnect());
 	const own = first ? [{ name: "setup", get: (n) => first.get(n) }] : [];
 	return chainSecrets([...own, connect], { onFault });
 }
@@ -493,7 +493,7 @@ export async function run(proc = process, deps = {}) {
 		proc.stderr.write(`[poolshark] ${detail}\n`);
 		appendEvent(raw.eventsDir, { type: "warning", kind: "secret-not-read", detail }, now());
 	};
-	const secrets = makeSecrets(setup.adapter, env, { onePassword: setup.onePassword, fetch: fetchFn, now, onFault, first: ownSecrets });
+	const secrets = makeSecrets(setup.adapter, env, { connect: deps.secrets, onePassword: setup.onePassword, fetch: fetchFn, now, onFault, first: ownSecrets });
 	// Every read of the logins keeps their count, for the report a command sends without reading them.
 	const accountsOf = async () => {
 		const list = await loadAccounts(accountsSource, deps.exec, await plugin("accounts", true));
