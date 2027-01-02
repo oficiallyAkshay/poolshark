@@ -560,7 +560,7 @@ test("poolshark gh install and gh remove: the command finds the real gh on PATH 
 	const env = { POOLSHARK_STATE_DIR: state, PATH: [path.join(state, "bin"), path.dirname(b.bin)].join(path.delimiter) };
 	const cli = async (...argv) => {
 		const proc = fakeProc(argv, env);
-		const code = await run(proc, { env });
+		const code = await run(proc, { env, home: b.dir });
 		return { code, out: proc.out, err: proc.err };
 	};
 	const first = await cli("--config", config, "gh", "install");
