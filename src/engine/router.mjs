@@ -95,7 +95,7 @@ export const textJobFile = (config, nowMs) => path.join(config.stateDir, `text-j
  * The one record of a text job, read by the credit-first count: its kind, whether it spent credit, the login or key name that served it,
  * and whether credit had room when the plan was made (`credit_keys` above 0). It holds names only, never a key, a token or a prompt.
  */
-export function textJobRecord({ job, record, final, attempts, planned }) {
+function textJobRecord({ job, record, final, attempts, planned }) {
 	const keyStep = (s) => s.lane === "credit" || s.lane === "batch";
 	const codexJob = record.provider !== undefined;
 	return {
