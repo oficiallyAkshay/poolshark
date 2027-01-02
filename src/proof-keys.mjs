@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { writeState } from "./engine/state-file.mjs";
+import { requireHome } from "./proof-tokens.mjs";
 
 const PROOF_DIR = [".outcome-factory", "poolshark"];
 const PROOF_FILE = "proof-keys.json";
@@ -32,6 +33,7 @@ export async function keysBody(secrets, now) {
 
 /** Writes `<home>/.outcome-factory/poolshark/proof-keys.json` on a machine that has the `.outcome-factory` folder (the engine Mac); elsewhere writes nothing. Returns the body, or null. */
 export async function writeProofKeys({ home, secrets, now = Date.now() }) {
+	requireHome(home);
 	if (!fs.existsSync(path.join(home, PROOF_DIR[0]))) return null;
 	const body = await keysBody(secrets, now);
 	writeState(path.join(home, ...PROOF_DIR, PROOF_FILE), `${JSON.stringify(body)}\n`);
