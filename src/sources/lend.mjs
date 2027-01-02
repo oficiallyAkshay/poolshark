@@ -135,6 +135,7 @@ export async function lend(column, { groups, secrets, stateFile, mint = (app) =>
 	const t = now();
 	const state = readState(fs, stateFile);
 	const why = [];
+	const fellBack = (room) => !write && record({ at: new Date(t).toISOString(), event: "fallback", group: name, room });
 	// An app known to be spent (0 left until a reset time still ahead) is not lent. When every app is, nothing is lent and the error names
 	// the time the first has room again.
 	const spentUntil = (a) => {
@@ -143,6 +144,7 @@ export async function lend(column, { groups, secrets, stateFile, mint = (app) =>
 	};
 	if (apps.length && apps.every(spentUntil)) {
 		const first = Math.min(...apps.map(spentUntil));
+		fellBack(false);
 		throw new LendError(`no app can lend in ${name}: every app is spent until ${new Date(first).toISOString()} (until_epoch=${Math.ceil(first / 1000)})`, EXIT.NO_LANE);
 	}
 	const keptFile = path.join(path.dirname(stateFile), "lend-kept.json");
@@ -170,9 +172,10 @@ export async function lend(column, { groups, secrets, stateFile, mint = (app) =>
 			saveState(stateFile, fresh, t);
 			if (keep) writeState(keptFile, JSON.stringify({ ...Object.fromEntries(Object.entries(readKept(fs, keptFile)).filter(([, k]) => k.end > t)), [keptKey]: { app, secret: m.token, lease, end } }));
 		});
-		if (write) record({ at: new Date(t).toISOString(), event: "lend", group: name, app: app.toLowerCase(), caller, repositories, ...(scope.permissions ? { permissions: scope.permissions } : {}), lease });
+		record({ at: new Date(t).toISOString(), event: "lend", group: name, app: app.toLowerCase(), caller, repositories, ...(scope.permissions ? { permissions: scope.permissions } : {}), lease });
 		return { app: app.toLowerCase(), secret: m.token, lease, lease_ends_at: new Date(end).toISOString() };
 	}
+	fellBack(apps.some((a) => !spentUntil(a))); // apps not spent but none could mint: a pool had room
 	throw new LendError(`no app can lend in ${name}: ${why.join("; ") || "the group is empty"}`, EXIT.NO_LANE);
 }
 
