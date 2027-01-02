@@ -93,7 +93,7 @@ function cli(argv, dir, deps = {}) {
 	let out = "";
 	let err = "";
 	const proc = { argv: ["node", "poolshark", ...argv], env: { POOLSHARK_STATE_DIR: dir }, stdout: { write: (s, cb) => ((out += s), cb?.()) }, stderr: { write: (s) => (err += s) }, exitCode: undefined };
-	return run(proc, { env: proc.env, now: () => NOW, ...deps }).then(() => ({ code: proc.exitCode, out, err }));
+	return run(proc, { env: proc.env, home: dir, now: () => NOW, ...deps }).then(() => ({ code: proc.exitCode, out, err }));
 }
 
 test("the standin commands mark, clear and list names", async () => {

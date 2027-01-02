@@ -598,7 +598,7 @@ test("poolshark update and tick run gh install again for a wrapper in place, so 
 	const env = { POOLSHARK_STATE_DIR: state, PATH: [path.join(state, "bin"), path.dirname(b.bin)].join(path.delimiter) };
 	const cli = async (...argv) => {
 		const proc = fakeProc(argv, env);
-		const code = await run(proc, { env, updateExec: async () => ({ code: 0, stdout: "[]", stderr: "" }) });
+		const code = await run(proc, { env, home: b.dir, updateExec: async () => ({ code: 0, stdout: "[]", stderr: "" }) });
 		return { code, out: proc.out, err: proc.err };
 	};
 	const old = () => {

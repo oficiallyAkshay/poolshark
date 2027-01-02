@@ -1,4 +1,5 @@
 import { run as realRun } from "../../src/cli.mjs";
+import { tmpDir } from "./tmp.mjs";
 
 /** A test-only stand-in for 1Password Connect that answers from a plain object. The product reads no key from the environment. */
 export function standInSecrets(values) {
@@ -16,5 +17,5 @@ export function standInSecrets(values) {
 	};
 }
 
-/** `run` with the keys of `deps.env` answered by the stand-in, for a test that hands its keys by environment name. */
-export const runWithKeys = (proc, deps = {}) => realRun(proc, { secrets: standInSecrets(deps.env ?? proc.env ?? {}), ...deps });
+/** `run` with a throwaway home folder unless the test names one, and with the keys of `deps.env` answered by the stand-in, for a test that hands its keys by environment name. */
+export const runWithKeys = (proc, deps = {}) => realRun(proc, { secrets: standInSecrets(deps.env ?? proc.env ?? {}), home: tmpDir("poolshark-home"), ...deps });
