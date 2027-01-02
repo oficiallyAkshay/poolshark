@@ -65,8 +65,11 @@ export function readPlaces(places, isFile, parse) {
 	return { records, unread };
 }
 
-/** The places of a proof: the state folder, then each folder of `extra`. */
-export const proofPlaces = (stateDir, extra = []) => [{ name: "this machine", dir: stateDir }, ...extra.filter((d) => typeof d === "string" && d).map((dir, i) => ({ name: `place ${i + 2}`, dir }))];
+/** A place written with a leading ~/ (or a bare ~) is that folder under `home`; any other path stays as written. */
+const expandHome = (d, home) => (d === "~" ? home : d.startsWith("~/") ? path.join(home, d.slice(2)) : d);
+
+/** The places of a proof: the state folder, then each folder of `extra`. An extra place is named as the setting writes it. */
+export const proofPlaces = (stateDir, extra, home) => [{ name: "this machine", dir: stateDir }, ...extra.filter((d) => typeof d === "string" && d).map((d) => ({ name: d, dir: expandHome(d, home) }))];
 
 /** A proof writer never guesses a home folder: the caller names it. */
 export function requireHome(home) {
@@ -97,5 +100,5 @@ export function proofBody(places, now) {
 export function writeProofTokens({ home, stateDir, extra = [], now = Date.now() }) {
 	requireHome(home);
 	if (!fs.existsSync(path.join(home, PROOF_DIR[0]))) return null;
-	return writeProofFile(home, PROOF_FILE, proofBody(proofPlaces(stateDir, extra), now));
+	return writeProofFile(home, PROOF_FILE, proofBody(proofPlaces(stateDir, extra, home), now));
 }
