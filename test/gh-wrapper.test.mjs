@@ -725,7 +725,7 @@ test("poolshark gh install writes the login profile line, every command puts the
 	const cli = async (...argv) => {
 		const env = { ...shell };
 		const proc = fakeProc(argv, env);
-		const code = await run(proc, { env });
+		const code = await run(proc, { env, home });
 		return { code, out: proc.out, err: proc.err, PATH: env.PATH };
 	};
 	const before = await cli("doctor", "--json");
