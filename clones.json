@@ -1,0 +1,18 @@
+{
+  "badge": "2,473 (7d) \u2022 6,913 (all-time)",
+  "last7": 2473,
+  "last7_short": "2,473",
+  "metric": "clones",
+  "repo": "oficiallyAkshay/poolshark",
+  "schema": 1,
+  "since": "2026-11-24",
+  "total": 6913,
+  "total_short": "6,913",
+  "updated": "2027-01-02",
+  "window": {
+    "count": 6657,
+    "days": 14,
+    "uniques": 1033
+  },
+  "window_short": "6,657"
+}
