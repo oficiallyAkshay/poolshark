@@ -131,12 +131,17 @@ export async function main(argv, { config, deps = {}, io: rawIo }) {
 		const read = readFlags(rest, { bools: ["json"] });
 		if (read.error) return usage(read.error);
 		const probed = await probeAll({ config, keyWalk, fetch, now: deps.now });
+		const unread = keyWalk.problems?.() ?? [];
+		const skipped = keyWalk.skipped?.() ?? [];
+		const extra = { ...(unread.length ? { unread } : {}), ...(skipped.length ? { notCounted: skipped } : {}) };
+		const more = [...unread.map((u) => `key ${u.name} was not read: ${u.why}`), ...skipped.map((n) => `1Password reference ${n} is not counted as a credit key: its name does not match ${config.keyPattern.source}`)];
 		if (probed.keys.length === 0) {
-			await io.stdout(read.flags.json ? `${JSON.stringify({ keys: 0 })}\n` : `no credit key found: credit keys are environment names that match ${config.keyPattern.source}\n`);
+			await io.stdout(read.flags.json ? `${JSON.stringify({ keys: 0, ...extra })}\n` : `${["no credit key found: credit keys are environment names that match " + config.keyPattern.source, ...more].join("\n")}\n`);
 			return EXIT.OK;
 		}
 		const answer = allSpent(probed);
-		await io.stdout(read.flags.json ? `${JSON.stringify(answer)}\n` : `${answer === null ? "not every key is spent" : `every key is spent${answer.until ? ` until ${answer.until}` : ""}`}\n`);
+		const said = answer === null ? "not every key is spent" : `every key is spent${answer.until ? ` until ${answer.until}` : ""}`;
+		await io.stdout(read.flags.json ? `${JSON.stringify(more.length ? { spent: answer, ...extra } : answer)}\n` : `${[said, ...more].join("\n")}\n`);
 		return EXIT.OK;
 	}
 	const ctx = { config, deps, io, env, keyWalk, fetch, usage };

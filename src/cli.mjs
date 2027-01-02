@@ -313,6 +313,10 @@ export function makeVault(secrets, keyPattern, env, listed = null, id = null) {
 		read: (name) => secrets.get(name),
 		forget: (name) => secrets.forget?.(name),
 		source: (name) => secrets.sourceOf?.(name) ?? null,
+		/** Why the last read of a name failed, in the adapter's fixed words; null when it did not. */
+		problem: (name) => secrets.problem?.(name) ?? null,
+		/** The names an adapter lists by itself (the 1Password references) that the key pattern leaves out. */
+		skipped: () => (secrets.names?.() ?? []).filter((n) => typeof n === "string" && !re.test(n)).sort(),
 	};
 }
 
@@ -384,6 +388,19 @@ export function ownArgs(command, rest) {
 }
 
 const hasResets = (s, own = false) => Boolean(s?.beta && s?.claudeVersion && (s?.accountsCommand || own));
+
+/** A doctor row for the 1Password references that cannot be read, each with its cause in the adapter's fixed words. No row when all read. */
+async function keyRows(secrets) {
+	const bad = [];
+	for (const n of secrets.names?.() ?? []) {
+		try {
+			await secrets.get(n);
+		} catch {}
+		const why = secrets.problem?.(n);
+		if (why) bad.push(why);
+	}
+	return bad.length ? [{ name: "keys", ok: true, code: null, warn: true, detail: bad.join("; ") }] : [];
+}
 
 function creditText(file) {
 	const j = JSON.parse(file);
@@ -506,7 +523,7 @@ export async function run(proc = process, deps = {}) {
 	if (!OWN.has(argv[0]) || wantsHelp(argv)) {
 		const readResets = ctx ? async () => resetsRows(await readRows(ctx, await accountsOf())) : undefined;
 		const updateNotice = () => noticeText(versionsHome(env, deps.home));
-		const providers = { updateNotice, vault: makeVault(secrets, raw.keyPattern, env, ownSecrets?.list ? () => ownSecrets.list() : null, vaultId(setup, ownSecrets)), secrets, env, now, readResets, repairRows: async (fix) => repairRows(await runRepairs(repairDeps(), { fix })), doctorRows: async () => [wrapperRow({ PATH: shellPATH, dir: ghDir }), ...wrapperChecks({ dir: ghDir, calls: readGhCalls(path.join(stateDir, "gh-calls")), shellGh: () => shellFirstGh(env.SHELL, env) }), ...(await appRows({ groups: createLinearGroups({ file: groupsSource?.file ?? path.join(stateDir, "linear-pools.json") }), secrets, fetch: fetchFn, now }))], hook, ...(ownGuard ? { callerGuard: ownGuard } : {}), ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
+		const providers = { updateNotice, vault: makeVault(secrets, raw.keyPattern, env, ownSecrets?.list ? () => ownSecrets.list() : null, vaultId(setup, ownSecrets)), secrets, env, now, readResets, repairRows: async (fix) => repairRows(await runRepairs(repairDeps(), { fix })), doctorRows: async () => [...(await keyRows(secrets)), wrapperRow({ PATH: shellPATH, dir: ghDir }), ...wrapperChecks({ dir: ghDir, calls: readGhCalls(path.join(stateDir, "gh-calls")), shellGh: () => shellFirstGh(env.SHELL, env) }), ...(await appRows({ groups: createLinearGroups({ file: groupsSource?.file ?? path.join(stateDir, "linear-pools.json") }), secrets, fetch: fetchFn, now }))], hook, ...(ownGuard ? { callerGuard: ownGuard } : {}), ...(ctx && claimsEnabled ? { lanes: { reset: resetLane(ctx, accountsOf) } } : {}), ...(deps.engine ?? {}) };
 		proc.argv = [...proc.argv.slice(0, 2), ...argv];
 		return entry(raw, providers, proc);
 	}
@@ -659,7 +676,7 @@ export async function run(proc = process, deps = {}) {
 			if (creditSource?.orgs?.length) {
 				const values = new Map();
 				for (const o of creditSource.orgs) for (const n of [o.adminKey, o.keys?.[0]]) if (n) values.set(n, await secrets.get(n).catch(() => null));
-				const c = await creditTick({ stateDir, now, settings: creditSource.settings, orgs: creditSource.orgs, readSecret: (n) => values.get(n), fetch: fetchFn, refusals: readRefusals(stateDir) });
+				const c = await creditTick({ stateDir, now, settings: creditSource.settings, orgs: creditSource.orgs, readSecret: (n) => values.get(n), why: (n) => secrets.problem?.(n) ?? null, fetch: fetchFn, refusals: readRefusals(stateDir) });
 				result.readings = c.readings;
 				result.warnings.push(...c.warnings);
 			}

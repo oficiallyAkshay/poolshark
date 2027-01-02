@@ -223,7 +223,7 @@ export const NOT_READ = new Set(["not read", "spend not read", "not known"]);
  * Credit left for every org in `orgs`. deps: readSecret(name) -> value, fetch, now() ms, refusals ({keyName: text}), settings.
  * A source that cannot be read becomes a state on its row, never a throw. Returns {at, orgs, keys, warnings, note}.
  */
-export async function creditLeft({ orgs, readSecret, fetch: fetchFn = fetch, now = Date.now, refusals = {}, settings = DEFAULTS }) {
+export async function creditLeft({ orgs, readSecret, why = () => null, fetch: fetchFn = fetch, now = Date.now, refusals = {}, settings = DEFAULTS }) {
 	const at = now();
 	const s = { ...DEFAULTS, ...settings };
 	const todayStart = dayStart(at);
@@ -254,7 +254,7 @@ export async function creditLeft({ orgs, readSecret, fetch: fetchFn = fetch, now
 				}
 				if (!spend) detail = e.message;
 			}
-		} else detail = "admin key not available";
+		} else detail = `admin key not available${why(org.adminKey) ? `: ${why(org.adminKey)}` : ""}`;
 		const jobKey = spend ? secret(org.keys?.[0]) : null;
 		const hasBalance = jobKey ? await keyHasBalance(fetchFn, jobKey, s) : null;
 		const row = computeOrg({ org, spend, problem, refusals, hasBalance, now: at, settings: s });
