@@ -52,6 +52,7 @@ import { LendError, appendLendRecord, mintLinearToken, runLend, runReport } from
 import { appRows, mintGithubAppToken, takesToken } from "./sources/github-apps.mjs";
 import { createLinearGroups } from "./sources/linear-groups.mjs";
 import { parseDuration } from "./engine/args.mjs";
+import { writeProofTokens } from "./proof-tokens.mjs";
 import { checkLentRead, readCalls as readGhCalls, summarize as summarizeGhCalls, summaryText as ghCallsText } from "./gh-calls.mjs";
 import { findGh, firstOnPath, install as installGhWrapper, isWrapper, loginProfile, remove as removeGhWrapper, repair as repairGhWrapper, shellFirstGh, wrapperChecks, wrapperRow } from "./gh-wrapper.mjs";
 import { SETTINGS_FILE, hookRunner, loadPlugin, pluginFiles, setupDir } from "./setup/index.mjs";
@@ -681,6 +682,12 @@ export async function run(proc = process, deps = {}) {
 				result.warnings.push(...c.warnings);
 			}
 			const dryRun = flags["dry-run"] === true;
+			// The number of asks served from a pool, for the check on the engine Mac. A fault never fails a tick.
+			if (!dryRun) {
+				try {
+					writeProofTokens({ home: deps.home ?? os.homedir(), stateDir, extra: Array.isArray(setup.user?.proofPlaces) ? setup.user.proofPlaces : [], now: now() });
+				} catch {}
+			}
 			let pools;
 			// A dry run plans whether claims are on or off, so the plan can be checked before claims are switched on.
 			if (ctx && (claimsEnabled || dryRun)) {

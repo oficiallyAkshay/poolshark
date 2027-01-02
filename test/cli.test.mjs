@@ -301,7 +301,7 @@ test("a write group is lent by name for named repositories: GitHub is asked for 
 	assert.equal(JSON.parse(p.out).secret, "ghs_lent_secret");
 	assert.deepEqual(asked.at(-1), { url: "https://api.github.com/app/installations/20/access_tokens", body: { repositories: ["scratch"], permissions: { contents: "write", pull_requests: "write" } } });
 	const log = fs.readFileSync(path.join(dir, "lend-log.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-	assert.deepEqual(log.map((r) => [r.caller, r.group, r.repositories]), [["engine", "github-merges", ["owner/scratch"]]]);
+	assert.deepEqual(log.filter((r) => r.repositories.length).map((r) => [r.caller, r.group, r.repositories]), [["engine", "github-merges", ["owner/scratch"]]], "the read lend before it is a record too, with no repository");
 	for (const f of fs.readdirSync(dir)) assert.ok(!fs.readFileSync(path.join(dir, f), "utf8").includes("ghs_lent_secret"), `${f} holds no token`);
 	assert.ok(!p.err.includes("ghs_lent_secret"));
 	const doc = fakeProc(["doctor", "--json"], env);
