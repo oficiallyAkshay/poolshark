@@ -55,6 +55,7 @@ import { parseDuration } from "./engine/args.mjs";
 import { writeProofTokens } from "./proof-tokens.mjs";
 import { writeProofBulk } from "./proof-bulk.mjs";
 import { writeProofKeys } from "./proof-keys.mjs";
+import { writeProofCredit } from "./proof-credit.mjs";
 import { checkLentRead, readCalls as readGhCalls, summarize as summarizeGhCalls, summaryText as ghCallsText } from "./gh-calls.mjs";
 import { findGh, firstOnPath, install as installGhWrapper, isWrapper, loginProfile, remove as removeGhWrapper, repair as repairGhWrapper, shellFirstGh, wrapperChecks, wrapperRow } from "./gh-wrapper.mjs";
 import { SETTINGS_FILE, hookRunner, loadPlugin, pluginFiles, setupDir } from "./setup/index.mjs";
@@ -698,12 +699,12 @@ export async function run(proc = process, deps = {}) {
 			const dryRun = flags["dry-run"] === true;
 			// The number of asks served from a pool, for the check on the engine Mac. A fault never fails a tick.
 			if (!dryRun) {
-				try {
-					writeProofTokens({ home: deps.home ?? os.homedir(), stateDir, extra: Array.isArray(setup.user?.proofPlaces) ? setup.user.proofPlaces : [], now: now() });
-				} catch {}
-				try {
-					writeProofBulk({ home: deps.home ?? os.homedir(), stateDir, extra: Array.isArray(setup.user?.proofPlaces) ? setup.user.proofPlaces : [], now: now() });
-				} catch {}
+				const proof = { home: deps.home ?? os.homedir(), stateDir, extra: Array.isArray(setup.user?.proofPlaces) ? setup.user.proofPlaces : [], now: now() };
+				for (const write of [writeProofTokens, writeProofBulk, writeProofCredit]) {
+					try {
+						write(proof);
+					} catch {}
+				}
 				try {
 					await writeProofKeys({ home: deps.home ?? os.homedir(), secrets, now: now() });
 				} catch {}
