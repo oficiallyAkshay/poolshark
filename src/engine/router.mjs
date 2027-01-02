@@ -289,6 +289,7 @@ export async function runJob(job, d) {
 	const provider = jobProvider(config, job);
 	const codexJob = provider !== "claude";
 	const hash = requestHash({ ...job, model, ...(codexJob ? { provider } : {}) });
+	let planned = [];
 	const finish = async ({ final = null, attempts = [], exitCode, reason = null, reasonCode = null, result = null, settled = false, warning }) => {
 		// Line 1 of a failed run that a stop signal reached: it names the signal and its time, and claims no sender. On the
 		// refused path (stopped before any send) it comes before the words already there.
@@ -302,13 +303,16 @@ export async function runJob(job, d) {
 		// The run line also holds the job's permission mode (the program's default when it names none); the --json record keeps its fields.
 		// A Codex job's run line and its one event line name the provider and how the job asked for it.
 		const asked = codexJob ? { provider, provider_asked: job.providerAsked ?? "column" } : {};
-		await appendRun(config, { ...record, permission_mode: job.permissionMode ?? DEFAULT_MODE, ...asked }, now());
+		// A text job's line also holds what the credit-first count needs: how many credit keys its plan held and its logins in plan order.
+		const text = isTextJob(job) ? { text: true, credit_keys: planned.filter((s) => s.lane === "credit" || s.lane === "batch").length, login_order: planned.filter((s) => s.lane === "pool" || (s.lane === "codex" && !s.key)).map((s) => s.account) } : {};
+		await appendRun(config, { ...record, permission_mode: job.permissionMode ?? DEFAULT_MODE, ...asked, ...text }, now());
 		if (codexJob) await (d.providerEvents ?? appendProviderEvent)(config.eventsDir, { caller: job.caller, provider, asked: asked.provider_asked, lane: record.lane, login: record.lane === "codex" && !final?.step.key ? record.account : null, key: record.key_item_id ?? (final?.step.key ? record.account : null), exitCode }, now());
 		return { exitCode, record, result, reason, reasonCode, intentId: record.intent_id, ...(warning ? { warning } : {}) };
 	};
 	const prior = await settledRecently(config, hash, startedMs);
 	if (prior) return finish({ exitCode: EXIT.SETTLED, reason: `an identical request settled at ${new Date(prior.at).toISOString()}` });
 	const { steps, skipped, poolList, remoteCode, remoteUrls } = await gatherPlan(job, d);
+	planned = steps;
 	// Why the job service took no job, when it is the cause: it names the reason of a run that ends with no lane.
 	let serviceCode = remoteCode;
 	// The event names where the key's value came from (a secret adapter's name), never the value.

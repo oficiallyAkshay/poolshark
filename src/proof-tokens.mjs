@@ -42,33 +42,42 @@ export function judgeAsks(asks) {
 	return { value: items.filter((i) => i.ok).length, items, waiting: null };
 }
 
-/** Reads each place's lend record. Returns { asks, unread }: a place whose folder or record cannot be read is named in `unread`. */
-function readPlaces(places) {
-	const asks = [];
+/**
+ * Reads the record files of each place that `isFile(name)` accepts and gives each line to `parse` (a line it turns into null is no
+ * record). Returns { records, unread }: a place whose folder or record cannot be read is named in `unread`.
+ */
+export function readPlaces(places, isFile, parse) {
+	const records = [];
 	const unread = [];
 	for (const p of places) {
 		try {
 			if (!fs.statSync(p.dir).isDirectory()) throw new Error("not a folder");
-			let text = "";
-			try {
-				text = fs.readFileSync(path.join(p.dir, "lend-log.jsonl"), "utf8");
-			} catch (e) {
-				if (e?.code !== "ENOENT") throw e; // no record yet: no asks, not a fault
-			}
-			for (const line of text.split("\n")) {
-				const a = parseAsk(line);
-				if (a) asks.push(a);
+			for (const name of fs.readdirSync(p.dir).filter(isFile).sort()) {
+				for (const line of fs.readFileSync(path.join(p.dir, name), "utf8").split("\n")) {
+					const r = parse(line);
+					if (r) records.push(r);
+				}
 			}
 		} catch (e) {
 			unread.push(`${p.name}: ${String(e?.code ?? e?.message ?? e).slice(0, 60)}`);
 		}
 	}
-	return { asks, unread };
+	return { records, unread };
+}
+
+/** The places of a proof: the state folder, then each folder of `extra`. */
+export const proofPlaces = (stateDir, extra = []) => [{ name: "this machine", dir: stateDir }, ...extra.filter((d) => typeof d === "string" && d).map((dir, i) => ({ name: `place ${i + 2}`, dir }))];
+
+/** Writes a proof body to `<home>/.outcome-factory/poolshark/<file>` on a machine that has the `.outcome-factory` folder; else writes nothing. */
+export function writeProofFile(home, file, body) {
+	if (!fs.existsSync(path.join(home, PROOF_DIR[0]))) return null;
+	writeState(path.join(home, ...PROOF_DIR, file), `${JSON.stringify(body)}\n`);
+	return body;
 }
 
 /** The file body: a source that cannot be read gives no number and says why. */
 export function proofBody(places, now) {
-	const { asks, unread } = readPlaces(places);
+	const { records: asks, unread } = readPlaces(places, (n) => n === "lend-log.jsonl", parseAsk);
 	const writtenAt = new Date(now).toISOString();
 	if (unread.length) return { writtenAt, value: null, items: [], waiting: `a source cannot be read (${unread.join("; ")})` };
 	return { writtenAt, ...judgeAsks(asks) };
@@ -80,8 +89,5 @@ export function proofBody(places, now) {
  */
 export function writeProofTokens({ home, stateDir, extra = [], now = Date.now() }) {
 	if (!fs.existsSync(path.join(home, PROOF_DIR[0]))) return null;
-	const places = [{ name: "this machine", dir: stateDir }, ...extra.filter((d) => typeof d === "string" && d).map((dir, i) => ({ name: `place ${i + 2}`, dir }))];
-	const body = proofBody(places, now);
-	writeState(path.join(home, ...PROOF_DIR, PROOF_FILE), `${JSON.stringify(body)}\n`);
-	return body;
+	return writeProofFile(home, PROOF_FILE, proofBody(proofPlaces(stateDir, extra), now));
 }
