@@ -36,12 +36,12 @@ test("findClaude finds claude on PATH and the agent SDK beside it, as a shell wo
 test("a one-machine config gets the installed claude, and a named path still wins", () => {
 	const prefix = npmPrefix();
 	const state = tmpDir("find-claude-state");
-	fs.writeFileSync(path.join(state, "config.json"), JSON.stringify({ ownLogin: true, secrets: { adapter: "env" } }));
+	fs.writeFileSync(path.join(state, "config.json"), JSON.stringify({ ownLogin: true, secrets: { adapter: "1password" } }));
 	const env = { POOLSHARK_STATE_DIR: state, PATH: path.join(prefix, "bin") };
 	const { raw } = loadSetup(env);
 	assert.equal(raw.claudePath, path.join(prefix, "bin", "claude"));
 	assert.match(raw.sdkPath, /claude-agent-sdk[/\\]sdk\.mjs$/);
-	fs.writeFileSync(path.join(state, "config.json"), JSON.stringify({ ownLogin: true, secrets: { adapter: "env" }, claudePath: "/opt/named/claude" }));
+	fs.writeFileSync(path.join(state, "config.json"), JSON.stringify({ ownLogin: true, secrets: { adapter: "1password" }, claudePath: "/opt/named/claude" }));
 	assert.equal(loadSetup(env).raw.claudePath, "/opt/named/claude");
 });
 

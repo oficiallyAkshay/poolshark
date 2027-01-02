@@ -10,6 +10,7 @@ import { createKeyWalk } from "../../src/engine/keys.mjs";
 import { gatherPlan, runJob, runLogFile } from "../../src/engine/router.mjs";
 import { columnProvider, EXIT, OPENAI_ORIGIN } from "../../src/engine/settings.mjs";
 import { classifyOpenAI, openaiCost, openaiVerdict } from "../../src/runners/openai.mjs";
+import { standInSecrets } from "../support/env-secrets.mjs";
 import { fakeFetch, fakeVault, json, lockOpts, readEventsSync, testConfig, tmpDir } from "./fixtures/helpers.mjs";
 
 const NOW = Date.parse("2026-11-16T10:00:00Z");
@@ -28,15 +29,17 @@ function setup({ source = {}, fetch, exec, turn = 0, env } = {}) {
 	const config = testConfig({ claudePath: CLAUDE, codexPath: CODEX, sources: { paid: { type: "openai-keys", keys: [KEY_ONE, KEY_TWO], model: "gpt-made-up", price: { input: 2, output: 8 }, ...source } } }, dir);
 	const execCalls = [];
 	const keyWalk = createKeyWalk({ config, vault: fakeVault(), env: {}, now: () => NOW, lockOpts });
+	const handedEnv = env ?? { PATH: "/bin", [KEY_ONE]: "made-up-value-one", [KEY_TWO]: "made-up-value-two", TEST_CREDIT_KEY_A: "made-up" };
 	const d = {
 		config,
+		secrets: standInSecrets(handedEnv),
 		keyWalk: { ...keyWalk, nextTurn: async () => turn },
 		fetch: fetch ?? fakeFetch(() => json(200, answer("from openai"))),
 		exec: async (cmd, args, opts) => {
 			execCalls.push({ cmd, args, opts });
 			return exec ? exec(cmd, args, opts) : { code: 0, stdout: codexOk, stderr: "" };
 		},
-		env: env ?? { PATH: "/bin", [KEY_ONE]: "made-up-value-one", [KEY_TWO]: "made-up-value-two", TEST_CREDIT_KEY_A: "made-up" },
+		env: handedEnv,
 		now: () => NOW,
 		sleep: async () => {},
 		marker: () => {},
