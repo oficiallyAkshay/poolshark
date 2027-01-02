@@ -5,7 +5,6 @@
  * `room` says whether a pool had room). A fallback while a pool had room is not ok. A record holds no token.
  */
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { writeState } from "./engine/state-file.mjs";
 
@@ -70,10 +69,17 @@ export function readPlaces(places, isFile, parse) {
 const expandHome = (d, home) => (d === "~" ? home : d.startsWith("~/") ? path.join(home, d.slice(2)) : d);
 
 /** The places of a proof: the state folder, then each folder of `extra`. An extra place is named as the setting writes it. */
-export const proofPlaces = (stateDir, extra = [], home = os.homedir()) => [{ name: "this machine", dir: stateDir }, ...extra.filter((d) => typeof d === "string" && d).map((d) => ({ name: d, dir: expandHome(d, home) }))];
+export const proofPlaces = (stateDir, extra, home) => [{ name: "this machine", dir: stateDir }, ...extra.filter((d) => typeof d === "string" && d).map((d) => ({ name: d, dir: expandHome(d, home) }))];
+
+/** A proof writer never guesses a home folder: the caller names it. */
+export function requireHome(home) {
+	if (typeof home !== "string" || !home) throw new TypeError("a proof writer needs `home`: the folder that holds .outcome-factory");
+	return home;
+}
 
 /** Writes a proof body to `<home>/.outcome-factory/poolshark/<file>` on a machine that has the `.outcome-factory` folder; else writes nothing. */
 export function writeProofFile(home, file, body) {
+	requireHome(home);
 	if (!fs.existsSync(path.join(home, PROOF_DIR[0]))) return null;
 	writeState(path.join(home, ...PROOF_DIR, file), `${JSON.stringify(body)}\n`);
 	return body;
@@ -92,6 +98,7 @@ export function proofBody(places, now) {
  * on any other machine it writes nothing. Places: the state folder, then each folder of `extra`. Returns the body, or null.
  */
 export function writeProofTokens({ home, stateDir, extra = [], now = Date.now() }) {
+	requireHome(home);
 	if (!fs.existsSync(path.join(home, PROOF_DIR[0]))) return null;
 	return writeProofFile(home, PROOF_FILE, proofBody(proofPlaces(stateDir, extra, home), now));
 }
