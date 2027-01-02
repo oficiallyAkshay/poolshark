@@ -53,6 +53,7 @@ import { appRows, mintGithubAppToken, takesToken } from "./sources/github-apps.m
 import { createLinearGroups } from "./sources/linear-groups.mjs";
 import { parseDuration } from "./engine/args.mjs";
 import { writeProofTokens } from "./proof-tokens.mjs";
+import { writeProofBulk } from "./proof-bulk.mjs";
 import { checkLentRead, readCalls as readGhCalls, summarize as summarizeGhCalls, summaryText as ghCallsText } from "./gh-calls.mjs";
 import { findGh, firstOnPath, install as installGhWrapper, isWrapper, loginProfile, remove as removeGhWrapper, repair as repairGhWrapper, shellFirstGh, wrapperChecks, wrapperRow } from "./gh-wrapper.mjs";
 import { SETTINGS_FILE, hookRunner, loadPlugin, pluginFiles, setupDir } from "./setup/index.mjs";
@@ -686,6 +687,9 @@ export async function run(proc = process, deps = {}) {
 			if (!dryRun) {
 				try {
 					writeProofTokens({ home: deps.home ?? os.homedir(), stateDir, extra: Array.isArray(setup.user?.proofPlaces) ? setup.user.proofPlaces : [], now: now() });
+				} catch {}
+				try {
+					writeProofBulk({ home: deps.home ?? os.homedir(), stateDir, extra: Array.isArray(setup.user?.proofPlaces) ? setup.user.proofPlaces : [], now: now() });
 				} catch {}
 			}
 			let pools;
