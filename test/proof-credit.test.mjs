@@ -15,7 +15,7 @@ const onLogin = { lane: "pool", attempts: [a("credit", "unavailable"), a("pool",
 function place(root, name, records) {
 	const dir = path.join(root, name);
 	fs.mkdirSync(dir, { recursive: true });
-	if (records) fs.writeFileSync(path.join(dir, "runs-2027-01.jsonl"), `${records.map((r) => JSON.stringify(r)).join("\n")}\n`);
+	if (records) fs.writeFileSync(path.join(dir, "text-jobs-2027-01.jsonl"), `${records.map((r) => JSON.stringify(r)).join("\n")}\n`);
 	return { name, dir };
 }
 

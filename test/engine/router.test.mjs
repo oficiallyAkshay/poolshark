@@ -380,3 +380,31 @@ test("board-job-gets-a-model: a board session's judgment job with no --model run
 	await runJob({ kind: "judgment", prompt: "review", caller: "plan:T-1" }, owner);
 	assert.equal(modelArg(owner), null, "a caller that is no board session is unchanged");
 });
+
+test("each text job writes exactly one record: credit first, then a login once credit ran out; it holds no key and no prompt", async () => {
+	const { textJobFile } = await import("../../src/engine/router.mjs");
+	const readAll = (d) => fs.readFileSync(textJobFile(d.config, NOW), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+	const withCredit = deps();
+	await runJob({ kind: "mechanical", prompt: "secret prompt words" }, withCredit);
+	const [first] = readAll(withCredit);
+	assert.equal(readAll(withCredit).length, 1);
+	assert.deepEqual([first.job_kind, first.spent_credit, first.served_by, first.credit_room], ["mechanical", true, KEY_A, true]);
+	assert.equal(first.attempts[0].lane, "credit");
+
+	const spent = deps({ fetch: fakeFetch(() => apiError(402, "billing_error", "credit balance is too low")) });
+	const r = await runJob({ kind: "mechanical", prompt: "secret prompt words" }, spent);
+	assert.equal(r.record.lane, "pool");
+	const lines = readAll(spent);
+	assert.equal(lines.length, 1);
+	assert.equal(lines[0].spent_credit, false);
+	assert.equal(lines[0].credit_room, true);
+	assert.equal(lines[0].lane, "pool");
+	assert.equal(lines[0].served_by, r.record.account);
+	assert.deepEqual(lines[0].attempts.map((a) => a.lane).slice(0, 2), ["credit", "pool"]);
+	const raw = fs.readFileSync(textJobFile(spent.config, NOW), "utf8");
+	assert.equal(raw.includes("value-a") || raw.includes("secret prompt"), false, "no key, no prompt");
+
+	const tools = deps();
+	await runJob({ kind: "judgment", prompt: "p", cwd: "/tmp" }, tools);
+	assert.equal(fs.existsSync(textJobFile(tools.config, NOW)), false, "a job with tools is no text job");
+});
