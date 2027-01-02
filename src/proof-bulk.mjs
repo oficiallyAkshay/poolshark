@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { writeState } from "./engine/state-file.mjs";
+import { proofPlaces } from "./proof-tokens.mjs";
 
 const NEWEST = 10;
 const PROOF_DIR = [".outcome-factory", "poolshark"];
@@ -69,7 +70,7 @@ export function bulkBody(places, now) {
 /** Writes `<home>/.outcome-factory/poolshark/proof-bulk.json` on a machine that has the `.outcome-factory` folder; elsewhere writes nothing. */
 export function writeProofBulk({ home, stateDir, extra = [], now = Date.now() }) {
 	if (!fs.existsSync(path.join(home, PROOF_DIR[0]))) return null;
-	const places = [{ name: "this machine", dir: stateDir }, ...extra.filter((d) => typeof d === "string" && d).map((dir, i) => ({ name: `place ${i + 2}`, dir }))];
+	const places = proofPlaces(stateDir, extra, home);
 	const body = bulkBody(places, now);
 	writeState(path.join(home, ...PROOF_DIR, PROOF_FILE), `${JSON.stringify(body)}\n`);
 	return body;

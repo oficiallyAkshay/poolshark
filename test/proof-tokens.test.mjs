@@ -86,3 +86,17 @@ test("lend records a pool lend, a fallback with no room, and a fallback while a 
 	assert.equal(records[2].event, "fallback");
 	assert.equal(records[2].room, false);
 });
+
+test("a place written with ~/ is read under the home folder; an unreadable one is named as written", () => {
+	const home = tmpDir("home");
+	fs.mkdirSync(path.join(home, ".outcome-factory"));
+	const state = path.join(home, "state");
+	fs.mkdirSync(state);
+	place(home, "x", [...fill("pages", 10), ...fill("github-reads", 10)]);
+	const ok = writeProofTokens({ home, stateDir: state, extra: ["~/x"] });
+	assert.equal(ok.value, 20);
+	assert.equal(ok.waiting, null);
+	const bad = writeProofTokens({ home, stateDir: state, extra: ["~/missing"] });
+	assert.equal(bad.value, null);
+	assert.match(bad.waiting, /~\/missing: ENOENT/);
+});

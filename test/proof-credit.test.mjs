@@ -80,3 +80,13 @@ test("the tick writes proof-credit-first.json on the machine with an .outcome-fa
 	assert.equal(j.items.length, 50);
 	assert.equal(j.value, 50);
 });
+
+test("a credit place written with ~/ is read under the home folder", () => {
+	const home = tmpDir("home");
+	fs.mkdirSync(path.join(home, ".outcome-factory"));
+	const state = path.join(home, "state");
+	fs.mkdirSync(state);
+	place(home, "x", Array.from({ length: 50 }, (_, i) => rec(i, i % 2 ? onLogin : {})));
+	assert.equal(writeProofCredit({ home, stateDir: state, extra: ["~/x"] }).value, 50);
+	assert.match(writeProofCredit({ home, stateDir: state, extra: ["~/missing"] }).waiting, /~\/missing: ENOENT/);
+});
