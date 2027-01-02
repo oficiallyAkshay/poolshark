@@ -63,3 +63,10 @@ test("the tick writes proof-bulk.json on the machine with an .outcome-factory fo
 	assert.equal(j.items.length, 10);
 	assert.equal(j.waiting, null);
 });
+
+test("too few bulk jobs says how many run records were read and none were sent with --batchable", () => {
+	const root = tmpDir("bulk");
+	const none = place(root, "n", [rec(1, { batchable: false }), rec(2, { batchable: false })]);
+	assert.match(bulkBody([none], T0).waiting, /^too few bulk jobs recorded: 0 of 10 \(2 run records in 1 files, 2 not sent with --batchable\)$/);
+	assert.match(bulkBody([place(root, "e", [])], T0).waiting, /0 of 10 \(0 run records in 1 files/);
+});
