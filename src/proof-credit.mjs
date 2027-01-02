@@ -1,5 +1,5 @@
 /**
- * src/proof-credit.mjs: the number of text jobs that spent credit before a login. It reads the run records (`runs-<month>.jsonl`)
+ * src/proof-credit.mjs: the number of text jobs that spent credit before a login. It reads the run records (`text-jobs-<month>.jsonl`, one line for each text job)
  * of each place, judges the newest 50 text jobs since the rewrite (a line that holds `text: true`), and writes the result to
  * `proof-credit-first.json` for the check that reads it. A record holds no prompt.
  *
@@ -63,7 +63,7 @@ export function judgeRuns(runs) {
 
 /** The file body: a source that cannot be read writes no number and says why. */
 export function proofBody(places, now) {
-	const { records, unread } = readPlaces(places, (n) => /^runs-\d{4}-\d{2}\.jsonl$/.test(n), parseRun);
+	const { records, unread } = readPlaces(places, (n) => /^text-jobs-\d{4}-\d{2}\.jsonl$/.test(n), parseRun);
 	const writtenAt = new Date(now).toISOString();
 	if (unread.length) return { writtenAt, value: null, items: [], waiting: `a source cannot be read (${unread.join("; ")})` };
 	return { writtenAt, ...judgeRuns(records) };
