@@ -83,7 +83,7 @@ function world({ pct = 1 } = {}) {
 	write("bin/git", `#!/bin/sh\ncase " $* " in *" clone "*) if [ -n "$FAKE_HOLD" ]; then : > "$FAKE_HOLD.started"; while [ ! -f "$FAKE_HOLD.go" ]; do sleep 0.05; done; fi;; esac\nexec "${realGit}" "$@"\n`);
 	const cswapPath = write("cswap", `#!/bin/sh\necho '${pool(pct)}'\n`);
 	const state = path.join(root, "state");
-	fs.writeFileSync(path.join(root, "config.json"), JSON.stringify({ secrets: { adapter: "env" }, claudePath, cswapPath, stateDir: state }));
+	fs.writeFileSync(path.join(root, "config.json"), JSON.stringify({ secrets: { adapter: "1password" }, claudePath, cswapPath, stateDir: state }));
 	const home = path.join(root, "home");
 	fs.mkdirSync(home);
 	const env = (agent, extra = {}) => ({ PATH: `${path.join(root, "bin")}:${process.env.PATH}`, ...extra, HOME: home, TMPDIR: root, POOLSHARK_CONFIG: path.join(root, "config.json"), FAKE_AGENT: agent, FAKE_LOG: path.join(root, "log"), FAKE_PIDS: path.join(root, "pids"), ...ident });
