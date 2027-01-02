@@ -6,7 +6,7 @@ import path from "node:path";
 import { loadSetup, makeSecrets, makeVault, run } from "../../src/cli.mjs";
 import { makeEvent } from "../../src/engine/events.mjs";
 import { createKeyWalk } from "../../src/engine/keys.mjs";
-import { chainSecrets, createEnvSecrets, createOnePasswordSecrets } from "../../src/secret-adapters/index.mjs";
+import { chainSecrets, createOnePasswordSecrets } from "../../src/secret-adapters/index.mjs";
 import { creditLeft } from "../../src/credit/index.mjs";
 import { onePasswordFault } from "../../src/secret-adapters/onepassword.mjs";
 import { KEY_NAME, runAcceptance } from "../../scripts/acceptance-secrets.mjs";
@@ -27,12 +27,12 @@ const message = async (fn) => {
 	return "no error";
 };
 
-test("the acceptance run passes: a job runs with its key read by service account and by Connect, each fault gives its line, and no value or token reaches the output, an event or a file", async () => {
+test("the acceptance run passes: a job runs with its key read by Connect, each fault gives its line, and no value or token reaches the output, an event or a file", async () => {
 	const results = await runAcceptance();
 	assert.deepEqual(results.filter((r) => !r.ok), []);
-	assert.equal(results.length, 9);
+	assert.equal(results.length, 4);
 	const ok = results.filter((r) => r.name.includes("a job runs")).map((r) => JSON.parse(r.line));
-	assert.deepEqual(ok.map((e) => [e.key, e.key_source, e.result]), [[KEY_NAME, "1password", "ok"], [KEY_NAME, "1password", "ok"]]);
+	assert.deepEqual(ok.map((e) => [e.key, e.key_source, e.result]), [[KEY_NAME, "1password", "ok"]]);
 });
 
 test("Connect: a read asks the vault, the item and the field by name with the bearer token, and is kept in memory for cacheSeconds only", async () => {
@@ -65,31 +65,9 @@ test("Connect: a read asks the vault, the item and the field by name with the be
 	}
 });
 
-test("service account: the adapter runs `op read` on the reference, with the token in the child's environment only", async () => {
-	const calls = [];
-	const exec = async (file, args, env) => (calls.push({ file, args, env }), { err: null, stdout: `${VALUE}\n`, stderr: "" });
-	const s = createOnePasswordSecrets({ settings: { mode: "service-account", opPath: "/opt/tools/op", refs }, env: { OP_SERVICE_ACCOUNT_TOKEN: "tok-made-up", PATH: "/bin", HOME: "/srv/sample", OTHER: "x" }, exec });
-	assert.equal(await s.get("SAMPLE_KEY"), VALUE);
-	assert.deepEqual(calls, [{ file: "/opt/tools/op", args: ["read", "--no-newline", "op://Tools/Model keys/sample"], env: { PATH: "/bin", HOME: "/srv/sample", OP_SERVICE_ACCOUNT_TOKEN: "tok-made-up" } }]);
-	const plain = createOnePasswordSecrets({ settings: { mode: "service-account", refs }, env: { OP_SERVICE_ACCOUNT_TOKEN: "t" }, exec });
-	await plain.get("SAMPLE_KEY");
-	assert.equal(calls[1].file, "op", "with no opPath the program is found on PATH");
-});
-
 test("a failed read names the reference and the cause in fixed words, and holds neither a value nor the token", async () => {
-	const op = (stderr, err = { code: 1 }) => createOnePasswordSecrets({ settings: { mode: "service-account", refs }, env: { OP_SERVICE_ACCOUNT_TOKEN: "tok-made-up-12345" }, exec: async () => ({ err, stdout: "", stderr }) });
 	const line = (why) => `SecretReadError: 1password: SAMPLE_KEY (Tools/Model keys/sample) not read: ${why}`;
-	assert.equal(await message(() => op(`[ERROR] could not read secret: "Model keys" isn't an item in the "Tools" vault`).get("SAMPLE_KEY")), line("the item was not found"));
-	assert.equal(await message(() => op(`[ERROR] "Tools" isn't a vault in this account`).get("SAMPLE_KEY")), line("the vault was not found"));
-	assert.equal(await message(() => op("[ERROR] item 'Tools/Model keys' does not have a field 'sample'").get("SAMPLE_KEY")), line("the field was not found"));
-	assert.equal(await message(() => op("[ERROR] error initializing client: Validation: (failed to session.DecodeSACredentials)").get("SAMPLE_KEY")), line("the token was refused"));
-	assert.equal(await message(() => op("[ERROR] dial tcp: lookup host: no such host").get("SAMPLE_KEY")), line("1Password was not reachable"));
-	assert.equal(await message(() => op("", { code: "ENOENT" }).get("SAMPLE_KEY")), line("the op program was not found"));
-	assert.equal(await message(() => op("", { killed: true }).get("SAMPLE_KEY")), line("1Password did not answer in time"));
-	// Text the program printed is sorted into a cause and never passed on, so a value or token in it cannot reach the line.
-	assert.equal(await message(() => op(`odd failure tok-made-up-12345 ${VALUE}`).get("SAMPLE_KEY")), line("the op program failed"));
-	assert.equal(await message(() => createOnePasswordSecrets({ settings: { mode: "service-account", refs }, env: {}, exec: async () => ({}) }).get("SAMPLE_KEY")), line("the token is not set (environment name OP_SERVICE_ACCOUNT_TOKEN)"));
-	assert.equal(await message(() => createOnePasswordSecrets({ settings: { mode: "service-account", refs }, env: { OP_SERVICE_ACCOUNT_TOKEN: "t" }, exec: async () => ({ err: null, stdout: "" }) }).get("SAMPLE_KEY")), line("the field is empty"));
+	assert.equal(await message(() => createOnePasswordSecrets({ settings: connectSettings("https://connect.example.com"), env: {} }).get("SAMPLE_KEY")), line("the token is not set (environment name OP_CONNECT_TOKEN)"));
 	const reply = (status, body) => async () => new Response(JSON.stringify(body), { status });
 	const co = (fetch) => createOnePasswordSecrets({ settings: connectSettings("https://connect.example.com"), env: { OP_CONNECT_TOKEN: "tok-made-up-12345" }, fetch });
 	assert.equal(await message(() => co(reply(403, {})).get("SAMPLE_KEY")), line("the token was refused (HTTP 403)"));
@@ -110,12 +88,11 @@ test("a failed read names the reference and the cause in fixed words, and holds 
 test("the settings check names the first fault of the onePassword block and reads no value", () => {
 	const ok = { mode: "connect", connectUrl: "https://connect.example.com", refs };
 	assert.equal(onePasswordFault(ok), null);
-	assert.equal(onePasswordFault({ mode: "service-account", opPath: "/opt/tools/op", tokenEnv: "MY_TOKEN", cacheSeconds: 0, refs }), null);
+	assert.equal(onePasswordFault({ connectUrl: "https://connect.example.com", tokenEnv: "MY_TOKEN", cacheSeconds: 0, refs }), null);
 	const field = (block) => onePasswordFault(block)?.[0];
 	assert.equal(field(null), "secrets.onePassword");
-	assert.equal(field({ ...ok, mode: "desktop" }), "secrets.onePassword.mode");
+	assert.equal(field({ ...ok, mode: "service-account" }), "secrets.onePassword.mode");
 	assert.equal(field({ ...ok, tokenEnv: "my token" }), "secrets.onePassword.tokenEnv");
-	assert.equal(field({ ...ok, opPath: "op" }), "secrets.onePassword.opPath");
 	assert.equal(field({ ...ok, connectUrl: "https://user:pw@connect.example.com" }), "secrets.onePassword.connectUrl");
 	assert.equal(field({ mode: "connect", refs }), "secrets.onePassword.connectUrl");
 	assert.equal(field({ ...ok, cacheSeconds: 901 }), "secrets.onePassword.cacheSeconds");
@@ -125,46 +102,47 @@ test("the settings check names the first fault of the onePassword block and read
 	assert.equal(field({ ...ok, refs: { A_KEY: { vault: "Tools", item: "Model keys" } } }), "secrets.onePassword.refs.A_KEY.field");
 });
 
-test("loadSetup takes adapter names joined by +, needs the onePassword block only when the list names 1password, and refuses a bad list", () => {
+test("loadSetup takes only the 1password adapter, with no Connect block holding no key, and refuses another adapter or a service-account mode", () => {
 	const dir = (config) => {
 		const d = tmpDir("poolshark-1p");
 		fs.writeFileSync(path.join(d, "config.json"), JSON.stringify(config));
 		return { POOLSHARK_STATE_DIR: d };
 	};
-	const block = { mode: "connect", connectUrl: "https://connect.example.com", refs };
-	const s = loadSetup(dir({ secrets: { adapter: "env+1password", onePassword: block } }));
-	assert.equal(s.adapter, "env+1password");
+	const block = { connectUrl: "https://connect.example.com", refs };
+	const s = loadSetup(dir({ secrets: { adapter: "1password", onePassword: block } }));
+	assert.equal(s.adapter, "1password");
 	assert.deepEqual(s.onePassword, block);
-	assert.equal(loadSetup(dir({ secrets: { adapter: "keychain+env" } })).onePassword, null);
-	assert.throws(() => loadSetup(dir({ secrets: { adapter: "1password" } })), /^Error: config secrets\.onePassword: must be an object/);
-	assert.throws(() => loadSetup(dir({ secrets: { adapter: "env+1password", onePassword: { ...block, mode: "x" } } })), /^Error: config secrets\.onePassword\.mode: "x" is not one of service-account, connect$/);
-	assert.throws(() => loadSetup(dir({ secrets: { adapter: "env+env" } })), /secrets\.adapter/);
+	assert.equal(loadSetup(dir({})).onePassword, null);
+	assert.throws(() => loadSetup(dir({ secrets: { adapter: "env" } })), /secrets\.adapter/);
+	assert.throws(() => loadSetup(dir({ secrets: { adapter: "keychain+1password", onePassword: block } })), /secrets\.adapter/);
+	assert.throws(() => loadSetup(dir({ secrets: { adapter: "env+keychain" } })), /secrets\.adapter/);
+	assert.throws(() => loadSetup(dir({ secrets: { adapter: "1password", onePassword: { ...block, mode: "service-account" } } })), /^Error: config secrets\.onePassword\.mode: "service-account" is not supported/);
 	assert.throws(() => loadSetup(dir({ secrets: { adapter: "" } })), /secrets\.adapter/);
 });
 
 test("the chain tells onFault of a failed read and tries the next adapter; it lists the adapters' own names and says which adapter gave a value", async () => {
 	const faults = [];
 	const failing = { name: "1password", names: () => ["A_KEY", "B_KEY"], get: async () => { throw new Error("not read"); } };
-	const c = chainSecrets([failing, createEnvSecrets({ env: { A_KEY: "from-env" } })], { onFault: (name, e) => faults.push([name, e.message]) });
-	assert.equal(await c.get("A_KEY"), "from-env");
+	const c = chainSecrets([failing, { name: "second", get: async (n) => (n === "A_KEY" ? "from-second" : null) }], { onFault: (name, e) => faults.push([name, e.message]) });
+	assert.equal(await c.get("A_KEY"), "from-second");
 	assert.deepEqual(faults, [["A_KEY", "not read"]]);
 	assert.deepEqual(c.names(), ["A_KEY", "B_KEY"]);
-	assert.equal(c.sourceOf("A_KEY"), "env");
+	assert.equal(c.sourceOf("A_KEY"), "second");
 	assert.equal(c.sourceOf("B_KEY"), null);
 });
 
-test("the vault lists a 1Password reference that matches the key pattern beside the environment names, and the key walk names each key's source", async () => {
+test("the vault lists a 1Password reference that matches the key pattern and never an environment name, and the key walk names each key's source", async () => {
 	const connect = await startConnect({ token: "tok-made-up", vaults: { Tools: { "Model keys": { sample: VALUE } } } });
 	try {
 		const env = { ANTHROPIC_API_KEY_B: "handed-value-b", OP_CONNECT_TOKEN: "tok-made-up" };
 		const settings = { mode: "connect", connectUrl: connect.url, refs: { ANTHROPIC_API_KEY_A: refs.SAMPLE_KEY, OTHER_SECRET: refs.SAMPLE_KEY } };
-		const secrets = makeSecrets("env+1password", env, { onePassword: settings });
+		const secrets = makeSecrets("1password", env, { onePassword: settings });
 		const vault = makeVault(secrets, "^ANTHROPIC_API_KEY_[A-Z0-9_]+$", env);
-		assert.deepEqual(await vault.list(), ["ANTHROPIC_API_KEY_A", "ANTHROPIC_API_KEY_B"]);
+		assert.deepEqual(await vault.list(), ["ANTHROPIC_API_KEY_A"]);
 		const walk = createKeyWalk({ config: testConfig({ keyPattern: "^ANTHROPIC_API_KEY_[A-Z0-9_]+$" }), vault, env, lockOpts });
 		assert.equal(walk.sourceOf("ANTHROPIC_API_KEY_A"), null, "before any read");
 		const { keys } = await walk.creditKeys();
-		assert.deepEqual(keys.map((k) => [k.id, k.value, walk.sourceOf(k.id)]), [["ANTHROPIC_API_KEY_A", VALUE, "1password"], ["ANTHROPIC_API_KEY_B", "handed-value-b", "env"]]);
+		assert.deepEqual(keys.map((k) => [k.id, k.value, walk.sourceOf(k.id)]), [["ANTHROPIC_API_KEY_A", VALUE, "1password"]]);
 	} finally {
 		await connect.close();
 	}

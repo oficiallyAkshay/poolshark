@@ -77,7 +77,7 @@ poolshark reads one JSON file: `--config <file>`, else `$POOLSHARK_CONFIG`, else
 
 ```json
 {
-  "secrets": { "adapter": "env+keychain" },
+  "secrets": { "adapter": "1password", "onePassword": { "connectUrl": "https://connect.example.invalid", "refs": {} } },
   "claims": { "mode": "auto" },
   "cswapPath": "/usr/local/bin/cswap",
   "sources": {
@@ -101,8 +101,8 @@ poolshark reads one JSON file: `--config <file>`, else `$POOLSHARK_CONFIG`, else
 }
 ```
 
-- `secrets.adapter` lists the places keys are read from, joined by `+` and tried in order: `env`, `keychain` (macOS) and `1password`. Credit keys are the environment names that match `ANTHROPIC_API_KEY_<NAME>`, plus the 1Password references with such a name.
-- `1password` reads a key by service account or by a Connect server, on a Mac or on Linux. The settings hold references (vault, item, field), never a value, and the machine needs only its one token: [docs/1password.md](docs/1password.md).
+- Keys are read from 1Password Connect only (`secrets.adapter` is `1password`). Credit keys are the 1Password references whose name matches `ANTHROPIC_API_KEY_<NAME>`.
+- `1password` reads a key from a Connect server, on a Mac or on Linux. The settings hold references (vault, item, field), never a value, and the machine needs only its one token: [docs/1password.md](docs/1password.md).
 - `claims.mode` is `auto`, `ask` or `off`. `auto` claims a reset when a rule wants it. `ask` makes a request and claims only after your yes (see [Approve each reset](docs/resets.md)). `off` turns automatic claims off. The older `claims.enabled` still works: `true` is `auto` and `false` is `off`.
 - `sources` holds one entry for each service. `console-credit` needs `planUsd` and `grantDay` for each org; an org with no paid plan has `planUsd` 0. `adminKey` and `keys` are names of secrets, never values.
 - `columns` sets the order of tiers for a column. `kindColumns` maps a job kind to a column.
@@ -134,7 +134,7 @@ poolshark reads one JSON file: `--config <file>`, else `$POOLSHARK_CONFIG`, else
 
 ## Security and limits
 
-poolshark needs your own API keys and Claude logins, read through the environment, the macOS keychain or 1Password, and sends each only to the service it belongs to. A Codex login stays in its own folder: poolshark hands the folder to the `codex` program and never reads the login file. An OpenAI key goes only to `api.openai.com`, and only for a job that asked for it.
+poolshark needs your own API keys and Claude logins, read through 1Password Connect, and sends each only to the service it belongs to. A Codex login stays in its own folder: poolshark hands the folder to the `codex` program and never reads the login file. An OpenAI key goes only to `api.openai.com`, and only for a job that asked for it.
 
 This repository holds no private text. The `repo-checks` job runs Spillproof as one step, which screens the new commits of a pull request for keys and private files.
 

@@ -1,6 +1,6 @@
 # OpenAI keys
 
-OpenAI keys are off until the config names them. The config holds key names only; the values stay in the environment or the macOS keychain.
+OpenAI keys are off until the config names them. The config holds key names only; the values stay in 1Password Connect.
 
 ```json
 {

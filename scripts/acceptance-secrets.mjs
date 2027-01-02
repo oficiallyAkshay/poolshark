@@ -2,9 +2,8 @@
 /**
  * scripts/acceptance-secrets.mjs: the acceptance run of the 1Password secret adapter, with a stand-in 1Password.
  *
- * It runs the real `poolshark` command as a child process, once for each case: a job whose key is read by service account
- * (a stand-in `op` program) and by Connect (a stand-in server on a local port), then a missing item, a refused token and
- * an unreachable server in each mode. After every case it searches the command's output and every file of the state folder
+ * It runs the real `poolshark` command as a child process, once for each case: a job whose key is read by Connect (a stand-in
+ * server on a local port), then a missing item, a refused token and an unreachable server. After every case it searches the command's output and every file of the state folder
  * for the key value and the token. Nothing here talks to 1Password or to a model API; every name and value is made up.
  *
  * Run: node scripts/acceptance-secrets.mjs   (prints one line for each case; exit 1 when a case fails)
@@ -15,7 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { opCalls, startConnect, writeOp } from "../test/secret-adapters/fixtures/stand-in-1password.mjs";
+import { startConnect } from "../test/secret-adapters/fixtures/stand-in-1password.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const cli = path.join(root, "src", "cli.mjs");
@@ -68,24 +67,14 @@ export async function runCase({ name, onePassword, env, want }) {
 
 /** Every case, in order. `log` hears one line for each. Returns the list of results. */
 export async function runAcceptance(log = () => {}) {
-	const opDir = fs.mkdtempSync(path.join(os.tmpdir(), "poolshark-stand-in-op-"));
-	const offDir = fs.mkdtempSync(path.join(os.tmpdir(), "poolshark-stand-in-op-"));
-	const opPath = writeOp(opDir, { token: TOKEN, vaults: VAULTS });
-	const offlineOp = writeOp(offDir, { token: TOKEN, vaults: VAULTS, offline: true });
 	const connect = await startConnect({ token: TOKEN, vaults: VAULTS });
 	const dead = await startConnect({ token: TOKEN, vaults: VAULTS });
 	await dead.close(); // a local port with nothing behind it
-	const sa = (extra = {}) => ({ mode: "service-account", opPath, ...extra });
 	const co = (extra = {}) => ({ mode: "connect", connectUrl: connect.url, ...extra });
 	const gone = { refs: { [KEY_NAME]: { ...REF, item: "Gone" } } };
-	const saEnv = { OP_SERVICE_ACCOUNT_TOKEN: TOKEN };
 	const coEnv = { OP_CONNECT_TOKEN: TOKEN };
 	const cases = [
-		{ name: "service account: a job runs with its key read from 1Password", onePassword: sa(), env: saEnv, want: { ok: true } },
 		{ name: "Connect: a job runs with its key read from 1Password", onePassword: co(), env: coEnv, want: { ok: true } },
-		{ name: "service account: a missing item", onePassword: sa(gone), env: saEnv, want: { ref: "Tools/Gone/sample", why: "the item was not found" } },
-		{ name: "service account: a refused token", onePassword: sa(), env: { OP_SERVICE_ACCOUNT_TOKEN: crypto.randomBytes(12).toString("hex") }, want: { why: "the token was refused" } },
-		{ name: "service account: 1Password not reachable", onePassword: sa({ opPath: offlineOp }), env: saEnv, want: { why: "1Password was not reachable" } },
 		{ name: "Connect: a missing item", onePassword: co(gone), env: coEnv, want: { ref: "Tools/Gone/sample", why: "the item was not found" } },
 		{ name: "Connect: a refused token", onePassword: co(), env: { OP_CONNECT_TOKEN: crypto.randomBytes(12).toString("hex") }, want: { why: "the token was refused (HTTP 401)" } },
 		{ name: "Connect: an unreachable server", onePassword: co({ connectUrl: dead.url }), env: coEnv, want: { why: "the Connect server was not reachable" } },
@@ -97,14 +86,8 @@ export async function runAcceptance(log = () => {}) {
 			results.push(r);
 			log(`[${new Date().toISOString()}] ${r.ok ? "pass" : "FAIL"}: ${r.name}${r.ok ? "" : `: ${r.why}`}\n    ${r.line}`);
 		}
-		// The token reached the stand-in `op` in its environment only, never as an argument.
-		const calls = opCalls(opDir);
-		const argsClean = calls.length > 0 && calls.every((c) => !c.args.join(" ").includes(TOKEN) && c.envNames.includes("OP_SERVICE_ACCOUNT_TOKEN"));
-		results.push({ name: "service account: the token goes to op in its environment, never as an argument", ok: argsClean, why: argsClean ? "" : "the op call held the token in its arguments, or was never made", line: JSON.stringify(calls[0]?.args ?? null) });
-		log(`[${new Date().toISOString()}] ${argsClean ? "pass" : "FAIL"}: ${results.at(-1).name}`);
 	} finally {
 		await connect.close();
-		for (const d of [opDir, offDir]) fs.rmSync(d, { recursive: true, force: true });
 	}
 	return results;
 }

@@ -16,7 +16,7 @@ my-setup/
 ```
 
 - `config.json` holds `sources`, `columns`, `kindColumns`, `secrets` and every other setting. `--config` or `$POOLSHARK_CONFIG` still names another file.
-- `secrets` is read before the environment and the keychain. `list()` adds key names that no environment value holds.
+- `secrets` is read before 1Password Connect. `list()` adds key names that Connect does not list.
 - `accounts` returns the logins list, in place of `accountsCommand`.
 - `callerGuard` answers `null`, `{ refused: "<why>" }` (exit 10, before any lane) or `{ board: true }`.
 - `hooks` gets one event object for a request (`run`), a warning (`tick`) and a failed job. No event holds the prompt. A hook that throws, or takes more than 5 seconds, is named on stderr and stops nothing.
