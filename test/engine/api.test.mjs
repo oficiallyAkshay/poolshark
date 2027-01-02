@@ -105,15 +105,12 @@ test("a 401 after the marker on every key is refused, not billed", async () => {
 	);
 });
 
-test("a stale handed key does not stop another caller's credit", async () => {
+test("a key in the environment is never used: only the vault's value is sent", async () => {
 	const { run, vault } = setup({ names: [KEY_A], values: { [KEY_A]: "fresh-a" }, env: { [KEY_A]: "stale-a" } });
 	const fetch = fakeFetch((_u, init) => (init.headers["x-api-key"] === "stale-a" ? apiError(401, "authentication_error", "invalid") : json(200, message("ok"))));
 	assert.equal(await run(fetch), EXIT.OK);
-	assert.deepEqual(fetch.calls.map((c) => c.key), ["stale-a", "fresh-a"]);
+	assert.deepEqual(fetch.calls.map((c) => c.key), ["fresh-a"]);
 	assert.deepEqual(vault.calls.read, [KEY_A]);
-	// A handed key the vault has no newer value for moves to the next key.
-	const same = setup({ names: [KEY_A, KEY_B], values: { [KEY_A]: "stale-a", [KEY_B]: "value-b" }, env: { [KEY_A]: "stale-a" } });
-	assert.equal(await same.run(fetch), EXIT.OK);
 });
 
 test("a 404 or a 400 naming a missing model is refused at once", async () => {

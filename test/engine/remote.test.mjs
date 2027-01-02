@@ -1,3 +1,4 @@
+import { startConnect } from "../secret-adapters/fixtures/stand-in-1password.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -630,10 +631,12 @@ test("SIGINT and SIGTERM to the real command stop the job it sent, also when the
 		});
 		await new Promise((r) => server.listen(0, "127.0.0.1", r));
 		t.after(() => (server.closeAllConnections(), server.close()));
+		const connect = await startConnect({ token: "made-up-connect", vaults: { Tools: { Service: { token: "t" } } } });
+		t.after(() => connect.close());
 		const config = path.join(dir, "config.json");
-		fs.writeFileSync(config, JSON.stringify({ stateDir: dir, eventsDir: path.join(dir, "events"), role: "dev", remote: { url: `http://127.0.0.1:${server.address().port}`, tokenField: "TEST_SERVICE_TOKEN" }, secrets: { adapter: "env" } }));
+		fs.writeFileSync(config, JSON.stringify({ stateDir: dir, eventsDir: path.join(dir, "events"), role: "dev", remote: { url: `http://127.0.0.1:${server.address().port}`, tokenField: "TEST_SERVICE_TOKEN" }, secrets: { adapter: "1password", onePassword: { connectUrl: connect.url, refs: { TEST_SERVICE_TOKEN: { vault: "Tools", item: "Service", field: "token" } } } } }));
 		const cli = path.resolve(import.meta.dirname, "../../src/cli.mjs");
-		child = spawn(process.execPath, [cli, "--config", config, "run", "--job-id", JOB, "--kind", "judgment", "--", "p"], { env: { PATH: process.env.PATH, HOME: dir, POOLSHARK_STATE_DIR: dir, POOLSHARK_NO_FORWARD: "1", TEST_SERVICE_TOKEN: "t" }, stdio: ["ignore", "pipe", "pipe"] });
+		child = spawn(process.execPath, [cli, "--config", config, "run", "--job-id", JOB, "--kind", "judgment", "--", "p"], { env: { PATH: process.env.PATH, HOME: dir, POOLSHARK_STATE_DIR: dir, POOLSHARK_NO_FORWARD: "1", OP_CONNECT_TOKEN: "made-up-connect" }, stdio: ["ignore", "pipe", "pipe"] });
 		let err = "";
 		child.stderr.on("data", (c) => (err += c));
 		const code = await new Promise((r) => child.on("close", r));
