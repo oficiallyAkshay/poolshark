@@ -48,7 +48,7 @@ function fakeProc(argv, env = {}) {
 const go = async (argv, deps = {}) => {
 	const p = fakeProc(argv);
 	// No test reaches the network: a key is asked only through the stand-in below, which answers as a key with room.
-	const code = await run(p, { env: {}, home: "/nobody", now: () => NOW, engine: { fetch: roomy }, ...deps });
+	const code = await run(p, { env: {}, home: tmpDir("poolshark-home"), now: () => NOW, engine: { fetch: roomy }, ...deps });
 	return { code, out: p.out, err: p.err };
 };
 const roomy = async () => new Response(JSON.stringify({ id: "msg_1", type: "message", role: "assistant", model: "model-made-up", content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } }), { status: 200, headers: { "content-type": "application/json" } });
