@@ -635,7 +635,7 @@ test("poolshark gh: a missing or unknown word, an unknown flag, a group name tha
 	const env = { POOLSHARK_STATE_DIR: path.join(b.dir, "state"), PATH: path.dirname(b.bin) };
 	for (const [argv, why] of [[["gh"], /gh needs install, remove, calls or check/], [["gh", "upgrade"], /unknown argument upgrade/], [["gh", "install", "--nope"], /unknown argument --nope/], [["gh", "remove", "--group", "github-reads"], /unknown argument --group/], [["gh", "install", "--group", "pages"], /--group must be a GitHub App group/]]) {
 		const proc = fakeProc(argv, env);
-		assert.equal(await run(proc, { env }), 2, argv.join(" "));
+		assert.equal(await run(proc, { env, home: b.dir }), 2, argv.join(" "));
 		assert.match(proc.err, why, argv.join(" "));
 		assert.match(proc.err, /^usage: poolshark gh install /m, argv.join(" "));
 		assert.equal(proc.out, "");
@@ -975,7 +975,7 @@ test("gh install through a forwarded command names the global command, and two u
 	const forwarded = async (version, ...argv) => {
 		const proc = fakeProc(argv, env);
 		proc.argv[1] = path.join(state, "versions", version, "node_modules", "poolshark", "src", "cli.mjs");
-		const code = await run(proc, { env, updateExec: async () => ({ code: 0, stdout: "[]", stderr: "" }) });
+		const code = await run(proc, { env, home: b.dir, updateExec: async () => ({ code: 0, stdout: "[]", stderr: "" }) });
 		return { code, out: proc.out, err: proc.err };
 	};
 	assert.equal((await forwarded("0.8.0", "gh", "install")).code, 0);
@@ -1034,7 +1034,7 @@ test("status warns, as doctor does, when the wrapper's Pool Shark path does not 
 	const env = { POOLSHARK_GLOBAL_CLI: b.pool, POOLSHARK_STATE_DIR: state, PATH: [path.join(state, "bin"), path.dirname(b.bin)].join(path.delimiter) };
 	const cli = async (...argv) => {
 		const proc = fakeProc(argv, env);
-		const code = await run(proc, { env });
+		const code = await run(proc, { env, home: b.dir });
 		return { code, out: proc.out, err: proc.err };
 	};
 	assert.equal((await cli("gh", "install")).code, 0);
