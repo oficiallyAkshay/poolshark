@@ -71,5 +71,5 @@ export function proofBody(places, now) {
 
 /** Writes `<home>/.outcome-factory/poolshark/proof-credit-first.json` on the engine Mac; on any other machine it writes nothing. Returns the body, or null. */
 export function writeProofCredit({ home, stateDir, extra = [], now = Date.now() }) {
-	return writeProofFile(home, PROOF_FILE, proofBody(proofPlaces(stateDir, extra), now));
+	return writeProofFile(home, PROOF_FILE, proofBody(proofPlaces(stateDir, extra, home), now));
 }
