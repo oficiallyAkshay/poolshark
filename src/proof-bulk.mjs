@@ -29,38 +29,41 @@ export function parseBulk(line) {
 }
 
 /** The named rows for the newest `NEWEST` bulk jobs, and the number of ok rows. `waiting` says why there is no number. */
-export function judgeBulk(jobs) {
+export function judgeBulk(jobs, seen = null) {
 	const newest = [...jobs].sort((a, b) => b.at - a.at).slice(0, NEWEST);
 	const items = newest.map((j, i) => ({ name: `bulk-${i + 1}`, ok: j.ok }));
-	if (newest.length < NEWEST) return { value: null, items, waiting: `too few bulk jobs recorded: ${newest.length} of ${NEWEST}` };
+	if (newest.length < NEWEST) return { value: null, items, waiting: `too few bulk jobs recorded: ${newest.length} of ${NEWEST}${seen ? ` (${seen.lines} run records in ${seen.files} files, ${seen.lines - seen.bulk} not sent with --batchable)` : ""}` };
 	return { value: items.filter((i) => i.ok).length, items, waiting: null };
 }
 
 function readPlaces(places) {
 	const jobs = [];
 	const unread = [];
+	const seen = { files: 0, lines: 0, bulk: 0 };
 	for (const p of places) {
 		try {
 			if (!fs.statSync(p.dir).isDirectory()) throw new Error("not a folder");
 			for (const f of fs.readdirSync(p.dir).filter((n) => RUNS_RE.test(n))) {
+				seen.files += 1;
 				for (const line of fs.readFileSync(path.join(p.dir, f), "utf8").split("\n")) {
+					if (line.trim()) seen.lines += 1;
 					const j = parseBulk(line);
-					if (j) jobs.push(j);
+					if (j) (jobs.push(j), (seen.bulk += 1));
 				}
 			}
 		} catch (e) {
 			unread.push(`${p.name}: ${String(e?.code ?? e?.message ?? e).slice(0, 60)}`);
 		}
 	}
-	return { jobs, unread };
+	return { jobs, unread, seen };
 }
 
 /** The file body: a source that cannot be read gives no number and says why. */
 export function bulkBody(places, now) {
-	const { jobs, unread } = readPlaces(places);
+	const { jobs, unread, seen } = readPlaces(places);
 	const writtenAt = new Date(now).toISOString();
 	if (unread.length) return { writtenAt, value: null, items: [], waiting: `a source cannot be read (${unread.join("; ")})` };
-	return { writtenAt, ...judgeBulk(jobs) };
+	return { writtenAt, ...judgeBulk(jobs, seen) };
 }
 
 /** Writes `<home>/.outcome-factory/poolshark/proof-bulk.json` on a machine that has the `.outcome-factory` folder; elsewhere writes nothing. */
