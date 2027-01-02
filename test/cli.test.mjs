@@ -901,3 +901,32 @@ test("a command that is not tick sends the daily report once when the numbers ar
 	assert.equal(posts[0].batch[0].event, "daily_report");
 	assert.deepEqual(Object.keys(posts[0].batch[0].properties).filter((k) => !k.startsWith("$")).sort(), ["diag_schema", "os", "product", "schema_version", "version"], "no credit reading and no login read, so no figure");
 });
+
+test("a made-up source, group and column added in the settings file alone run a job and lend a token, with no release", async () => {
+	const dir = setup({
+		claudePath: "/bin/claude-test", defaultModel: "model-main",
+		sources: { "night-logins": { type: "claude-accounts" }, "night-apps": { type: "app-group" } },
+		columns: {
+			"night-text": { tiers: [{ kind: "pool", source: "night-logins" }] },
+			"night-lend": { tiers: [{ kind: "lend", source: "night-apps" }] },
+		},
+		kindColumns: { mechanical: "night-text" },
+	});
+	fs.writeFileSync(path.join(dir, "linear-pools.json"), JSON.stringify({ groups: { "night-lend": ["NIGHTAPP"] }, default: "night-lend" }));
+	const app = { LINEAR_NIGHTAPP_CLIENT_ID: "id", LINEAR_NIGHTAPP_CLIENT_SECRET: "sec", LINEAR_TOKEN_URL: "https://tokens.invalid/t" };
+	const env = { POOLSHARK_STATE_DIR: dir, PATH: "/bin", ...app };
+	const fetch = async () => ({ ok: true, json: async () => ({ access_token: "tok-1", expires_in: 600 }) });
+	const lend = fakeProc(["lend", "night-lend"], env);
+	assert.equal(await run(lend, { env, fetch }), 0, lend.err);
+	assert.equal(JSON.parse(lend.out).app, "nightapp");
+	const ran = [];
+	const stdout = JSON.stringify([{ type: "system", subtype: "init", model: "model-main" }, { type: "result", result: "from night pool", is_error: false, modelUsage: { "model-main": {} } }]);
+	const engine = {
+		readPoolList: async () => ({ activeAccountNumber: 1, accounts: [{ number: 1, usageStatus: "ok", usage: { fiveHour: { pct: 1 }, sevenDay: { pct: 1 } } }] }),
+		exec: async (cmd, args) => (ran.push(cmd), { code: 0, stdout, stderr: "" }),
+	};
+	const job = fakeProc(["run", "--kind", "mechanical", "--json", "--", "p"], env);
+	assert.equal(await run(job, { env, fetch, engine }), 0, job.err);
+	assert.equal(ran.length, 1, "the job ran once on the new pool");
+	assert.equal(JSON.parse(job.out).lane, "pool");
+});
