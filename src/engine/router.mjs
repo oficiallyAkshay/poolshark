@@ -89,6 +89,30 @@ async function markSettled(config, hash, nowMs, detail) {
 
 export const runLogFile = (config, nowMs) => path.join(config.stateDir, `runs-${new Date(nowMs).toISOString().slice(0, 7)}.jsonl`);
 
+export const textJobFile = (config, nowMs) => path.join(config.stateDir, `text-jobs-${new Date(nowMs).toISOString().slice(0, 7)}.jsonl`);
+
+/**
+ * The one record of a text job, read by the credit-first count: its kind, whether it spent credit, the login or key name that served it,
+ * and whether credit had room when the plan was made (`credit_keys` above 0). It holds names only, never a key, a token or a prompt.
+ */
+export function textJobRecord({ job, record, final, attempts, planned }) {
+	const keyStep = (s) => s.lane === "credit" || s.lane === "batch";
+	const codexJob = record.provider !== undefined;
+	return {
+		ts: record.ts,
+		text: true,
+		job_kind: job.kind ?? null,
+		spent_credit: attempts.some((a) => keyStep(a) && (a.outcome === "ok" || a.outcome === "billed")),
+		served_by: final?.verdict.outcome === "ok" ? (record.key_item_id ?? record.account ?? null) : null,
+		credit_room: planned.some(keyStep),
+		credit_keys: planned.filter(keyStep).length,
+		login_order: planned.filter((s) => s.lane === "pool" || (s.lane === "codex" && !s.key)).map((s) => s.account),
+		lane: record.lane,
+		...(codexJob ? { provider: record.provider, provider_asked: record.provider_asked } : {}),
+		attempts: attempts.map((a) => ({ lane: a.lane, account: a.account, outcome: a.outcome })),
+	};
+}
+
 export async function appendRun(config, record, nowMs) {
 	try {
 		appendState(runLogFile(config, nowMs), `${JSON.stringify(record)}\n`);
@@ -304,8 +328,15 @@ export async function runJob(job, d) {
 		// A Codex job's run line and its one event line name the provider and how the job asked for it.
 		const asked = codexJob ? { provider, provider_asked: job.providerAsked ?? "column" } : {};
 		// A text job's line also holds what the credit-first count needs: how many credit keys its plan held and its logins in plan order.
-		const text = isTextJob(job) ? { text: true, credit_keys: planned.filter((s) => s.lane === "credit" || s.lane === "batch").length, login_order: planned.filter((s) => s.lane === "pool" || (s.lane === "codex" && !s.key)).map((s) => s.account) } : {};
+		const textJob = isTextJob(job);
+		const text = textJob ? { text: true, credit_keys: planned.filter((s) => s.lane === "credit" || s.lane === "batch").length, login_order: planned.filter((s) => s.lane === "pool" || (s.lane === "codex" && !s.key)).map((s) => s.account) } : {};
 		await appendRun(config, { ...record, permission_mode: job.permissionMode ?? DEFAULT_MODE, ...asked, ...text }, now());
+		if (textJob) {
+			const line = textJobRecord({ job, record: { ...record, ...asked }, final, attempts, planned });
+			try {
+				appendState(textJobFile(config, now()), `${JSON.stringify(line)}\n`);
+			} catch {}
+		}
 		if (codexJob) await (d.providerEvents ?? appendProviderEvent)(config.eventsDir, { caller: job.caller, provider, asked: asked.provider_asked, lane: record.lane, login: record.lane === "codex" && !final?.step.key ? record.account : null, key: record.key_item_id ?? (final?.step.key ? record.account : null), exitCode }, now());
 		return { exitCode, record, result, reason, reasonCode, intentId: record.intent_id, ...(warning ? { warning } : {}) };
 	};
