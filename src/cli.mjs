@@ -46,7 +46,7 @@ import { appendEvent } from "./engine/events.mjs";
 import { writeState } from "./engine/state-file.mjs";
 import { claimColumnDry, claimReset, listText, makeContext, readRows, requestsText, resetsRows, tick as resetsTick } from "./resets/index.mjs";
 import { answerRequest, listRequests } from "./resets/requests.mjs";
-import { chainSecrets, createEnvSecrets, createKeychainSecrets, createOnePasswordSecrets } from "./secret-adapters/index.mjs";
+import { chainSecrets, createOnePasswordSecrets } from "./secret-adapters/index.mjs";
 import { ONE_PASSWORD, onePasswordFault } from "./secret-adapters/onepassword.mjs";
 import { LendError, appendLendRecord, mintLinearToken, runLend, runReport } from "./sources/lend.mjs";
 import { appRows, mintGithubAppToken, takesToken } from "./sources/github-apps.mjs";
@@ -54,6 +54,7 @@ import { createLinearGroups } from "./sources/linear-groups.mjs";
 import { parseDuration } from "./engine/args.mjs";
 import { writeProofTokens } from "./proof-tokens.mjs";
 import { writeProofBulk } from "./proof-bulk.mjs";
+import { writeProofKeys } from "./proof-keys.mjs";
 import { checkLentRead, readCalls as readGhCalls, summarize as summarizeGhCalls, summaryText as ghCallsText } from "./gh-calls.mjs";
 import { findGh, firstOnPath, install as installGhWrapper, isWrapper, loginProfile, remove as removeGhWrapper, repair as repairGhWrapper, shellFirstGh, wrapperChecks, wrapperRow } from "./gh-wrapper.mjs";
 import { SETTINGS_FILE, hookRunner, loadPlugin, pluginFiles, setupDir } from "./setup/index.mjs";
@@ -157,7 +158,7 @@ const SETTING_ONLY = ["sources", "secrets", "claims", "updates", "drill"];
 export const CLAIM_MODES = ["auto", "ask", "off"];
 // The address of the usage read and the claim: https, or plain http on this machine only (a stand-in for a test).
 const API_RE = /^(?:https:\/\/[^\s/]+|http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)$/;
-const ADAPTERS = ["env", "keychain", ONE_PASSWORD];
+const ADAPTERS = [ONE_PASSWORD];
 /** The adapter names of a `secrets.adapter` value, in order, or null when it names an unknown adapter or one twice. */
 const adapterNames = (adapter) => {
 	const names = typeof adapter === "string" ? adapter.split("+") : [];
@@ -264,10 +265,11 @@ function loadSetupFrom(env, { home = os.homedir(), configFile = null, setup = nu
 	if (Object.keys(plugins).length > 0 && !setup) throw new Error("config plugins: plug-ins load only from a setup folder (--setup <dir> or POOLSHARK_SETUP)");
 	// The load check (C-CFG-4) runs here, so every command that reads the config stops on the first fault. It reads no secret value.
 	loadConfig(raw);
-	const adapter = extra.secrets?.adapter ?? "env+keychain";
+	const adapter = extra.secrets?.adapter ?? ONE_PASSWORD;
 	if (!adapterNames(adapter)) throw new Error(`config secrets.adapter: ${JSON.stringify(adapter)} is not a list of ${ADAPTERS.join(", ")} joined by +`);
-	const onePassword = adapterNames(adapter).includes(ONE_PASSWORD) ? (extra.secrets.onePassword ?? null) : null;
-	if (adapterNames(adapter).includes(ONE_PASSWORD)) {
+	// With no Connect block no key can be read: a job then ends with that cause and runs on no stored copy.
+	const onePassword = extra.secrets?.onePassword ?? null;
+	if (onePassword !== null) {
 		const fault = onePasswordFault(onePassword);
 		if (fault) throw new Error(`config ${fault[0]}: ${fault[1]}`);
 	}
@@ -288,18 +290,29 @@ function loadSetupFrom(env, { home = os.homedir(), configFile = null, setup = nu
 	return { raw, stateDir: raw.stateDir, updates: extra.updates ?? "auto", plugins, adapter, onePassword, claimsMode, claimsEnabled: claimsMode !== "off", accountsSource: ofType("claude-accounts"), creditSource: ofType("console-credit"), groupsSource: ofType("app-group"), user };
 }
 
+/** The stand-in when the settings hold no Connect block: it reads nothing and says why. */
+function noConnect() {
+	return {
+		name: ONE_PASSWORD,
+		async get(name) {
+			const e = new Error(`1password: ${name} not read: the settings hold no Connect block (secrets.onePassword)`);
+			e.name = "SecretReadError";
+			e.source = true;
+			throw e;
+		},
+	};
+}
+
 /**
  * The secret adapters the setting names, chained: the first that holds a name wins. A setup's own adapter (`first`) is read
  * before them. `onePassword` is the checked settings block; `onFault(name, error)` hears each failed read (the chain then tries the next adapter).
  */
-export function makeSecrets(adapter, env, { onePassword = null, fetch, exec, now, onFault, first = null } = {}) {
-	const make = {
-		env: () => createEnvSecrets({ env }),
-		keychain: () => createKeychainSecrets(),
-		[ONE_PASSWORD]: () => createOnePasswordSecrets({ settings: onePassword, env, ...(fetch ? { fetch } : {}), ...(exec ? { exec } : {}), ...(now ? { now } : {}) }),
-	};
+export function makeSecrets(adapter, env, { onePassword = null, fetch, now, onFault, first = null } = {}) {
+	const connect = onePassword
+		? createOnePasswordSecrets({ settings: onePassword, env, ...(fetch ? { fetch } : {}), ...(now ? { now } : {}) })
+		: noConnect();
 	const own = first ? [{ name: "setup", get: (n) => first.get(n) }] : [];
-	return chainSecrets([...own, ...adapterNames(adapter).map((n) => make[n]())], { onFault });
+	return chainSecrets([...own, connect], { onFault });
 }
 
 /**
@@ -311,7 +324,7 @@ export function makeVault(secrets, keyPattern, env, listed = null, id = null) {
 	const re = new RegExp(keyPattern);
 	return {
 		id,
-		list: async () => [...new Set([...Object.keys(env), ...(secrets.names?.() ?? []), ...(listed ? await listed() : [])])].filter((n) => typeof n === "string" && re.test(n)).sort(),
+		list: async () => [...new Set([...(secrets.names?.() ?? []), ...(listed ? await listed() : [])])].filter((n) => typeof n === "string" && re.test(n)).sort(),
 		read: (name) => secrets.get(name),
 		forget: (name) => secrets.forget?.(name),
 		source: (name) => secrets.sourceOf?.(name) ?? null,
@@ -480,7 +493,7 @@ export async function run(proc = process, deps = {}) {
 		proc.stderr.write(`[poolshark] ${detail}\n`);
 		appendEvent(raw.eventsDir, { type: "warning", kind: "secret-not-read", detail }, now());
 	};
-	const secrets = makeSecrets(setup.adapter, env, { onePassword: setup.onePassword, fetch: fetchFn, exec: deps.opExec, now, onFault, first: ownSecrets });
+	const secrets = makeSecrets(setup.adapter, env, { onePassword: setup.onePassword, fetch: fetchFn, now, onFault, first: ownSecrets });
 	// Every read of the logins keeps their count, for the report a command sends without reading them.
 	const accountsOf = async () => {
 		const list = await loadAccounts(accountsSource, deps.exec, await plugin("accounts", true));
@@ -690,6 +703,9 @@ export async function run(proc = process, deps = {}) {
 				} catch {}
 				try {
 					writeProofBulk({ home: deps.home ?? os.homedir(), stateDir, extra: Array.isArray(setup.user?.proofPlaces) ? setup.user.proofPlaces : [], now: now() });
+				} catch {}
+				try {
+					await writeProofKeys({ home: deps.home ?? os.homedir(), secrets, now: now() });
 				} catch {}
 			}
 			let pools;
