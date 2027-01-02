@@ -26,7 +26,6 @@ import { appendEvent, appendProviderEvent, EVENT_LANES } from "./events.mjs";
 import { sha256 } from "./hash.mjs";
 import { plainValue, spreadKeys } from "./keys.mjs";
 import { runOpenAI } from "../runners/openai.mjs";
-import { createEnvSecrets } from "../secret-adapters/env.mjs";
 import { AGENT_TIMEOUT_MS, agentState, runAgent } from "../runners/agent.mjs";
 import { DEFAULT_BATCH_TIMEOUT_MS, runBatch } from "../runners/batch.mjs";
 import { creditDeadlineMs, runCredit } from "../runners/credit.mjs";
@@ -419,8 +418,9 @@ async function runBatchStep({ step, job, d, event }) {
 	return runBatch({ config: d.config, keys: wanted, job, fetch: d.fetch, marker: d.marker, event, now: d.now, sleep: d.sleep, batchTimeoutMs: job.batchTimeoutMs, lockOpts: d.lockOpts });
 }
 
-/** The secret adapters of this run: the ones the command wired, else the handed environment. */
-const secretsOf = (d) => d.secrets ?? createEnvSecrets({ env: d.env ?? {} });
+/** The secret adapters of this run: the ones the command wired, else none (a key is read from Connect only, never from the environment). */
+const NO_SECRETS = { name: "none", get: async () => null };
+const secretsOf = (d) => d.secrets ?? NO_SECRETS;
 
 async function runCodexStep({ step, job, d }) {
 	return runCodex({ config: d.config, job, step, exec: d.exec, env: d.env, signal: d.signal, secrets: secretsOf(d) });

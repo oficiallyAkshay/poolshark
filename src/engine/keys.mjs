@@ -121,7 +121,8 @@ export function createKeyWalk({ config, vault, env = process.env, now = Date.now
 	// The listed names whose value was not read on the last creditKeys call: name -> why (the adapter's fixed words), or null when it gave none.
 	const unread = new Map();
 	const from = (name, isHanded) => sources.set(name, isHanded ? "env" : (vault?.source?.(name) ?? "vault"));
-	const handed = (name) => plainValue(env[name]);
+	// A key is read from the vault (1Password Connect) only: a value in the environment is never used.
+	const handed = () => null;
 	const disabled = () => Boolean(config.disableEnv && env[config.disableEnv]);
 
 	/**
@@ -134,11 +135,8 @@ export function createKeyWalk({ config, vault, env = process.env, now = Date.now
 		const allowed = lane === "agent" || lane === "batch" ? new Set(config.laneKeys[lane]) : null;
 		const keep = (name) => !allowed || allowed.has(name);
 		if (!listed.ok) {
-			const names = Object.keys(env)
-				.filter((n) => pattern.test(n) && handed(n) && keep(n))
-				.sort((a, b) => a.localeCompare(b));
-			for (const id of names) from(id, true);
-			return { source: "handed", reason: listed.reason, keys: names.map((id) => ({ id, value: note(handed(id)), handed: true })) };
+			// Connect could not be asked: the job ends with the cause and runs on no stored copy.
+			return { source: "vault", reason: listed.reason, keys: [] };
 		}
 		const keys = [];
 		unread.clear();
