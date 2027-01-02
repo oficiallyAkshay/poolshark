@@ -70,3 +70,13 @@ test("too few bulk jobs says how many run records were read and none were sent w
 	assert.match(bulkBody([none], T0).waiting, /^too few bulk jobs recorded: 0 of 10 \(2 run records in 1 files, 2 not sent with --batchable\)$/);
 	assert.match(bulkBody([place(root, "e", [])], T0).waiting, /0 of 10 \(0 run records in 1 files/);
 });
+
+test("a bulk place written with ~/ is read under the home folder", () => {
+	const home = tmpDir("home");
+	fs.mkdirSync(path.join(home, ".outcome-factory"));
+	const state = path.join(home, "state");
+	fs.mkdirSync(state);
+	place(home, "x", fill(10));
+	assert.equal(writeProofBulk({ home, stateDir: state, extra: ["~/x"] }).value, 10);
+	assert.match(writeProofBulk({ home, stateDir: state, extra: ["~/missing"] }).waiting, /~\/missing: ENOENT/);
+});
