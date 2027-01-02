@@ -22,6 +22,9 @@ export function vaultTokenNames(block) {
 const DEFAULT_CACHE_SECONDS = 60;
 const MAX_CACHE_SECONDS = 900;
 const READ_TIMEOUT_MS = 10_000;
+/** The shape of a 1Password id: 26 lowercase letters and digits. */
+const ID_RE = /^[a-z0-9]{26}$/;
+class NotFound extends Error {}
 const NAME_RE = /^[A-Z][A-Z0-9_]*$/;
 
 class SecretReadError extends Error {
@@ -105,7 +108,7 @@ export function createOnePasswordSecrets({ settings, env = process.env, fetch: f
 
 	async function viaConnect(name, ref, token) {
 		const base = String(settings.connectUrl).replace(/\/+$/, "");
-		const ask = async (what, pathAndQuery) => {
+		const ask = async (what, pathAndQuery, { soft = false } = {}) => {
 			let res;
 			try {
 				res = await fetchFn(`${base}${pathAndQuery}`, { headers: { authorization: `Bearer ${token}`, accept: "application/json" }, signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
@@ -113,7 +116,10 @@ export function createOnePasswordSecrets({ settings, env = process.env, fetch: f
 				fail(name, e?.name === "TimeoutError" ? "the Connect server did not answer in time" : "the Connect server was not reachable", token);
 			}
 			if (res.status === 401 || res.status === 403) fail(name, `the token was refused (HTTP ${res.status})`, token);
-			if (res.status === 404) fail(name, `the ${what} was not found`, token);
+			if (res.status === 404) {
+				if (soft) throw new NotFound();
+				fail(name, `the ${what} was not found`, token);
+			}
 			if (!res.ok) fail(name, `the Connect server answered HTTP ${res.status}`, token);
 			try {
 				return await res.json();
@@ -122,9 +128,21 @@ export function createOnePasswordSecrets({ settings, env = process.env, fetch: f
 			}
 		};
 		const named = (key, value) => `?filter=${encodeURIComponent(`${key} eq "${value.replaceAll('"', '\\"')}"`)}`;
-		const vault = (await ask("vault", `/v1/vaults${named("name", ref.vault)}`))?.[0];
+		// A vault or an item is given by name or by id, as `op` takes it: the name is asked first, then the id when the text has an id's shape.
+		const byId = async (what, pathOf, value) => {
+			if (!ID_RE.test(value)) return null;
+			try {
+				return await ask(what, pathOf(value), { soft: true });
+			} catch (e) {
+				if (e instanceof NotFound) return null;
+				throw e;
+			}
+		};
+		const vault = (await ask("vault", `/v1/vaults${named("name", ref.vault)}`))?.[0] ?? (await byId("vault", (id) => `/v1/vaults/${encodeURIComponent(id)}`, ref.vault));
 		if (!vault?.id) fail(name, "the vault was not found", token);
-		const item = (await ask("item", `/v1/vaults/${encodeURIComponent(vault.id)}/items${named("title", ref.item)}`))?.[0];
+		const item =
+			(await ask("item", `/v1/vaults/${encodeURIComponent(vault.id)}/items${named("title", ref.item)}`))?.[0] ??
+			(await byId("item", (id) => `/v1/vaults/${encodeURIComponent(vault.id)}/items/${encodeURIComponent(id)}`, ref.item));
 		if (!item?.id) fail(name, "the item was not found", token);
 		const full = await ask("item", `/v1/vaults/${encodeURIComponent(vault.id)}/items/${encodeURIComponent(item.id)}`);
 		const field = (full?.fields ?? []).find((f) => f?.label === ref.field || f?.id === ref.field);

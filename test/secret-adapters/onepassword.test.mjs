@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { loadSetup, makeSecrets, makeVault } from "../../src/cli.mjs";
+import { loadSetup, makeSecrets, makeVault, run } from "../../src/cli.mjs";
 import { makeEvent } from "../../src/engine/events.mjs";
 import { createKeyWalk } from "../../src/engine/keys.mjs";
 import { chainSecrets, createEnvSecrets, createOnePasswordSecrets } from "../../src/secret-adapters/index.mjs";
+import { creditLeft } from "../../src/credit/index.mjs";
 import { onePasswordFault } from "../../src/secret-adapters/onepassword.mjs";
 import { KEY_NAME, runAcceptance } from "../../scripts/acceptance-secrets.mjs";
 import { lockOpts, testConfig } from "../engine/fixtures/helpers.mjs";
@@ -172,4 +173,83 @@ test("the vault lists a 1Password reference that matches the key pattern beside 
 test("an event line carries key_source, the name of the adapter that gave the key, and null when it is not known", () => {
 	assert.equal(makeEvent({ caller: "a", lane: "credit", outcome: "ok", key: "A_KEY", keySource: "1password" }, 0).key_source, "1password");
 	assert.equal(makeEvent({ caller: "a", lane: "credit", outcome: "ok", key: "A_KEY" }, 0).key_source, null);
+});
+
+test("Connect: a vault and an item are found by name or by id, as op takes them", async () => {
+	const connect = await startConnect({ token: "tok-made-up", vaults, realIds: true });
+	try {
+		const env = { OP_CONNECT_TOKEN: "tok-made-up" };
+		const one = (vault, item) => createOnePasswordSecrets({ settings: connectSettings(connect.url, { refs: { SAMPLE_KEY: { vault, item, field: "sample" } } }), env });
+		const vaultId = "v0".padEnd(26, "a");
+		const itemId = "i0".padEnd(26, "a");
+		assert.equal(await one("Tools", "Model keys").get("SAMPLE_KEY"), VALUE, "both by name");
+		assert.equal(await one(vaultId, "Model keys").get("SAMPLE_KEY"), VALUE, "the vault by id");
+		assert.equal(await one("Tools", itemId).get("SAMPLE_KEY"), VALUE, "the item by id");
+		assert.equal(await one(vaultId, itemId).get("SAMPLE_KEY"), VALUE, "both by id");
+		assert.match(await message(() => one("v9".padEnd(26, "a"), itemId).get("SAMPLE_KEY")), /not read: the vault was not found$/);
+		assert.match(await message(() => one(vaultId, "i9".padEnd(26, "a")).get("SAMPLE_KEY")), /not read: the item was not found$/);
+	} finally {
+		await connect.close();
+	}
+});
+
+test("keys and credit show why a key was not read, and keys names a reference the pattern leaves out, with no secret in the output", async () => {
+	const connect = await startConnect({ token: "tok-made-up-12345", vaults });
+	try {
+		const pattern = "^ANTHROPIC_API_KEY_[A-Z0-9_]+$";
+		const ref = (extra) => ({ ...refs.SAMPLE_KEY, ...extra });
+		const cases = [
+			["a wrong vault", { vault: "Nowhere" }, "OP_CONNECT_TOKEN", "the vault was not found"],
+			["a wrong item", { item: "No such item" }, "OP_CONNECT_TOKEN", "the item was not found"],
+			["a refused token", {}, "WRONG_TOKEN", "the token was refused"],
+		];
+		for (const [label, change, tokenName, cause] of cases) {
+			const env = { OP_CONNECT_TOKEN: tokenName === "OP_CONNECT_TOKEN" ? "tok-made-up-12345" : "tok-refused-99999" };
+			const settings = { mode: "connect", connectUrl: connect.url, refs: { ANTHROPIC_API_KEY_A: ref(change), OTHER_SECRET: ref({}) } };
+			const secrets = makeSecrets("1password", env, { onePassword: settings });
+			const vault = makeVault(secrets, pattern, env);
+			const walk = createKeyWalk({ config: testConfig({ keyPattern: pattern }), vault, env, lockOpts });
+			await walk.creditKeys();
+			assert.deepEqual(walk.problems().map((p) => p.name), ["ANTHROPIC_API_KEY_A"], label);
+			assert.match(walk.problems()[0].why, new RegExp(`not read: ${cause}`), label);
+			assert.deepEqual(walk.skipped(), ["OTHER_SECRET"], `${label}: the reference the pattern leaves out is named`);
+			const credit = await creditLeft({ orgs: [{ name: "org-a", adminKey: "ANTHROPIC_API_KEY_A", planUsd: 200, grantDay: 12, keys: [] }], readSecret: () => null, why: (n) => secrets.problem(n) });
+			assert.match(credit.orgs[0].detail, new RegExp(`^admin key not available: 1password: ANTHROPIC_API_KEY_A .* not read: ${cause}`), label);
+			const shown = JSON.stringify([walk.problems(), walk.skipped(), credit.orgs]);
+			for (const secret of ["tok-made-up-12345", "tok-refused-99999", VALUE]) assert.ok(!shown.includes(secret), `${label}: no secret in the output`);
+		}
+	} finally {
+		await connect.close();
+	}
+});
+
+test("poolshark keys, through the command, says why a key was not read and names a reference the pattern leaves out, with no secret in its output", async () => {
+	const connect = await startConnect({ token: "tok-made-up-12345", vaults });
+	try {
+		const dir = fs.realpathSync(tmpDir("poolshark-keys"));
+		const config = {
+			stateDir: path.join(dir, "state"),
+			defaultModel: "model-made-up",
+			secrets: { adapter: "1password", onePassword: { mode: "connect", connectUrl: connect.url, refs: { ANTHROPIC_API_KEY_A: { ...refs.SAMPLE_KEY, vault: "Nowhere" }, OTHER_SECRET: refs.SAMPLE_KEY } } },
+		};
+		fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify(config), { mode: 0o600 });
+		const go = async (argv) => {
+			const p = { argv: ["node", "poolshark", ...argv], env: {}, out: "", err: "", exitCode: undefined, stdin: { isTTY: false }, once() {}, removeListener() {} };
+			p.stdout = { write: (t, cb) => ((p.out += t), cb?.()) };
+			p.stderr = { write: (t) => (p.err += t) };
+			await run(p, { env: { OP_CONNECT_TOKEN: "tok-made-up-12345", POOLSHARK_STATE_DIR: path.join(dir, "state") }, home: "/nobody", now: () => 1_900_000_000_000 });
+			return p;
+		};
+		const json = await go(["--config", path.join(dir, "config.json"), "keys", "--json"]);
+		const said = JSON.parse(json.out);
+		assert.equal(said.keys, 0);
+		assert.match(said.unread[0].why, /ANTHROPIC_API_KEY_A .* not read: the vault was not found$/);
+		assert.deepEqual(said.notCounted, ["OTHER_SECRET"]);
+		const text = await go(["--config", path.join(dir, "config.json"), "keys"]);
+		assert.match(text.out, /key ANTHROPIC_API_KEY_A was not read: .*the vault was not found/);
+		assert.match(text.out, /1Password reference OTHER_SECRET is not counted as a credit key: its name does not match /);
+		for (const secret of ["tok-made-up-12345", VALUE]) assert.ok(!(json.out + text.out + json.err + text.err).includes(secret));
+	} finally {
+		await connect.close();
+	}
 });
