@@ -8,9 +8,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { writeState } from "./engine/state-file.mjs";
 
-export const NEWEST = 10;
-export const PROOF_DIR = [".outcome-factory", "poolshark"];
-export const PROOF_FILE = "proof-tokens.json";
+const NEWEST = 10;
+const PROOF_DIR = [".outcome-factory", "poolshark"];
+const PROOF_FILE = "proof-tokens.json";
 
 const service = (group) => (/^github/i.test(String(group ?? "")) ? "github" : "linear");
 
@@ -43,7 +43,7 @@ export function judgeAsks(asks) {
 }
 
 /** Reads each place's lend record. Returns { asks, unread }: a place whose folder or record cannot be read is named in `unread`. */
-export function readPlaces(places) {
+function readPlaces(places) {
 	const asks = [];
 	const unread = [];
 	for (const p of places) {
