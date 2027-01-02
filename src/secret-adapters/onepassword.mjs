@@ -12,9 +12,9 @@ import { redactSecrets } from "../engine/redact.mjs";
  */
 export const ONE_PASSWORD = "1password";
 const DEFAULT_TOKEN_ENV = "OP_CONNECT_TOKEN";
-/** Every environment name that can hold the vault token: the default and the block's own `tokenEnv`. One mapping, shared with the job environments that strip them. */
+/** Every environment name that can hold the vault token: the default, the retired service-account name (still never handed to a job) and the block's own `tokenEnv`. One mapping, shared with the job environments that strip them. */
 export function vaultTokenNames(block) {
-	return [...new Set([DEFAULT_TOKEN_ENV, ...(typeof block?.tokenEnv === "string" ? [block.tokenEnv] : [])])];
+	return [...new Set([DEFAULT_TOKEN_ENV, "OP_SERVICE_ACCOUNT_TOKEN", ...(typeof block?.tokenEnv === "string" ? [block.tokenEnv] : [])])];
 }
 const DEFAULT_CACHE_SECONDS = 60;
 const MAX_CACHE_SECONDS = 900;

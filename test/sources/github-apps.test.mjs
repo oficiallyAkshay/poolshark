@@ -7,14 +7,14 @@ import path from "node:path";
 import { appJwt, appRows, canWrite, githubBudget, hasAdmin, mintGithubAppToken, pemOf, takesToken } from "../../src/sources/github-apps.mjs";
 import { lend, report } from "../../src/sources/lend.mjs";
 import { createLinearGroups } from "../../src/sources/linear-groups.mjs";
-import { createEnvSecrets } from "../../src/secret-adapters/env.mjs";
+import { standInSecrets } from "../support/env-secrets.mjs";
 import { tmpDir } from "../support/tmp.mjs";
 
 const { privateKey, publicKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
 const PEM = privateKey.export({ type: "pkcs1", format: "pem" });
 const T = Date.parse("2026-12-06T20:00:00Z");
 
-const env = (extra = {}) => createEnvSecrets({ env: { GITHUB_APP_POOL1_ID: "123", GITHUB_APP_POOL1_PRIVATE_KEY: PEM, ...extra } });
+const env = (extra = {}) => standInSecrets({ GITHUB_APP_POOL1_ID: "123", GITHUB_APP_POOL1_PRIVATE_KEY: PEM, ...extra });
 
 function fakeGithub({ installations = [{ id: 77 }], tokenStatus = 201 } = {}) {
 	const calls = [];
@@ -58,7 +58,7 @@ test("a missing key, an app with no installation and a refused token each throw 
 });
 
 test("a private key that does not sign throws words with no value", async () => {
-	const bad = createEnvSecrets({ env: { GITHUB_APP_POOL1_ID: "123", GITHUB_APP_POOL1_PRIVATE_KEY: "not a key" } });
+	const bad = standInSecrets({ GITHUB_APP_POOL1_ID: "123", GITHUB_APP_POOL1_PRIVATE_KEY: "not a key" });
 	await assert.rejects(mintGithubAppToken("POOL1", { secrets: bad, fetch: fakeGithub().f, now: () => T }), /the private key of pool1 does not sign/);
 });
 

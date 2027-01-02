@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createLinearGroups } from "../../src/sources/linear-groups.mjs";
-import { createEnvSecrets } from "../../src/secret-adapters/env.mjs";
+import { standInSecrets } from "../support/env-secrets.mjs";
 import { LendError, appendLendRecord, lend, report, runLend, runReport, mintLinearToken, parseResetAt, MAX_LEASE_MS } from "../../src/sources/lend.mjs";
 import { tmpDir } from "../support/tmp.mjs";
 
@@ -17,7 +17,7 @@ function rig(fn, { mint } = {}) {
 	const minted = [];
 	const deps = {
 		groups,
-		secrets: createEnvSecrets({ env: {} }),
+		secrets: standInSecrets({}),
 		stateFile: path.join(dir, "state", "leases.json"),
 		now: () => clock.t,
 		mint: mint ?? (async (app) => (minted.push(app), { token: `tok-${app}`, expiresInMs: 7_200_000 })),
@@ -144,7 +144,7 @@ test("parseResetAt reads ISO, epoch seconds and epoch milliseconds", () => {
 });
 
 test("mintLinearToken gives its request a timeout signal, so a stalled endpoint ends in an error", async () => {
-	const secrets = createEnvSecrets({ env: { LINEAR_TESTAPP_CLIENT_ID: "id", LINEAR_TESTAPP_CLIENT_SECRET: "sec" } });
+	const secrets = standInSecrets({ LINEAR_TESTAPP_CLIENT_ID: "id", LINEAR_TESTAPP_CLIENT_SECRET: "sec" });
 	let signal;
 	// A fetch that never answers until its signal aborts: only the timeout ends the wait.
 	const f = (u, init) =>
@@ -168,7 +168,7 @@ test("mintLinearToken gives its request a timeout signal, so a stalled endpoint 
 
 test("mintLinearToken posts client credentials and reads the expiry; a refusal or missing secret throws", async () => {
 	const url = "https://tokens.example.test/token";
-	const secrets = createEnvSecrets({ env: { LINEAR_TESTAPP_CLIENT_ID: "id", LINEAR_TESTAPP_CLIENT_SECRET: "sec" } });
+	const secrets = standInSecrets({ LINEAR_TESTAPP_CLIENT_ID: "id", LINEAR_TESTAPP_CLIENT_SECRET: "sec" });
 	const seen = [];
 	const f = async (u, init) => (seen.push({ url: u, body: String(init.body) }), { ok: true, status: 200, json: async () => ({ access_token: "abc", expires_in: 100 }) });
 	assert.deepEqual(await mintLinearToken("TESTAPP", { secrets, fetch: f, url }), { token: "abc", expiresInMs: 100_000 });
@@ -181,7 +181,7 @@ test("mintLinearToken posts client credentials and reads the expiry; a refusal o
 	const noExpiry = await mintLinearToken("TESTAPP", { secrets, fetch: async () => ({ ok: true, json: async () => ({ access_token: "z" }) }), url });
 	assert.equal(noExpiry.expiresInMs, MAX_LEASE_MS);
 	await assert.rejects(mintLinearToken("TESTAPP", { secrets, fetch: f }), /no token endpoint/);
-	const viaEnv = createEnvSecrets({ env: { LINEAR_TESTAPP_CLIENT_ID: "id", LINEAR_TESTAPP_CLIENT_SECRET: "sec", LINEAR_TOKEN_URL: url } });
+	const viaEnv = standInSecrets({ LINEAR_TESTAPP_CLIENT_ID: "id", LINEAR_TESTAPP_CLIENT_SECRET: "sec", LINEAR_TOKEN_URL: url });
 	await mintLinearToken("TESTAPP", { secrets: viaEnv, fetch: f });
 	assert.equal(seen.at(-1).url, url);
 });
@@ -195,7 +195,7 @@ function writeRig(fn) {
 	const records = [];
 	const deps = {
 		groups: createLinearGroups({ file: "", fallback: writeFallback, now: () => clock.t }),
-		secrets: createEnvSecrets({ env: {} }),
+		secrets: standInSecrets({}),
 		stateFile: path.join(dir, "leases.json"),
 		now: () => clock.t,
 		mint: async (app, _s, scope) => (calls.push({ app, scope }), { token: `ghs_secret_${app}`, expiresInMs: 3_600_000 }),
