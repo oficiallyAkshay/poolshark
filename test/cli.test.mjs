@@ -931,3 +931,16 @@ test("a made-up source, group and column added in the settings file alone run a 
 	assert.equal(ran.length, 1, "the job ran once on the new pool");
 	assert.equal(JSON.parse(job.out).lane, "pool");
 });
+
+test("a whole tick on a temporary home leaves the real home's .outcome-factory/poolshark folder untouched", async () => {
+	const realDir = path.join(os.homedir(), ".outcome-factory", "poolshark");
+	const snap = () => (fs.existsSync(realDir) ? fs.readdirSync(realDir).sort().map((n) => { const s = fs.statSync(path.join(realDir, n)); return [n, s.mtimeMs, s.size]; }) : []);
+	const before = snap();
+	const home = tmpDir("poolshark-home");
+	fs.mkdirSync(path.join(home, ".outcome-factory"));
+	const env = { POOLSHARK_STATE_DIR: setup() };
+	const proc = fakeProc(["tick", "--json"], env);
+	assert.equal(await run(proc, { env, home, now: () => NOW }), 0, proc.err);
+	assert.ok(fs.existsSync(path.join(home, ".outcome-factory", "poolshark", "proof-tokens.json")), "the proof went to the temporary home");
+	assert.deepEqual(snap(), before, "the real home's proof folder did not change");
+});
